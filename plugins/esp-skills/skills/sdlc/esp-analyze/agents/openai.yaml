@@ -1,0 +1,5 @@
+interface:
+  display_name: "ESP Analyze"
+  short_description: "Severity-ranked codebase analysis for one issue type"
+policy:
+  allow_implicit_invocation: true

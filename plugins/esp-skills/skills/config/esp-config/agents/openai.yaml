@@ -1,0 +1,5 @@
+interface:
+  display_name: "ESP Config"
+  short_description: "Manage the esp-skills configuration files"
+policy:
+  allow_implicit_invocation: true

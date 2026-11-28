@@ -1,0 +1,5 @@
+interface:
+  display_name: "ESP Review"
+  short_description: "Review code in a fresh context with verified findings"
+policy:
+  allow_implicit_invocation: true

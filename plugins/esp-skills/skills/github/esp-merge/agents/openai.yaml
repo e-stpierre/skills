@@ -1,0 +1,5 @@
+interface:
+  display_name: "ESP Merge"
+  short_description: "Merge a pull request once its conditions hold"
+policy:
+  allow_implicit_invocation: true

@@ -1,0 +1,5 @@
+interface:
+  display_name: "ESP QnA"
+  short_description: "Read-only answer to a question about code or a concept"
+policy:
+  allow_implicit_invocation: true

@@ -1,0 +1,5 @@
+interface:
+  display_name: "ESP Ralph"
+  short_description: "Build a ralph loop prompt and launch the loop"
+policy:
+  allow_implicit_invocation: true

@@ -1,0 +1,5 @@
+interface:
+  display_name: "ESP Markdown"
+  short_description: "Markdown rules the formatter cannot fix"
+policy:
+  allow_implicit_invocation: true

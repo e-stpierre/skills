@@ -1,0 +1,5 @@
+interface:
+  display_name: "ESP Codex"
+  short_description: "Run a task or read-only review on the Codex CLI"
+policy:
+  allow_implicit_invocation: true
