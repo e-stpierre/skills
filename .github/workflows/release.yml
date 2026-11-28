@@ -22,7 +22,11 @@ jobs:
       - name: Check for version change
         id: version
         run: |
-          CURRENT_VERSION=$(jq -r '.metadata.version' .claude-plugin/marketplace.json)
+          CURRENT_VERSION=$(jq -r '.version' plugins/esp-skills/.claude-plugin/plugin.json)
+          if [ -z "$CURRENT_VERSION" ] || [ "$CURRENT_VERSION" = "null" ]; then
+            echo "::error::No version found in plugins/esp-skills/.claude-plugin/plugin.json"
+            exit 1
+          fi
           LATEST_TAG=$(gh release list --limit 1 --json tagName -q '.[0].tagName' 2>/dev/null || echo "")
           if [ "$LATEST_TAG" = "null" ]; then LATEST_TAG=""; fi
 
