@@ -426,11 +426,12 @@ export function cmdInit(options, env = process.env) {
 /**
  * Resume a run. An awaiting-human stop is lifted and the phases it left
  * unfinished are restored, keeping the completed work. Halted and failed
- * runs stay stopped. --model and --parallel, when given, replace the ones
- * recorded at init.
+ * runs stay stopped. --model, --parallel and --reviewers, when given, replace
+ * the ones recorded at init.
  */
 export function resumeRun(dir, env = process.env, options = {}) {
   const model = modelOption(options.model);
+  const reviewers = stringOption(options.reviewers);
   const path = statePath(dir);
   let resumed = null;
   // Time spent stopped does not count against the wall-time budget.
@@ -443,6 +444,7 @@ export function resumeRun(dir, env = process.env, options = {}) {
     dir,
     (s) => {
       if (model) s.builder_model = model;
+      if (reviewers) s.reviewers = reviewers;
       if (options.parallel === true) s.flags = { ...s.flags, parallel: true };
       if (s.halt) return;
       if (s.stop?.status !== "awaiting-human") return;
@@ -455,6 +457,18 @@ export function resumeRun(dir, env = process.env, options = {}) {
     },
     env
   );
+  if (reviewers)
+    appendDecision(
+      dir,
+      {
+        phase: "ship",
+        source: "operator",
+        risk: "low",
+        decision: `Replace the reviewers of the resumed run: ${reviewers}`,
+        rationale: "--reviewers given with --resume replaces the recorded ones"
+      },
+      env
+    );
   return {
     state_path: path,
     created: false,
@@ -634,6 +648,7 @@ export function dispatch(dir, state, at, config) {
     base.rounds = state.pr_rounds.done + 1;
     base.wait_step = WAIT_STEP;
     base.wait_checks = true;
+    if (state.reviewers) base.reviewers = state.reviewers;
     // A pull request that runs no checks does not wait for them to register.
     if (state.checks === "none-expected") base.checks_grace_seconds = 0;
   }

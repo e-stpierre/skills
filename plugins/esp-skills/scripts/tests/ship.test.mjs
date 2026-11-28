@@ -665,6 +665,16 @@ describe("init: adoption, merge policy, checks and parent run", () => {
     assert.equal("checks_grace_seconds" in ship("next").json(), false);
   });
 
+  test("next at fix-review carries the reviewers, kept or replaced by a resume", () => {
+    initInline("--reviewers", "claude");
+    finishUntil("fix-review");
+    assert.equal(ship("next").json().reviewers, "claude");
+    assert.equal(ship("init", "--resume").json().reviewers, "claude");
+    assert.equal(ship("next").json().reviewers, "claude");
+    ship("init", "--resume", "--reviewers", "codex");
+    assert.equal(ship("next").json().reviewers, "codex");
+  });
+
   test("--parent-run links both runs and freezes the parent snapshot under the project config", () => {
     const created = cli(RUNS, [
       "create",
@@ -1550,6 +1560,15 @@ describe("stop, halt and resume", () => {
     assert.equal(resumed.builder_model, "opus");
     assert.equal(resumed.flags.parallel, true);
     assert.equal(ship("init", "--resume", "--model", "gpt").code, 2);
+  });
+
+  test("a resume with --reviewers replaces the recorded reviewers", () => {
+    init("--reviewers", "claude");
+    ship("stop", "--status", "awaiting-human", "--reason", "open question");
+    assert.equal(ship("init", "--resume").json().reviewers, "claude");
+    const resumed = ship("init", "--resume", "--reviewers", "codex").json();
+    assert.equal(resumed.reviewers, "codex");
+    assert.equal(state().reviewers, "codex");
   });
 
   test("a resume leaves a failed stop and a halt in place", () => {
