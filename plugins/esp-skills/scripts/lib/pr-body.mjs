@@ -19,6 +19,9 @@ export const ATTRIBUTION =
   "\u{1F916} Generated with [Claude Code](https://claude.com/claude-code)";
 const RISK_RANK = { high: 0, medium: 1, low: 2 };
 const SKIPPED_DECISION_PHASES = new Set(["fix-review", "merge"]);
+// Low-risk decisions are routine choices (track, routing, spawn, review
+// gate): they stay in decisions.jsonl and are left out of the body.
+const SKIPPED_DECISION_RISKS = new Set(["low"]);
 
 function readJson(path) {
   try {
@@ -86,7 +89,11 @@ function milestonesSection({ build }) {
 
 function decisionsSection({ decisions }) {
   const shown = decisions
-    .filter((d) => !SKIPPED_DECISION_PHASES.has(d.phase))
+    .filter(
+      (d) =>
+        !SKIPPED_DECISION_PHASES.has(d.phase) &&
+        !SKIPPED_DECISION_RISKS.has(d.risk)
+    )
     .map((d, index) => ({ d, index }))
     .sort(
       (a, b) =>
