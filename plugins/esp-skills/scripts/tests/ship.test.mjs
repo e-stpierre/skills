@@ -1778,6 +1778,12 @@ describe("pr-body", () => {
         phase: "merge",
         risk: "low",
         decision: "Merged with squash"
+      },
+      {
+        id: "D005",
+        phase: "build",
+        risk: "high",
+        decision: "Rotate the API key on deploy"
       }
     ],
     steps: [
@@ -1802,7 +1808,11 @@ describe("pr-body", () => {
   test("renders the sections from the run artifacts", () => {
     const body = renderPrBody(artifacts, { summary: "Adds hello()." });
     assert.match(body, /^## Summary\n\nAdds hello\(\)\./);
-    assert.ok(body.indexOf("D002") < body.indexOf("D001"), "medium risk first");
+    assert.match(
+      body,
+      /## Decisions\n\n- D005 \(high\): Rotate the API key on deploy\n- D002 \(B-Decide, medium\): Default name is World\n\n/
+    );
+    assert.doesNotMatch(body, /D001/, "low-risk decisions are left out");
     assert.doesNotMatch(body, /D004/);
     assert.match(
       body,
@@ -1811,6 +1821,14 @@ describe("pr-body", () => {
     assert.match(body, /## Follow-ups\n\n- docs: Document hello\(\)/);
     assert.doesNotMatch(body, /## Milestones/);
     assert.match(body, /Generated with \[Claude Code\]/);
+  });
+
+  test("leaves the Decisions section out when every decision is low risk", () => {
+    const body = renderPrBody(
+      { ...artifacts, decisions: [artifacts.decisions[0]] },
+      { summary: "S", attribution: null }
+    );
+    assert.doesNotMatch(body, /## Decisions/);
   });
 
   test("honors the section list and drops the attribution", () => {

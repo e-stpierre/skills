@@ -67,13 +67,15 @@ A condition whose key is not in `ship.halt_on` becomes a B-Scope item: deferred 
 
 ## Risk
 
-Every decision carries a risk level. It feeds `max_risk` in `run.json` and in the steps `ship.json` records, and `esp-recap --risks`.
+Every decision carries a risk level. It feeds `max_risk` in `run.json` and in the steps `ship.json` records, and `esp-recap --risks`. The pull request body lists only the `medium` and `high` decisions, so a reviewer sees the choices worth a look: `low` is for the record only.
 
-| Risk     | Use when                                                                                                            |
-| -------- | ------------------------------------------------------------------------------------------------------------------- |
-| `low`    | Local, easily reverted, covered by tests (A-Fix items, Rejects with a clear reason)                                 |
-| `medium` | A judgment call a reviewer may disagree with, or a change with weak test coverage (B-Decide)                        |
-| `high`   | Touches security, data, public APIs, or merge and deploy behavior; every Halt and every deferral of a critical item |
+| Risk     | Use when                                                                                                                                                                                                                             |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `low`    | A routine or mechanical choice with no design content: the track, the plan source and type, routing, the model or a spawn, the review gate, batching, a squash, a continue over a limit, an A-Fix item, a Reject with a clear reason |
+| `medium` | A choice between defensible options (every B-Decide, whatever its size), a judgment call a reviewer may disagree with, or a change with weak test coverage                                                                           |
+| `high`   | Touches security, data, public APIs, or merge and deploy behavior; every Halt and every deferral of a critical item                                                                                                                  |
+
+When in doubt between `low` and `medium`, take `medium`: a design choice logged as `low` is hidden from the pull request reviewer.
 
 ## Logging
 

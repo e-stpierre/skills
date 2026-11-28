@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.6
+
+- The `low` risk level is restricted to routine and mechanical choices (track, routing, model, spawn, review gate, A-Fix, clear Rejects); every B-Decide is at least `medium`, and esp-plan and the inline track log it so
+- The pull request body lists only the `medium` and `high` decisions; low-risk decisions stay in `decisions.jsonl` for `max_risk`, the review gate and esp-recap
+
 ## 0.12.5
 
 - Codex metadata: every shipped skill has an `agents/openai.yaml`

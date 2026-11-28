@@ -13,7 +13,7 @@ Before each inline phase:
 
 1. `phase context --status started`.
 2. Read the request (`gh issue view` for an issue, the file for a path), `AGENTS.md` or `CLAUDE.md`, and the code the change touches.
-3. Decide the approach and list every file to change, tests included. Run `ship.mjs scope --estimate <n>`. On `action: escalate`, escalate (`files`). A design decision escalates too (`design`, see Escalation). Small choices are B-Decide: apply the recommended option and log it.
+3. Decide the approach and list every file to change, tests included. Run `ship.mjs scope --estimate <n>`. On `action: escalate`, escalate (`files`). A design decision escalates too (`design`, see Escalation). Small choices are B-Decide: apply the recommended option and log it with `risk: medium` (see Risk in decision-policy.md).
 4. In `plan` or `all` mode, run the approach checkpoint (see Interactive Checkpoints in SKILL.md), and continue on approval.
 5. `phase context --status done --summary "<1-2 sentences: what changes and why>"`.
 

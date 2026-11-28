@@ -87,7 +87,7 @@ The list abbreviates `node "../../../scripts/runs.mjs"` as `runs.mjs` (same for 
 
 Classify every open choice with the decision policy:
 
-- **A-Fix and B-Decide**: pick the recommended option, record it in the plan (Architecture, Fix Strategy or Scope), and log it as a decision with `phase: plan`
+- **A-Fix and B-Decide**: pick the recommended option, record it in the plan (Architecture, Fix Strategy or Scope), and log it as a decision with `phase: plan`. A B-Decide is `medium` risk (`high` when it touches security, data or a public API), an A-Fix `low`: see Risk in the decision policy
 - **B-Scope or Halt** (ambiguity that changes scope or public API): in `plan` or `all` mode, ask. In a non-interactive session or a subagent, write the plan with the safest assumption stated in `## Open Questions`, then end with `Status: needs-decision` and the question in a `Question:` line, so the main session asks (see the decision policy). Standalone with `off`, state the assumption in `## Open Questions` and log it
 
 ## Instructions

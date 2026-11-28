@@ -8,7 +8,7 @@ argument-hint: "[-D|--draft] [-b|--base <branch>] [-d|--run-dir <path>]"
 
 ## Overview
 
-Create a pull request with the GitHub CLI, or update the open one of the current branch, with a title and description sized to the scope and impact of the changes and an AI attribution line at the end of the body. With a run directory and `pr.body_from_run`, the body is rendered from the run artifacts (plan milestones, decisions, review resolution, follow-ups) instead of being written from the diff.
+Create a pull request with the GitHub CLI, or update the open one of the current branch, with a title and description sized to the scope and impact of the changes and an AI attribution line at the end of the body. With a run directory and `pr.body_from_run`, the body is rendered from the run artifacts (plan milestones, medium and high risk decisions, review resolution, follow-ups) instead of being written from the diff.
 
 ## Arguments
 
