@@ -163,6 +163,9 @@ function rules() {
 }
 
 const SKILL_PATH = "plugins/esp-demo/skills/demo/esp-demo/SKILL.md";
+const META_PATH = "plugins/esp-demo/skills/demo/esp-demo/agents/openai.yaml";
+const codexMeta = (value = "true") =>
+  `interface:\n  display_name: "ESP Demo"\n  short_description: "Demo skill"\npolicy:\n  allow_implicit_invocation: ${value}\n`;
 
 beforeEach(() => {
   if (root) rmSync(root, { recursive: true, force: true });
@@ -172,6 +175,7 @@ beforeEach(() => {
     cpSync(join(REPO, path), join(root, path));
   }
   write(SKILL_PATH, SKILL);
+  write(META_PATH, codexMeta());
   write(
     "plugins/esp-demo/skills/demo/esp-demo/references/notes.md",
     "# Notes\n"
@@ -726,15 +730,16 @@ describe("strict frontmatter yaml", () => {
 });
 
 describe("codex metadata", () => {
-  const META = "plugins/esp-demo/skills/demo/esp-demo/agents/openai.yaml";
-  const userInvoked = () =>
-    write(
-      SKILL_PATH,
-      SKILL.replace("---\n\n#", "disable-model-invocation: true\n---\n\n#")
-    );
+  const META = META_PATH;
+  const USER_INVOKED = SKILL.replace(
+    "---\n\n#",
+    "disable-model-invocation: true\n---\n\n#"
+  );
+  const userInvoked = () => write(SKILL_PATH, USER_INVOKED);
   const codex = () => validate(root).issues.filter((i) => i.rule === "codex");
-  const policy = (value) =>
-    `interface:\n  display_name: "Demo"\npolicy:\n  allow_implicit_invocation: ${value}\n`;
+  const policy = codexMeta;
+  const INTERFACE =
+    'interface: {display_name: "ESP Demo", short_description: "Demo skill"}\n';
 
   test("readImplicitPolicy reads the policy key, nested or flow", () => {
     assert.equal(readImplicitPolicy(policy("false")), "false");
@@ -749,27 +754,53 @@ describe("codex metadata", () => {
   });
 
   test("a flow-mapping policy is held to the invocation mode", () => {
-    write(META, "policy: {allow_implicit_invocation: false}\n");
+    write(META, `${INTERFACE}policy: {allow_implicit_invocation: false}\n`);
     assert.match(codex()[0].message, /hides a model-invoked skill/);
     userInvoked();
     assert.deepEqual(codex(), []);
   });
 
   test("a nested metadata value with an unquoted colon fails", () => {
-    write(
-      META,
-      `interface:\n  display_name: ESP: Demo\n${policy("true").slice(32)}`
-    );
+    write(META, policy("true").replace('"ESP Demo"', "ESP: Demo"));
     assert.ok(errors().some((i) => i.file === META && i.rule === "yaml"));
   });
 
-  test("a user-invoked skill without the file warns", () => {
-    userInvoked();
+  test("an unshipped user-invoked skill without the file warns", () => {
+    write(".claude/skills/esp-demo/SKILL.md", USER_INVOKED);
+    write(".claude/skills/esp-demo/references/notes.md", "# Notes\n");
     assert.deepEqual(
-      codex().map((i) => i.level),
-      ["warn"]
+      codex().map((i) => [i.file, i.level]),
+      [[".claude/skills/esp-demo/SKILL.md", "warn"]]
     );
     assert.deepEqual(errors(), []);
+  });
+
+  test("a shipped skill without the file fails", () => {
+    rmSync(join(root, META));
+    assert.deepEqual(
+      errors().map((i) => [i.file, i.rule]),
+      [[SKILL_PATH, "codex"]]
+    );
+    assert.match(errors()[0].message, /shipped skill without/);
+  });
+
+  test("a shipped skill's file sets every key", () => {
+    assert.deepEqual(codex(), []);
+    write(META, policy("true").replace(/ {2}short_description.*\n/, ""));
+    assert.deepEqual(
+      codex().map((i) => i.message),
+      ["shipped skill metadata lacks interface.short_description"]
+    );
+    write(META, 'interface:\n  display_name: "ESP Demo"\n');
+    assert.deepEqual(
+      codex().map((i) => i.message),
+      [
+        "shipped skill metadata lacks interface.short_description",
+        "shipped skill metadata lacks policy.allow_implicit_invocation"
+      ]
+    );
+    write(META, `${INTERFACE}policy: {allow_implicit_invocation: true}\n`);
+    assert.deepEqual(codex(), []);
   });
 
   test("the policy must match the invocation mode", () => {
@@ -791,5 +822,128 @@ describe("codex metadata", () => {
   test("the metadata file parses strictly", () => {
     write(META, 'interface:\n  display_name: "Demo"\n\tpolicy: x\n');
     assert.ok(errors().some((i) => i.file === META && i.rule === "yaml"));
+  });
+});
+
+describe("version sync", () => {
+  const MANIFEST = "plugins/esp-demo/.claude-plugin/plugin.json";
+  const version = () =>
+    validate(root).issues.filter((i) => i.rule === "version");
+  const manifest = (v) =>
+    write(
+      MANIFEST,
+      JSON.stringify({
+        name: "esp-demo",
+        version: v,
+        skills: ["./skills/demo/esp-demo"]
+      })
+    );
+
+  test("a marketplace version fails", () => {
+    write(
+      ".claude-plugin/marketplace.json",
+      JSON.stringify(
+        {
+          metadata: { version: "1.0.0" },
+          plugins: [{ name: "a" }, { name: "b", version: "1.0.0" }]
+        },
+        null,
+        2
+      )
+    );
+    const found = version();
+    assert.deepEqual(
+      found.map((i) => [i.file, i.line, i.level]),
+      [
+        [".claude-plugin/marketplace.json", 3, "error"],
+        [".claude-plugin/marketplace.json", 11, "error"]
+      ]
+    );
+    assert.match(found[0].message, /metadata.version/);
+    assert.match(found[1].message, /plugin b sets a version/);
+  });
+
+  test("a package.json version must match plugin.json", () => {
+    manifest("1.2.3");
+    write("package.json", JSON.stringify({ name: "x", version: "1.2.3" }));
+    assert.deepEqual(version(), []);
+    write("package.json", JSON.stringify({ name: "x", version: "1.2.4" }));
+    assert.deepEqual(
+      version().map((i) => [i.file, i.message]),
+      [
+        [
+          "package.json",
+          "version 1.2.4 differs from plugins/esp-demo/.claude-plugin/plugin.json (1.2.3)"
+        ]
+      ]
+    );
+  });
+
+  test("an absent file or field skips the check", () => {
+    write("package.json", JSON.stringify({ name: "x", version: "1.2.4" }));
+    assert.deepEqual(version(), []);
+    manifest("1.2.3");
+    write("package.json", JSON.stringify({ name: "x" }));
+    assert.deepEqual(version(), []);
+  });
+});
+
+describe("install copies", () => {
+  const BLOCK = "**Claude Code**\n\n```bash\n/plugin install x\n```\n";
+  const marked = (body) =>
+    `<!-- esp-install:start -->\n\n${body}\n<!-- esp-install:end -->\n`;
+  const install = () =>
+    validate(root).issues.filter((i) => i.rule === "install");
+  const PLUGIN_README = "plugins/esp-demo/README.md";
+  const withCopy = (body) =>
+    README.replace("## Overview\n\nx\n", `## Overview\n\nx\n\n${marked(body)}`);
+
+  beforeEach(() => {
+    write("docs/install.md", `# Install\n\nSource.\n\n${marked(BLOCK)}`);
+    write("README.md", `# Root\n\n## Installation\n\n${marked(BLOCK)}`);
+    write(PLUGIN_README, withCopy(BLOCK));
+  });
+
+  test("matching copies pass, and a CRLF copy passes", () => {
+    assert.deepEqual(install(), []);
+    assert.deepEqual(errors(), []);
+    write("README.md", `# Root\n\n${marked(BLOCK)}`.replace(/\n/g, "\r\n"));
+    assert.deepEqual(install(), []);
+  });
+
+  test("a copy that differs fails at its start marker", () => {
+    write(PLUGIN_README, withCopy(BLOCK.replace("install x", "install y")));
+    assert.deepEqual(
+      install().map((i) => [i.file, i.line]),
+      [[PLUGIN_README, 7]]
+    );
+    assert.match(install()[0].message, /differs .* at block line 4/);
+  });
+
+  test("a missing copy fails on line 1", () => {
+    write("README.md", "# Root\n");
+    assert.deepEqual(
+      install().map((i) => [i.file, i.line]),
+      [["README.md", 1]]
+    );
+    assert.match(install()[0].message, /missing the install block/);
+  });
+
+  test("a second copy in a README fails", () => {
+    write("README.md", `# Root\n\n${marked(BLOCK)}\n${marked(BLOCK)}`);
+    assert.deepEqual(
+      install().map((i) => [i.file, i.line]),
+      [["README.md", 13]]
+    );
+  });
+
+  test("a source with two blocks fails", () => {
+    write("docs/install.md", `${marked(BLOCK)}\n${marked(BLOCK)}`);
+    const found = install();
+    assert.deepEqual(
+      found.map((i) => [i.file, i.line]),
+      [["docs/install.md", 11]]
+    );
+    assert.match(found[0].message, /exactly one install block/);
   });
 });
