@@ -13,7 +13,8 @@ A skill is a directory containing at minimum a SKILL.md file. Optional directori
 - scripts/   - Executable code that agents can run (Python, Bash, JavaScript)
 - references/ - Additional documentation (REFERENCE.md, domain-specific files)
 - assets/    - Static resources (templates, images, data files, schemas)
-- agents/openai.yaml - Codex metadata: UI names and the invocation policy (see PORTABILITY)
+- agents/openai.yaml - Codex metadata: UI names and the invocation policy (required for a
+  shipped skill, see PORTABILITY)
 
 Link every supporting file from SKILL.md with the condition for reading it, one level deep.
 Avoid deeply nested reference chains.
@@ -109,14 +110,16 @@ git and gh, and treat Claude Code features as optional enhancements with a state
 - Headless: "a non-interactive session", never one harness's command.
 - Claude Code-only features (workflows, context: fork, hooks, dynamic context injection): give a
   fallback, or a compatibility line and a clear message when the harness lacks them.
-- Codex invocation policy: a skill with disable-model-invocation: true also has
-  agents/openai.yaml with policy.allow_implicit_invocation: false. A model-invoked skill never sets
-  it to false (Codex would hide the skill). The file is optional otherwise:
+- Codex metadata: every shipped skill has agents/openai.yaml with interface.display_name,
+  interface.short_description (quoted, at most 64 characters) and
+  policy.allow_implicit_invocation. The policy is false only for a skill with
+  disable-model-invocation: true, and true otherwise (Codex would hide a model-invoked skill set to
+  false). A model-invoked example:
     interface:
       display_name: "ESP Ship"
       short_description: "Ship a task to a merged pull request"
     policy:
-      allow_implicit_invocation: false
+      allow_implicit_invocation: true
 
 REQUIRED SECTIONS (in order):
 1. Overview - Skill purpose and objective (combines definition + goal)

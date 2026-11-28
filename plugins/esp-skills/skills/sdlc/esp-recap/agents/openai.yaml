@@ -1,0 +1,5 @@
+interface:
+  display_name: "ESP Recap"
+  short_description: "Recap past esp-skills runs with sources"
+policy:
+  allow_implicit_invocation: true

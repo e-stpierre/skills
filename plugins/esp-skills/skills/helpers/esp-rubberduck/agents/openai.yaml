@@ -1,0 +1,5 @@
+interface:
+  display_name: "ESP Rubberduck"
+  short_description: "Rubber duck discussion to sharpen your own thinking"
+policy:
+  allow_implicit_invocation: true

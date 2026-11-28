@@ -5,7 +5,11 @@
 // sections are read from the templates; the argument conventions mirror
 // esp-create-skill. Skill and shared reference files are scanned for links,
 // and every plugin prompt file for Claude Code variables outside an
-// "In Claude Code," line and for relative paths that do not resolve.
+// "In Claude Code," line and for relative paths that do not resolve. Every
+// shipped skill (listed in its plugin.json) has complete Codex metadata; the
+// root package.json version matches each plugin.json version and
+// marketplace.json carries none; and the install block of docs/install.md is
+// copied verbatim into the root README and every plugin README.
 // Judgment checks (description quality, done-conditions) stay with the
 // /normalize skill.
 //
@@ -13,7 +17,15 @@
 // Exit codes: 0 no error (warnings allowed), 1 errors found, 2 usage error.
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import {
+  basename,
+  dirname,
+  join,
+  posix,
+  relative,
+  resolve,
+  sep
+} from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 
@@ -806,19 +818,41 @@ export function readImplicitPolicy(text) {
   return entries.allow_implicit_invocation?.raw;
 }
 
+/** The Codex metadata keys every shipped skill sets. */
+export const CODEX_KEYS = [
+  ["interface", "display_name"],
+  ["interface", "short_description"],
+  ["policy", "allow_implicit_invocation"]
+];
+
+/** The entries of a nested block or a flow mapping field, or {}. */
+function mappingOf(field) {
+  if (!field) return {};
+  return field.children ?? flowMapping(field.raw) ?? {};
+}
+
 /**
  * The Codex metadata beside a skill (agents/openai.yaml) parses strictly and
  * its invocation policy matches `disable-model-invocation`: a user-invoked
  * skill sets `allow_implicit_invocation: false`, and a model-invoked skill
- * never does, or Codex hides it.
+ * never does, or Codex hides it. A shipped skill must have the file, with
+ * every key of CODEX_KEYS.
  */
-function checkCodexMetadata(issues, root, file, fm) {
+function checkCodexMetadata(issues, root, file, fm, shipped) {
   const meta = join(dirname(file), "agents", "openai.yaml")
     .split(sep)
     .join("/");
   const userInvoked = fm.fields["disable-model-invocation"]?.value === "true";
   if (!existsSync(join(root, meta))) {
-    if (userInvoked) {
+    if (shipped) {
+      issue(
+        issues,
+        file,
+        1,
+        "codex",
+        "shipped skill without agents/openai.yaml; add display_name, short_description and the invocation policy"
+      );
+    } else if (userInvoked) {
       issue(
         issues,
         file,
@@ -832,8 +866,23 @@ function checkCodexMetadata(issues, root, file, fm) {
   }
   const text = readFileSync(join(root, meta), "utf8");
   checkAscii(issues, meta, text, false);
-  for (const e of parseYaml(text.split(/\r?\n/)).errors) {
+  const parsed = parseYaml(text.split(/\r?\n/));
+  for (const e of parsed.errors) {
     issue(issues, meta, e.line, "yaml", e.message);
+  }
+  if (shipped) {
+    for (const [group, key] of CODEX_KEYS) {
+      const value = mappingOf(parsed.fields[group])[key]?.value;
+      if (value === undefined || value === "") {
+        issue(
+          issues,
+          meta,
+          parsed.fields[group]?.line ?? 1,
+          "codex",
+          `shipped skill metadata lacks ${group}.${key}`
+        );
+      }
+    }
   }
   const policy = readImplicitPolicy(text);
   if (policy !== undefined && policy !== "true" && policy !== "false") {
@@ -866,7 +915,7 @@ function checkCodexMetadata(issues, root, file, fm) {
   }
 }
 
-export function validateSkill(root, file, template) {
+export function validateSkill(root, file, template, shipped = false) {
   const issues = [];
   const text = readFileSync(join(root, file), "utf8");
   const scanned = scanLines(text);
@@ -883,7 +932,7 @@ export function validateSkill(root, file, template) {
   const prefix = pluginSkill ? `${parts[1].split("-")[0]}-` : null;
   checkName(issues, file, fm, basename(dirname(file)), prefix);
   checkDescription(issues, file, fm);
-  checkCodexMetadata(issues, root, file, fm);
+  checkCodexMetadata(issues, root, file, fm, shipped);
   checkArguments(issues, file, fm, scanned, pluginSkill);
   const found = headings(scanned, 2);
   const required = template.required.filter(
@@ -1043,6 +1092,21 @@ export function validateReadme(root, file, template, plugin) {
   return issues;
 }
 
+/** The parsed plugin.json of a plugin, or null when it is absent. */
+function readManifest(root, plugin) {
+  const file = join(root, plugin.dir, ".claude-plugin", "plugin.json");
+  return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null;
+}
+
+/** The SKILL.md paths of the skills a plugin ships (its plugin.json `skills`). */
+export function shippedSkills(root, plugin) {
+  const skills = readManifest(root, plugin)?.skills;
+  if (!Array.isArray(skills)) return new Set();
+  return new Set(
+    skills.map((s) => posix.join(plugin.dir, s.replace(/\/$/, ""), "SKILL.md"))
+  );
+}
+
 /** Every shipped skill is listed in plugin.json, and every entry exists. */
 export function validateRegistration(root, plugin) {
   const issues = [];
@@ -1097,6 +1161,170 @@ export function validateMarketplace(root) {
       "marketplace",
       "plugins are not in alphabetical order by name"
     );
+  }
+  return issues;
+}
+
+/** The 1-based line of the first match of `pattern` in `text` from `from`, or 1. */
+function lineOf(text, pattern, from = 0) {
+  const at = text.slice(from).search(pattern);
+  return at < 0 ? 1 : text.slice(0, from + at).split("\n").length;
+}
+
+/**
+ * plugin.json is the only version source: marketplace.json carries no
+ * version, and the root package.json version mirrors each plugin.json
+ * version. Each check is skipped when its file or field is absent.
+ */
+export function validateVersions(root, plugins) {
+  const issues = [];
+  const market = ".claude-plugin/marketplace.json";
+  if (existsSync(join(root, market))) {
+    const text = readFileSync(join(root, market), "utf8");
+    const data = JSON.parse(text);
+    if (data.metadata?.version !== undefined) {
+      issue(
+        issues,
+        market,
+        lineOf(text, /"version"\s*:/, Math.max(0, text.indexOf('"metadata"'))),
+        "version",
+        "metadata.version is set; plugin.json is the only version source"
+      );
+    }
+    for (const p of data.plugins ?? []) {
+      if (p.version === undefined) continue;
+      const at = text.search(
+        new RegExp(`"name"\\s*:\\s*${JSON.stringify(p.name)}`)
+      );
+      issue(
+        issues,
+        market,
+        lineOf(text, /"version"\s*:/, Math.max(0, at)),
+        "version",
+        `plugin ${p.name} sets a version; plugin.json is the only version source`
+      );
+    }
+  }
+  const pkg = "package.json";
+  if (existsSync(join(root, pkg))) {
+    const text = readFileSync(join(root, pkg), "utf8");
+    const version = JSON.parse(text).version;
+    if (version !== undefined) {
+      for (const p of plugins) {
+        const own = readManifest(root, p)?.version;
+        if (own === undefined || own === version) continue;
+        issue(
+          issues,
+          pkg,
+          lineOf(text, /"version"\s*:/),
+          "version",
+          `version ${version} differs from ${p.dir}/.claude-plugin/plugin.json (${own})`
+        );
+      }
+    }
+  }
+  return issues;
+}
+
+export const INSTALL_SOURCE = "docs/install.md";
+const INSTALL_START = "<!-- esp-install:start -->";
+const INSTALL_END = "<!-- esp-install:end -->";
+
+/**
+ * The install blocks of a file: { line, body, closed } per start marker,
+ * `line` the line of the marker and `body` the lines up to the end marker,
+ * with line endings normalized and the blank lines at the edges trimmed.
+ */
+export function installBlocks(text) {
+  const blocks = [];
+  let open = null;
+  for (const [i, raw] of text.split(/\r?\n/).entries()) {
+    const t = raw.trim();
+    if (t === INSTALL_START) {
+      if (open) blocks.push(open);
+      open = { line: i + 1, lines: [], closed: false };
+    } else if (t === INSTALL_END && open) {
+      open.closed = true;
+      blocks.push(open);
+      open = null;
+    } else if (open) {
+      open.lines.push(raw);
+    }
+  }
+  if (open) blocks.push(open);
+  return blocks.map((b) => {
+    const body = [...b.lines];
+    while (body.length && !body[0].trim()) body.shift();
+    while (body.length && !body[body.length - 1].trim()) body.pop();
+    return { line: b.line, body: body.join("\n"), closed: b.closed };
+  });
+}
+
+/** The first unclosed or extra block of a list, or undefined. */
+function badBlock(blocks) {
+  return blocks.find((b) => !b.closed) ?? blocks[1];
+}
+
+/**
+ * When docs/install.md exists, it holds exactly one install block, and the
+ * root README and every plugin README each hold exactly one copy equal to it.
+ */
+export function validateInstall(root, plugins) {
+  const issues = [];
+  if (!existsSync(join(root, INSTALL_SOURCE))) return issues;
+  const source = installBlocks(
+    readFileSync(join(root, INSTALL_SOURCE), "utf8")
+  );
+  const bad = badBlock(source);
+  if (source.length !== 1 || bad) {
+    issue(
+      issues,
+      INSTALL_SOURCE,
+      bad?.line ?? 1,
+      "install",
+      bad && !bad.closed
+        ? `install block without "${INSTALL_END}"`
+        : `must hold exactly one install block (${INSTALL_START} ... ${INSTALL_END}), found ${source.length}`
+    );
+    return issues;
+  }
+  const want = source[0].body.split("\n");
+  const copies = ["README.md", ...plugins.map((p) => p.readme)].filter(
+    (f) => f && existsSync(join(root, f))
+  );
+  for (const file of copies) {
+    const blocks = installBlocks(readFileSync(join(root, file), "utf8"));
+    const wrong = badBlock(blocks);
+    if (!blocks.length) {
+      issue(
+        issues,
+        file,
+        1,
+        "install",
+        `missing the install block of ${INSTALL_SOURCE}; copy it verbatim`
+      );
+    } else if (wrong) {
+      issue(
+        issues,
+        file,
+        wrong.line,
+        "install",
+        wrong.closed
+          ? "more than one install block; keep exactly one copy"
+          : `install block without "${INSTALL_END}"`
+      );
+    } else if (blocks[0].body !== want.join("\n")) {
+      const got = blocks[0].body.split("\n");
+      let k = 0;
+      while (k < got.length && got[k] === want[k]) k++;
+      issue(
+        issues,
+        file,
+        blocks[0].line,
+        "install",
+        `install block differs from ${INSTALL_SOURCE} at block line ${k + 1}; copy it verbatim`
+      );
+    }
   }
   return issues;
 }
@@ -1430,8 +1658,9 @@ export function validate(root) {
   for (const p of plugins) {
     counts.skills += p.skills.length;
     counts.agents += p.agents.length;
+    const shipped = shippedSkills(root, p);
     for (const f of p.skills)
-      issues.push(...validateSkill(root, f, templates.skill));
+      issues.push(...validateSkill(root, f, templates.skill, shipped.has(f)));
     for (const f of p.agents)
       issues.push(...validateAgent(root, f, templates.agent));
     counts.references += p.references.length;
@@ -1445,6 +1674,8 @@ export function validate(root) {
     issues.push(...validateRegistration(root, p));
   }
   issues.push(...validateMarketplace(root));
+  issues.push(...validateVersions(root, plugins));
+  issues.push(...validateInstall(root, plugins));
   return { issues, counts };
 }
 

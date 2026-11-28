@@ -1,0 +1,5 @@
+interface:
+  display_name: "ESP Create Skill"
+  short_description: "Create a new skill from the action skill template"
+policy:
+  allow_implicit_invocation: true

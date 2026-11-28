@@ -1,0 +1,5 @@
+interface:
+  display_name: "ESP Plan"
+  short_description: "Write an implementation plan as parseable milestones"
+policy:
+  allow_implicit_invocation: true

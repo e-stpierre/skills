@@ -1,0 +1,5 @@
+interface:
+  display_name: "ESP Fix Review"
+  short_description: "Resolve PR review comments and failing CI checks"
+policy:
+  allow_implicit_invocation: true

@@ -1,0 +1,5 @@
+interface:
+  display_name: "ESP Branch"
+  short_description: "Create a git branch named by the configured convention"
+policy:
+  allow_implicit_invocation: true

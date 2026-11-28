@@ -1,0 +1,5 @@
+interface:
+  display_name: "ESP Ship"
+  short_description: "Ship a task to a merged pull request"
+policy:
+  allow_implicit_invocation: true

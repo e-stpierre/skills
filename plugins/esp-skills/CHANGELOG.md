@@ -1,6 +1,21 @@
 # Changelog
 
-## Unreleased
+## 0.12.5
+
+- Codex metadata: every shipped skill has an `agents/openai.yaml`
+- `docs/install.md` holds the Claude Code and Codex install, update and tag-pinning commands, copied into the root and plugin READMEs
+- The plugin README gains the invocation syntax for both harnesses and a harness support matrix, and documents the Codex settings for unattended runs
+- `plugin.json` is the single version source: `marketplace.json` carries no version and `release.yml` reads `plugin.json`
+- `pnpm validate` checks the Codex metadata, the version sync and the install copies
+
+## 0.12.4
+
+- Harness-neutral skill content, so the skills read the same in Claude Code and Codex:
+  - Agent prompts and skills name actions instead of Claude tools, use bare skill names, and carry the argument fallback line; subagent, background and chaining steps have a sequential fallback
+  - `references/model-selection.md` holds a per-harness Tiers table; `ship.mjs --model` accepts a Claude alias, a tier (`low`, `medium`, `high`) or a harness model name, and `orchestrate.mjs` returns bare skill names
+  - esp-codex refuses to run inside Codex; esp-ralph declares a `compatibility` line and refuses outside Claude Code
+
+## 0.12.3
 
 - Paths without `${CLAUDE_PLUGIN_ROOT}`, so script-backed skills also run in harnesses that do not expand it:
   - Skills and skill references name the shared scripts and references with paths relative to the file that holds them, and resolve them to absolute paths before running a command
@@ -8,10 +23,6 @@
   - Agents take the plugin root from their caller and name plugin files as `<plugin-root>/...`; in Claude Code, an agent spawned without one still finds it in `${CLAUDE_PLUGIN_ROOT}`
   - esp-ralph-loop: every iteration prompt carries `Plugin root: <path>` when `plugin_root` is given
 - The skill and agent templates state the path convention and keep Claude variables to `In Claude Code,` notes
-- Harness-neutral skill content, so the skills read the same in Claude Code and Codex:
-  - Agent prompts and skills name actions instead of Claude tools, use bare skill names, and carry the argument fallback line; subagent, background and chaining steps have a sequential fallback
-  - `references/model-selection.md` holds a per-harness Tiers table; `ship.mjs --model` accepts a Claude alias, a tier (`low`, `medium`, `high`) or a harness model name, and `orchestrate.mjs` returns bare skill names
-  - esp-codex refuses to run inside Codex; esp-ralph declares a `compatibility` line and refuses outside Claude Code
 
 ## 0.12.2
 

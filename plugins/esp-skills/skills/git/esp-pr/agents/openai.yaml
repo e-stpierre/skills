@@ -1,0 +1,5 @@
+interface:
+  display_name: "ESP PR"
+  short_description: "Create a pull request sized to the change"
+policy:
+  allow_implicit_invocation: true

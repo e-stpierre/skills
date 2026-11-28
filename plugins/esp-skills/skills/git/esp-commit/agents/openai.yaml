@@ -1,0 +1,5 @@
+interface:
+  display_name: "ESP Commit"
+  short_description: "Commit the current changes with a structured message"
+policy:
+  allow_implicit_invocation: true
