@@ -569,10 +569,12 @@ sandbox_mode = "workspace-write"
 
 [sandbox_workspace_write]
 network_access = true
-writable_roots = ["/home/<you>/.esp-skills/runs"]
+writable_roots = ["/home/<you>/.esp-skills/runs", "/home/<you>/.esp-skills/worktrees"]
 ```
 
-`approval_policy = "never"` fails a command the sandbox blocks instead of asking. `workspace-write` limits writes to the repository: `network_access = true` lets `git push` and `gh` reach GitHub, and `writable_roots` adds the esp-skills runs root (`~/.esp-skills/runs` by default, written as an absolute path), which sits outside the workspace. The repository's own gate commands need nothing more inside the sandbox, but a gate that writes outside the repository or downloads packages needs its path in `writable_roots` or the network setting above.
+`approval_policy = "never"` fails a command the sandbox blocks instead of asking. `workspace-write` limits writes to the repository: `network_access = true` lets `git push` and `gh` reach GitHub, and `writable_roots` adds the esp-skills runs root (`~/.esp-skills/runs` by default) and the worktrees root (`worktrees.root`, `~/.esp-skills/worktrees` by default), each written as an absolute path: both sit outside the workspace, and esp-ship puts a dirty-tree or `--worktree` task, and parallel milestones, in worktrees under the second. The repository's own gate commands need nothing more inside the sandbox, but a gate that writes outside the repository or downloads packages needs its path in `writable_roots` or the network setting above.
+
+The `workspace-write` sandbox may keep the top-level `.git` of a writable root read-only, so `git commit` and `git push` in an esp-ship run may fail under these settings. If they do, set `sandbox_mode = "danger-full-access"` or use an `approval_policy` that asks, and approve those commands one by one. This is not yet confirmed against a Codex run.
 
 ### Shared References
 
