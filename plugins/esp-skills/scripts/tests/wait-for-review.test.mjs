@@ -970,6 +970,87 @@ describe("absent reviewers", () => {
     assert.deepEqual(result.outputs.absent, ["codex"]);
     assert.equal(result.outputs.waited_seconds, 660);
   });
+
+  const operatorTrigger = {
+    id: 9,
+    login: "operator",
+    body: "@codex review",
+    created_at: "2026-11-08T10:34:00Z"
+  };
+
+  test("PR #27: a resumed wait sees a posted trigger before the expired window", async () => {
+    const statePath = join(dir, "wait.json");
+    const clock = fakeClock();
+    const options = baseOptions({ checks: true, absentMinutes: 10, statePath });
+    const first = await waitForReview(
+      { ...options, once: true },
+      { client: fakeClient([{ checks: pass }]), ...clock }
+    );
+    assert.equal(first.result.outputs.absent, undefined);
+    await clock.sleep(30 * 60 * 1000);
+    const client = fakeClient([
+      { comments: [operatorTrigger], checks: pass },
+      {
+        comments: [operatorTrigger],
+        reviews: [codexReview(HEAD)],
+        checks: pass
+      }
+    ]);
+    const { result, state } = await waitForReview(
+      { ...options, trigger: true },
+      { client, ...clock }
+    );
+    assert.equal(result.status, "done");
+    assert.equal(result.outputs.reviewers.codex, "reviewed");
+    assert.equal(result.outputs.absent, undefined);
+    assert.equal(client.calls.comment.length, 0);
+    assert.equal(state.triggered[0].posted, false);
+  });
+
+  test("a fresh trigger clears a carried absent status", async () => {
+    const statePath = join(dir, "wait.json");
+    const clock = fakeClock();
+    const options = baseOptions({ checks: true, absentMinutes: 10, statePath });
+    const first = await waitForReview(options, {
+      client: fakeClient([{ checks: pass }]),
+      ...clock
+    });
+    assert.deepEqual(first.result.outputs.absent, ["codex"]);
+    await clock.sleep(20 * 60 * 1000);
+    const lines = [];
+    const second = await waitForReview(
+      { ...options, trigger: true, once: true },
+      {
+        client: fakeClient([{ comments: [operatorTrigger], checks: pass }]),
+        ...clock,
+        log: (line) => lines.push(line)
+      }
+    );
+    assert.equal(second.result.outputs.reviewers.codex, "pending");
+    assert.equal(second.result.outputs.absent, undefined);
+    assert.deepEqual(second.state.absent, []);
+    assert.ok(lines.includes("codex triggered on #7: no longer absent"));
+  });
+
+  test("with auto-trigger, an expired window waits for the wait's own trigger", async () => {
+    const statePath = join(dir, "wait.json");
+    const clock = fakeClock();
+    const options = baseOptions({ checks: true, absentMinutes: 10, statePath });
+    await waitForReview(
+      { ...options, once: true },
+      { client: fakeClient([{ checks: pass }]), ...clock }
+    );
+    await clock.sleep(30 * 60 * 1000);
+    const client = fakeClient([{ checks: pass }]);
+    const { result } = await waitForReview(
+      { ...options, trigger: true },
+      { client, ...clock }
+    );
+    assert.equal(client.calls.comment.length, 1);
+    assert.equal(result.status, "done");
+    assert.deepEqual(result.outputs.absent, ["codex"]);
+    assert.equal(result.outputs.waited_seconds, 660);
+  });
 });
 
 describe("waiting for checks", () => {

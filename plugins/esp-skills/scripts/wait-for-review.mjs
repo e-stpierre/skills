@@ -727,6 +727,21 @@ export async function waitForReview(options, deps) {
       continue;
     }
 
+    const triggeredOnHead = (reviewer) =>
+      state.triggered.some(
+        (t) => t.reviewer === reviewer.name && t.head === state.head
+      );
+    // Record a trigger comment already posted for the head (by anyone).
+    const notePostedTrigger = (reviewer, snap) => {
+      if (!triggerPosted(reviewer.trigger, snap)) return false;
+      state.triggered.push({
+        reviewer: reviewer.name,
+        head: state.head,
+        at: now().toISOString(),
+        posted: false
+      });
+      return true;
+    };
     const absentAt = (reviewer) => {
       const triggers = state.triggered
         .filter((t) => t.reviewer === reviewer.name)
@@ -738,19 +753,38 @@ export async function waitForReview(options, deps) {
     for (const reviewer of reviewers) {
       let status = reviewerStatus(reviewer, snapshot);
       if (status.status !== "reviewed" && absentMs > 0) {
+        // Triggers come before absence: one already posted since the head
+        // commit restarts the window before the window is checked.
+        if (
+          options.trigger &&
+          status.status !== "in-progress" &&
+          !triggeredOnHead(reviewer)
+        )
+          notePostedTrigger(reviewer, snapshot);
         const wasAbsent = state.absent.includes(reviewer.name);
         const active = hasActivity(reviewer, snapshot);
+        const windowOpen = now().getTime() < absentAt(reviewer);
+        // With auto-trigger, a reviewer is never newly absent before the
+        // wait triggered it on this head.
+        const awaitingTrigger =
+          options.trigger &&
+          !options.once &&
+          Boolean(reviewer.trigger) &&
+          !triggeredOnHead(reviewer);
         if (active && wasAbsent) {
           // Activity means installed: a reviewer found absent is pending again.
           state.absent = state.absent.filter((n) => n !== reviewer.name);
           log(`${reviewer.name} active on #${state.pr}: no longer absent`);
+        } else if (!active && wasAbsent && windowOpen) {
+          // A fresh trigger restarted the window: pending again until it ends.
+          state.absent = state.absent.filter((n) => n !== reviewer.name);
+          log(`${reviewer.name} triggered on #${state.pr}: no longer absent`);
         } else if (
           !active &&
           (wasAbsent ||
             // Without the reactions, a reaction-only reviewer looks inactive:
             // it turns absent only on a poll that fetched them.
-            (!snapshot.reactionsFailed &&
-              now().getTime() >= absentAt(reviewer)))
+            (!snapshot.reactionsFailed && !windowOpen && !awaitingTrigger))
         ) {
           status = { ...status, status: "absent", kind: null };
           if (!wasAbsent) {
@@ -840,21 +874,8 @@ export async function waitForReview(options, deps) {
           state.reviewers[reviewer.name].status === "in-progress"
         )
           continue;
-        if (
-          state.triggered.some(
-            (t) => t.reviewer === reviewer.name && t.head === state.head
-          )
-        )
-          continue;
-        if (triggerPosted(reviewer.trigger, snapshot)) {
-          state.triggered.push({
-            reviewer: reviewer.name,
-            head: state.head,
-            at: now().toISOString(),
-            posted: false
-          });
-          continue;
-        }
+        if (triggeredOnHead(reviewer)) continue;
+        if (notePostedTrigger(reviewer, snapshot)) continue;
         if (lastKey === null || !lastKey.startsWith(`${state.head}|`)) continue;
         try {
           client.comment(state.pr, reviewer.trigger);
