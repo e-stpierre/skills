@@ -9,7 +9,8 @@
 // (with --checks) its checks through
 // `gh`, matches reviewer completion on the head SHA, optionally posts the
 // trigger comment of a reviewer that needs one, and backs off while nothing
-// changes. A failing check never ends the wait early: the reviews are always
+// changes. A reviewer with no activity at all on the pull request after
+// --absent-minutes is marked absent and no longer blocks the wait. A failing check never ends the wait early: the reviews are always
 // awaited, so the next fix round handles both.
 //
 // The last stdout line is the outcome as JSON ({ status, summary, outputs }):
@@ -44,6 +45,7 @@ export class WaitError extends Error {
 export const STATE_FORMAT = 1;
 export const DEFAULT_STATE_FILE = "fix-review-wait.json";
 export const DEFAULT_CHECKS_GRACE_SECONDS = 120;
+export const DEFAULT_ABSENT_MINUTES = 10;
 const SHORT_SHA = 7;
 const MAX_CONSECUTIVE_ERRORS = 5;
 const CODEX_STATE = /<!--\s*codex-review-state:v1\s+(\{.*?\})\s*-->/s;
@@ -278,6 +280,18 @@ export function reviewerStatus(reviewer, snapshot) {
   );
 }
 
+/**
+ * True when the reviewer's login left any review, comment or reaction on the
+ * pull request, on any commit: the reviewer is installed.
+ */
+export function hasActivity(reviewer, snapshot) {
+  const by = (list) =>
+    (list ?? []).some((item) => sameLogin(item.login, reviewer.login));
+  return (
+    by(snapshot.reviews) || by(snapshot.comments) || by(snapshot.reactions)
+  );
+}
+
 /** True when a comment posting `trigger` already exists for the head (created at or after the head commit). */
 export function triggerPosted(trigger, snapshot) {
   if (!trigger) return false;
@@ -486,7 +500,8 @@ function checksSummary(checks, pr, short) {
  * Wait for reviewers, and for checks with `checks`. Options: `pr`,
  * `reviewers` (resolved), `timeoutMinutes`, `pollSeconds`, `maxPollSeconds`,
  * `backoff`, `trigger`, `once`, `statePath`, `runDir`, `checks`,
- * `checksGraceSeconds`. Deps: `client`, `sleep(ms)`, `now()` (Date), `log(line)`, `env`.
+ * `checksGraceSeconds`, `absentMinutes` (0 or absent: never mark a reviewer
+ * absent). Deps: `client`, `sleep(ms)`, `now()` (Date), `log(line)`, `env`.
  * Returns `{ result, state }`.
  */
 export async function waitForReview(options, deps) {
@@ -498,12 +513,16 @@ export async function waitForReview(options, deps) {
     env = process.env
   } = deps;
   const reviewers = options.reviewers;
-  // Reactions are fetched only when a reviewer reads them.
-  const withReactions = reviewers.some(
-    (r) =>
-      (r.reactions?.done?.length ?? 0) > 0 ||
-      (r.reactions?.in_progress?.length ?? 0) > 0
-  );
+  const absentMs = Math.max(0, options.absentMinutes ?? 0) * 60_000;
+  // Reactions are fetched only when a reviewer reads them, or as activity
+  // for the absent check.
+  const withReactions =
+    absentMs > 0 ||
+    reviewers.some(
+      (r) =>
+        (r.reactions?.done?.length ?? 0) > 0 ||
+        (r.reactions?.in_progress?.length ?? 0) > 0
+    );
   const timeoutMs = options.timeoutMinutes * 60_000;
   const base = options.pollSeconds;
   const cap = Math.max(base, options.maxPollSeconds ?? base * 5);
@@ -527,6 +546,9 @@ export async function waitForReview(options, deps) {
     updated_at: startedAt.toISOString(),
     ended_at: null,
     timeout_minutes: options.timeoutMinutes,
+    absent_minutes: options.absentMinutes ?? 0,
+    first_seen_at: null,
+    absent: [],
     polls: 0,
     status: "waiting",
     reviewers: {},
@@ -565,7 +587,10 @@ export async function waitForReview(options, deps) {
     const completed = names.filter(
       (n) => state.reviewers[n]?.status === "reviewed"
     );
-    const pending = names.filter((n) => !completed.includes(n));
+    const absent = names.filter((n) => state.reviewers[n]?.status === "absent");
+    const pending = names.filter(
+      (n) => !completed.includes(n) && !absent.includes(n)
+    );
     const result = {
       status,
       summary,
@@ -579,6 +604,9 @@ export async function waitForReview(options, deps) {
         ),
         completed,
         pending,
+        ...(absent.length > 0
+          ? { absent, absent_minutes: state.absent_minutes }
+          : {}),
         triggered: state.triggered
           .filter((t) => t.head === state.head)
           .map((t) => t.reviewer),
@@ -623,6 +651,15 @@ export async function waitForReview(options, deps) {
         deadline = startedAt.getTime() + timeoutMs;
       }
       carriedClock = false;
+      // The absent window runs from the first wait on this pull request, and
+      // a reviewer found absent stays absent for the run.
+      if (state.first_seen_at === null) {
+        const same = previous && String(previous.pr) === String(pr.number);
+        state.first_seen_at =
+          (same && previous.first_seen_at) || state.started_at;
+        state.absent =
+          same && Array.isArray(previous.absent) ? [...previous.absent] : [];
+      }
       state.pr = pr.number;
       state.url = pr.url;
       state.repo ??= repoFromUrl(pr.url);
@@ -688,8 +725,32 @@ export async function waitForReview(options, deps) {
       continue;
     }
 
+    const absentAt = (reviewer) => {
+      const triggers = state.triggered
+        .filter((t) => t.reviewer === reviewer.name)
+        .map((t) => Date.parse(t.at ?? ""))
+        .filter(Number.isFinite);
+      // A trigger of its own waits for an answer: the window restarts there.
+      return Math.max(Date.parse(state.first_seen_at), ...triggers) + absentMs;
+    };
     for (const reviewer of reviewers) {
-      const status = reviewerStatus(reviewer, snapshot);
+      let status = reviewerStatus(reviewer, snapshot);
+      if (status.status !== "reviewed" && absentMs > 0) {
+        const wasAbsent = state.absent.includes(reviewer.name);
+        if (
+          wasAbsent ||
+          (!hasActivity(reviewer, snapshot) &&
+            now().getTime() >= absentAt(reviewer))
+        ) {
+          status = { ...status, status: "absent", kind: null };
+          if (!wasAbsent) {
+            state.absent.push(reviewer.name);
+            log(
+              `${reviewer.name} absent: no activity on #${state.pr} after ${state.absent_minutes} min`
+            );
+          }
+        }
+      }
       state.reviewers[reviewer.name] = {
         login: reviewer.login,
         head: state.head,
@@ -716,14 +777,36 @@ export async function waitForReview(options, deps) {
     }
     const checksPending = withChecks ? state.checks.pending : [];
 
+    const absent = reviewers.filter(
+      (r) => state.reviewers[r.name].status === "absent"
+    );
     const pending = reviewers.filter(
-      (r) => state.reviewers[r.name].status !== "reviewed"
+      (r) => !["reviewed", "absent"].includes(state.reviewers[r.name].status)
     );
     const short = state.head.slice(0, SHORT_SHA);
     if (pending.length === 0 && checksPending.length === 0) {
-      const names = reviewers.map((r) => r.name).join(", ");
+      const names = reviewers
+        .filter((r) => state.reviewers[r.name].status === "reviewed")
+        .map((r) => r.name)
+        .join(", ");
+      const absentNames = absent.map((r) => r.name).join(", ");
+      const absentPart = `${absentNames} absent (no activity on #${state.pr} after ${state.absent_minutes} min)`;
+      // Every reviewer absent and no checks to wait for: nothing reviewed.
+      if (!names && !withChecks) {
+        return finish(
+          "awaiting-human",
+          `No reviewer showed up on #${state.pr}: ${absentPart}.`,
+          {
+            blockers: absent.map(
+              (r) =>
+                `${r.name} did not show up on #${state.pr} after ${state.absent_minutes} min: check that it is enabled in the repository, or continue without it.`
+            )
+          }
+        );
+      }
       const parts = [];
       if (names) parts.push(`${names} reviewed #${state.pr} at ${short}`);
+      if (absent.length > 0) parts.push(absentPart);
       if (withChecks) parts.push(checksSummary(state.checks, state.pr, short));
       return finish("done", `${parts.join("; ")}.`);
     }
@@ -811,9 +894,18 @@ export async function waitForReview(options, deps) {
     const key = `${state.head}|${reviewers.map((r) => `${r.name}:${state.reviewers[r.name].status}`).join(",")}${checksKey}`;
     if (key !== lastKey) idle = 0;
     lastKey = key;
+    // Poll again when the next pending reviewer can turn absent.
+    const absentIn =
+      absentMs > 0
+        ? pending
+            .filter((r) => !hasActivity(r, snapshot))
+            .map((r) => absentAt(r) - now().getTime())
+            .filter((ms) => ms > 0)
+        : [];
     const wait = Math.min(
       nextInterval(base, factor, idle++, cap) * 1000,
-      remaining
+      remaining,
+      ...absentIn
     );
     state.updated_at = now().toISOString();
     state.next_poll_at = new Date(now().getTime() + wait).toISOString();
@@ -847,6 +939,9 @@ Options:
   --checks                   Also wait until no CI check of the head is pending (a
                              failing check does not end the wait early); the outcome
                              carries outputs.checks { failing, pending, passing }
+  --absent-minutes <n>       Stop waiting for a reviewer with no activity at all on the
+                             pull request after n minutes (0 disables; default:
+                             fix-review.wait.absent_minutes)
   --checks-grace-seconds <n> An empty check list is pending for n seconds after the
                              head commit (default: fix-review.wait.checks_grace_seconds)
   --once                     Check once and exit (status done, or awaiting-human while pending)
@@ -942,6 +1037,10 @@ export function resolveOptions(cli, positional, env = process.env) {
       cli["checks-grace-seconds"] !== undefined
         ? positiveNumber(cli["checks-grace-seconds"], "checks-grace-seconds", 0)
         : (section.checks_grace_seconds ?? DEFAULT_CHECKS_GRACE_SECONDS),
+    absentMinutes:
+      cli["absent-minutes"] !== undefined
+        ? positiveNumber(cli["absent-minutes"], "absent-minutes", 0)
+        : (section.absent_minutes ?? DEFAULT_ABSENT_MINUTES),
     timeoutMinutes:
       cli["timeout-minutes"] !== undefined
         ? positiveNumber(cli["timeout-minutes"], "timeout-minutes", 0)

@@ -285,6 +285,11 @@
               "description": "After the head commit, an empty check list counts as pending for this long (checks not registered yet), then as no checks.",
               "type": "integer",
               "minimum": 0
+            },
+            "absent_minutes": {
+              "description": "Stop waiting for a requested reviewer with no review, comment or reaction on the pull request, on any commit, this long after the first wait started (0 disables).",
+              "type": "integer",
+              "minimum": 0
             }
           }
         }

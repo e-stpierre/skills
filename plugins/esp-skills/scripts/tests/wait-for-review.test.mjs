@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import {
   checksStatus,
   codexState,
+  hasActivity,
   nextInterval,
   prArgument,
   resolveReviewers,
@@ -745,6 +746,154 @@ describe("waiting on reactions", () => {
   });
 });
 
+describe("absent reviewers", () => {
+  const pass = [{ name: "ci", state: "pass", bucket: "pass" }];
+  const both = () => resolveReviewers(["claude", "codex"], CONFIGURED);
+  const claudeOnly = () => resolveReviewers(["claude"], CONFIGURED);
+  let dir;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "esp-wait-absent-"));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  test("hasActivity sees reviews, comments and reactions on any commit", () => {
+    const [claude] = claudeOnly();
+    assert.ok(!hasActivity(claude, { reviews: [codexReview(HEAD)] }));
+    assert.ok(
+      hasActivity(claude, {
+        reviews: [codexReview(OLD, { login: "claude[bot]" })]
+      })
+    );
+    assert.ok(hasActivity(claude, { comments: [{ login: "claude" }] }));
+    assert.ok(hasActivity(claude, { reactions: [{ login: "claude[bot]" }] }));
+  });
+
+  test("PR #26: a reviewer with no activity is absent after the window, the wait ends done", async () => {
+    const client = fakeClient([{ reviews: [codexReview(HEAD)], checks: pass }]);
+    const clock = fakeClock();
+    const lines = [];
+    const { result, state } = await waitForReview(
+      baseOptions({ reviewers: both(), checks: true, absentMinutes: 10 }),
+      { client, ...clock, log: (line) => lines.push(line) }
+    );
+    assert.equal(result.status, "done");
+    assert.deepEqual(result.outputs.reviewers, {
+      claude: "absent",
+      codex: "reviewed"
+    });
+    assert.deepEqual(result.outputs.absent, ["claude"]);
+    assert.equal(result.outputs.absent_minutes, 10);
+    assert.deepEqual(result.outputs.pending, []);
+    assert.equal(result.outputs.waited_seconds, 600);
+    assert.match(result.summary, /codex reviewed #7.*claude absent/);
+    assert.equal(state.reviewers.claude.status, "absent");
+    assert.deepEqual(state.absent, ["claude"]);
+    assert.equal(
+      lines.filter((l) => l === "claude absent: no activity on #7 after 10 min")
+        .length,
+      1
+    );
+  });
+
+  test("a reviewer with activity on an earlier commit is never absent", async () => {
+    const client = fakeClient([
+      {
+        reviews: [
+          codexReview(HEAD),
+          codexReview(OLD, { id: 2, login: "claude[bot]" })
+        ]
+      }
+    ]);
+    const clock = fakeClock();
+    const { result } = await waitForReview(
+      baseOptions({ reviewers: both(), absentMinutes: 1, timeoutMinutes: 15 }),
+      { client, ...clock }
+    );
+    assert.equal(result.status, "awaiting-human");
+    assert.match(result.summary, /Timed out after 15 min/);
+    assert.deepEqual(result.outputs.pending, ["claude"]);
+    assert.equal(result.outputs.absent, undefined);
+  });
+
+  test("absentMinutes 0 keeps waiting until the timeout", async () => {
+    const client = fakeClient([{ reviews: [codexReview(HEAD)] }]);
+    const clock = fakeClock();
+    const { result } = await waitForReview(
+      baseOptions({ reviewers: both(), absentMinutes: 0, timeoutMinutes: 15 }),
+      { client, ...clock }
+    );
+    assert.equal(result.status, "awaiting-human");
+    assert.deepEqual(result.outputs.pending, ["claude"]);
+    assert.equal(result.outputs.reviewers.claude, "pending");
+    assert.equal(client.calls.reactions, undefined);
+  });
+
+  test("every reviewer absent with --checks ends on the checks alone", async () => {
+    const client = fakeClient([{ checks: pass }]);
+    const clock = fakeClock();
+    const { result } = await waitForReview(
+      baseOptions({ reviewers: claudeOnly(), checks: true, absentMinutes: 10 }),
+      { client, ...clock }
+    );
+    assert.equal(result.status, "done");
+    assert.deepEqual(result.outputs.absent, ["claude"]);
+    assert.match(result.summary, /claude absent.*checks passed/);
+  });
+
+  test("every reviewer absent without --checks is awaiting-human with blockers", async () => {
+    const client = fakeClient([{}]);
+    const clock = fakeClock();
+    const { result } = await waitForReview(
+      baseOptions({ reviewers: claudeOnly(), absentMinutes: 10 }),
+      { client, ...clock }
+    );
+    assert.equal(result.status, "awaiting-human");
+    assert.deepEqual(result.outputs.absent, ["claude"]);
+    assert.equal(result.blockers.length, 1);
+    assert.match(
+      result.blockers[0],
+      /claude did not show up on #7 after 10 min/
+    );
+  });
+
+  test("an absent reviewer stays absent in the next wait of the same pull request", async () => {
+    const statePath = join(dir, "wait.json");
+    const clock = fakeClock();
+    const options = baseOptions({
+      reviewers: both(),
+      absentMinutes: 10,
+      statePath
+    });
+    const client = fakeClient([
+      { reviews: [codexReview(HEAD)] },
+      { reviews: [codexReview(HEAD)] }
+    ]);
+    const first = await waitForReview(options, { client, ...clock });
+    assert.equal(first.result.status, "done");
+    const second = await waitForReview(
+      { ...options, once: true },
+      { client, ...clock }
+    );
+    assert.equal(second.result.status, "done");
+    assert.equal(second.result.outputs.reviewers.claude, "absent");
+    assert.equal(second.result.outputs.polls, 1);
+  });
+
+  test("a trigger of its own restarts the window", async () => {
+    // codex triggers on its second poll (60 s), so it turns absent 10 min later.
+    const client = fakeClient([{}]);
+    const clock = fakeClock();
+    const { result } = await waitForReview(
+      baseOptions({ absentMinutes: 10, trigger: true }),
+      { client, ...clock }
+    );
+    assert.equal(client.calls.comment.length, 1);
+    assert.equal(result.status, "awaiting-human");
+    assert.deepEqual(result.outputs.absent, ["codex"]);
+    assert.equal(result.outputs.waited_seconds, 660);
+  });
+});
+
 describe("waiting for checks", () => {
   const check = (name, bucket) => ({ name, state: bucket, bucket });
   const reviewed = { reviews: [codexReview(HEAD)] };
@@ -975,6 +1124,9 @@ if (args[0] === "pr" && args[1] === "view") {
     assert.equal(res.status, 2);
     const bad = runCli(["7", "--poll-seconds", "nope"], []);
     assert.equal(bad.status, 2);
+    const absent = runCli(["7", "--once", "--absent-minutes", "-1"], []);
+    assert.equal(absent.status, 2);
+    assert.match(absent.stderr, /--absent-minutes must be a number >= 0/);
   });
 
   test("a run dir without run.json is refused", () => {

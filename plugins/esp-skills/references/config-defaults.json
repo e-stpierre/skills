@@ -79,7 +79,8 @@
       "timeout_minutes": 30,
       "poll_seconds": 60,
       "auto_trigger": false,
-      "checks_grace_seconds": 120
+      "checks_grace_seconds": 120,
+      "absent_minutes": 10
     }
   },
   "merge": {

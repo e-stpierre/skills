@@ -125,6 +125,43 @@ export function prLoopAction(
   };
 }
 
+/**
+ * Log one medium-risk policy decision per reviewer the wait marked absent,
+ * once per run (a reviewer stays absent across rounds). Returns the names.
+ */
+export function logAbsentReviewers(dir, result, env = process.env) {
+  const outputs = result?.outputs ?? {};
+  const reviewers = outputs.reviewers ?? {};
+  const names = Object.keys(reviewers).filter(
+    (name) => reviewers[name] === "absent"
+  );
+  if (names.length === 0) return [];
+  const minutes = outputs.absent_minutes;
+  const logged = new Set(
+    collectRunArtifacts(dir)
+      .decisions.filter((d) => d.phase === WAIT_STEP)
+      .map((d) => d.decision)
+  );
+  for (const name of names) {
+    const decision = `Did not wait for ${name}: no activity after ${minutes ?? "?"} min`;
+    if (logged.has(decision)) continue;
+    appendDecision(
+      dir,
+      {
+        phase: WAIT_STEP,
+        source: "policy",
+        risk: "medium",
+        decision,
+        rationale: `B-Decide: fix-review.wait.absent_minutes: ${name} left no review, comment or reaction on the pull request, so it is likely not enabled in the repository`,
+        "x-esp-class": "B-Decide"
+      },
+      env
+    );
+    logged.add(decision);
+  }
+  return names;
+}
+
 export function cmdPrLoop(options, env = process.env) {
   const dir = runDirOf(options);
   const after = options.after;
@@ -135,7 +172,9 @@ export function cmdPrLoop(options, env = process.env) {
     readStepResults(dir),
     after === "wait" ? WAIT_STEP : "fix-review"
   );
+  const absent = after === "wait" ? logAbsentReviewers(dir, result, env) : [];
   const out = prLoopAction(state, after, result);
+  if (absent.length > 0) out.absent = absent;
   if (out.update || out.action === "stop") {
     updateState(
       dir,
