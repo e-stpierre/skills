@@ -652,7 +652,7 @@ export async function waitForReview(options, deps) {
       }
       carriedClock = false;
       // The absent window runs from the first wait on this pull request, and
-      // a reviewer found absent stays absent for the run.
+      // a reviewer found absent stays absent while it shows no activity.
       if (state.first_seen_at === null) {
         const same = previous && String(previous.pr) === String(pr.number);
         state.first_seen_at =
@@ -737,10 +737,14 @@ export async function waitForReview(options, deps) {
       let status = reviewerStatus(reviewer, snapshot);
       if (status.status !== "reviewed" && absentMs > 0) {
         const wasAbsent = state.absent.includes(reviewer.name);
-        if (
-          wasAbsent ||
-          (!hasActivity(reviewer, snapshot) &&
-            now().getTime() >= absentAt(reviewer))
+        const active = hasActivity(reviewer, snapshot);
+        if (active && wasAbsent) {
+          // Activity means installed: a reviewer found absent is pending again.
+          state.absent = state.absent.filter((n) => n !== reviewer.name);
+          log(`${reviewer.name} active on #${state.pr}: no longer absent`);
+        } else if (
+          !active &&
+          (wasAbsent || now().getTime() >= absentAt(reviewer))
         ) {
           status = { ...status, status: "absent", kind: null };
           if (!wasAbsent) {

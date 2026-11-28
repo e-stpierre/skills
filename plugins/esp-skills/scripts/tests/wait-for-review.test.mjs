@@ -879,6 +879,38 @@ describe("absent reviewers", () => {
     assert.equal(second.result.outputs.polls, 1);
   });
 
+  test("an absent reviewer that shows activity in a later wait is pending again", async () => {
+    const statePath = join(dir, "wait.json");
+    const clock = fakeClock();
+    const options = baseOptions({
+      reviewers: both(),
+      absentMinutes: 10,
+      statePath
+    });
+    const first = await waitForReview(options, {
+      client: fakeClient([{ reviews: [codexReview(HEAD)] }]),
+      ...clock
+    });
+    assert.equal(first.result.outputs.reviewers.claude, "absent");
+    const lines = [];
+    const client = fakeClient([
+      {
+        reviews: [
+          codexReview(HEAD),
+          codexReview(OLD, { id: 2, login: "claude[bot]" })
+        ]
+      }
+    ]);
+    const second = await waitForReview(
+      { ...options, once: true },
+      { client, ...clock, log: (line) => lines.push(line) }
+    );
+    assert.equal(second.result.outputs.reviewers.claude, "pending");
+    assert.equal(second.result.outputs.absent, undefined);
+    assert.deepEqual(second.state.absent, []);
+    assert.ok(lines.includes("claude active on #7: no longer absent"));
+  });
+
   test("a trigger of its own restarts the window", async () => {
     // codex triggers on its second poll (60 s), so it turns absent 10 min later.
     const client = fakeClient([{}]);
