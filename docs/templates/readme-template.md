@@ -38,7 +38,7 @@ SECTION ORDER:
 NEVER INCLUDE:
 - Migration Notes (handle in CHANGELOG.md instead)
 - Time estimates or scheduling information
-- Information already in root README (marketplace setup, contributing, license)
+- Information already in root README (marketplace setup, contributing, license), except the marked install block copied verbatim from docs/install.md into an Install subsection of Overview (pnpm validate checks the copy)
 -->
 
 # {{plugin_name}}

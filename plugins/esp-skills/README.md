@@ -4,7 +4,7 @@
 
 A single plugin bundling every skill in this repository: standardized git workflows, GitHub PR maintenance, high-signal code review, interactive SDLC planning and analysis, lightweight helpers, markdown style enforcement, skill authoring, and the orchestration of changes that span several pull requests or repositories. Skills are human-in-the-loop by default: they infer what they can from context and ask clarifying questions only when needed. Skills marked **Beta** are usable but may change.
 
-Every skill is invoked as `/esp-skills:<skill>`. Unqualified names (`/esp-commit`, `/esp-qna`) also work as long as no other installed plugin provides a skill with the same name.
+Every skill is invoked as `/esp-skills:<skill>` in Claude Code and as `$<skill>` in Codex (see [Install](#install)). In Claude Code, unqualified names (`/esp-commit`, `/esp-qna`) also work as long as no other installed plugin provides a skill with the same name.
 
 Arguments work like a standard CLI: discrete values are named options with a short and a long name (`-t|--type <type>`), and only trailing free text is positional (see [Complete Examples](#complete-examples)).
 
@@ -27,6 +27,78 @@ Arguments work like a standard CLI: discrete values are named options with a sho
 - `/esp-skills:esp-analyze --type security` - Analyze the codebase for security issues
 - `/esp-skills:esp-qna How does OAuth 2.0 work?` - Get a concise answer without code changes
 - `/esp-skills:esp-config set --key pr.draft true` - Change a configuration default
+
+### Install
+
+<!-- esp-install:start -->
+
+**Claude Code**: add the marketplace and install the plugin from a session:
+
+```bash
+/plugin marketplace add e-stpierre/skills
+/plugin install esp-skills@esp
+```
+
+To pick up a new version, refresh the marketplace, then update the plugin:
+
+```bash
+/plugin marketplace update esp
+/plugin update esp-skills@esp
+```
+
+**Codex**: add the marketplace and install the plugin from a terminal, then check that it is installed:
+
+```bash
+codex plugin marketplace add e-stpierre/skills
+codex plugin add esp-skills@esp
+codex plugin list --marketplace esp --json
+```
+
+To pick up a new version, refresh the marketplace snapshot, then add the plugin again:
+
+```bash
+codex plugin marketplace upgrade esp
+codex plugin add esp-skills@esp
+```
+
+**Pick one install route per harness**: install esp-skills in each harness from this marketplace only. A second route (a copy of the skills, another skill installer) loads duplicate skills that shadow each other and update separately.
+
+**Pin a release**: add the marketplace at a release tag to stay on that version (replace `v0.12.5` with any release tag):
+
+```bash
+# Claude Code
+/plugin marketplace add e-stpierre/skills#v0.12.5
+
+# Codex: either form
+codex plugin marketplace add e-stpierre/skills@v0.12.5
+codex plugin marketplace add e-stpierre/skills --ref v0.12.5
+```
+
+**Invoke a skill**:
+
+| Harness     | Syntax                                                                                         | Example                  |
+| ----------- | ---------------------------------------------------------------------------------------------- | ------------------------ |
+| Claude Code | `/esp-skills:<skill>`, or `/<skill>` when no other installed plugin has a skill with that name | `/esp-skills:esp-commit` |
+| Codex       | `$<skill>`, or pick it from `/skills`                                                          | `$esp-commit`            |
+
+**Verified**: Codex remote install on 2026-11-26; version resolution from `plugin.json` with Claude Code 2.1.332 and Codex CLI 0.167.0 on 2026-11-28.
+
+<!-- esp-install:end -->
+
+### Harness Support
+
+How each skill group runs in each harness: `Full`, `Degraded` (runs with a limit, named in parentheses) or `Unsupported`.
+
+| Skills                                                                | Claude Code | Codex                                  | Claude cloud               | claude.ai chat      |
+| --------------------------------------------------------------------- | ----------- | -------------------------------------- | -------------------------- | ------------------- |
+| esp-branch, esp-commit, esp-pr, esp-markdown, esp-qna, esp-rubberduck | Full        | Full                                   | Full                       | Degraded (no shell) |
+| esp-config, esp-analyze, esp-create-skill, esp-plan, esp-recap        | Full        | Full                                   | Full                       | Unsupported         |
+| esp-review, esp-fix-review, esp-merge                                 | Full        | Full (inline review without subagents) | Degraded (GraphQL)         | Unsupported         |
+| esp-ship, esp-orchestrate                                             | Full        | Degraded (sequential)                  | Degraded (GraphQL, waits)  | Unsupported         |
+| esp-ralph                                                             | Full        | Unsupported (refused)                  | Full                       | Unsupported         |
+| esp-codex                                                             | Full        | Unsupported (refused inside Codex)     | Unsupported (no Codex CLI) | Unsupported         |
+
+Codex shipping and orchestration stay `Degraded` until the pause-and-resume check of a later release. The Claude cloud cells come from research, not from a run: `gh` calls backed by GraphQL (PR threads, merge readiness) are expected to fail there.
 
 ## Documentation
 
@@ -488,6 +560,19 @@ A permission prompt stalls a loop nobody is watching. Allow these rules (in `.cl
 ```
 
 Every Codex call goes through `codex.mjs`, which `Bash(node *esp-skills*)` covers: leave `codex` itself out of the allow list, so no agent can start it outside the sandbox. `Bash(git *)` and `Bash(gh *)` also allow force-pushes and pull request merges, which the iterations are told never to do; narrow them to the subcommands your loop needs (`Bash(git commit *)`, `Bash(gh pr create *)`, ...) for a hard guarantee.
+
+In Codex, an approval prompt stalls a run the same way. Set the approval and sandbox policy in `.codex/config.toml` (in a trusted project) or `~/.codex/config.toml`:
+
+```toml
+approval_policy = "never"
+sandbox_mode = "workspace-write"
+
+[sandbox_workspace_write]
+network_access = true
+writable_roots = ["/home/<you>/.esp-skills/runs"]
+```
+
+`approval_policy = "never"` fails a command the sandbox blocks instead of asking. `workspace-write` limits writes to the repository: `network_access = true` lets `git push` and `gh` reach GitHub, and `writable_roots` adds the esp-skills runs root (`~/.esp-skills/runs` by default, written as an absolute path), which sits outside the workspace. The repository's own gate commands need nothing more inside the sandbox, but a gate that writes outside the repository or downloads packages needs its path in `writable_roots` or the network setting above.
 
 ### Shared References
 
