@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.0
+
+- The review wait detects a reviewer's reactions on the pull request description: `fix-review.wait.reviewers.<name>.reactions` (`done`, `in_progress`), set for Codex by default
+- A requested reviewer with no activity on the pull request `fix-review.wait.absent_minutes` after the first wait (default 10, `--absent-minutes`) is marked `absent` and stops blocking the wait
+- `esp-ship --resume --reviewers <names>` replaces the reviewers recorded in `ship.json`; `next` hands them to the wait
+- Per-repository reviewers: this repository sets `fix-review.wait.default_reviewers` to `["codex"]` in `.esp-skills/config.json`, and the README documents the setup
+
 ## 0.12.6
 
 - The `low` risk level is restricted to routine and mechanical choices (track, routing, model, spawn, review gate, A-Fix, clear Rejects); every B-Decide is at least `medium`, and esp-plan and the inline track log it so

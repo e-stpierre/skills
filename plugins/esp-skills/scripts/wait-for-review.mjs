@@ -5,10 +5,12 @@
 // of a GitHub pull request and, with --checks, until no CI check of that head
 // is pending, without an LLM session polling: the skill starts this script in
 // the background and resumes when it exits. Each poll reads the pull request,
-// its reviews, its issue comments and (with --checks) its checks through
+// its reviews, its issue comments, the reactions on its description and
+// (with --checks) its checks through
 // `gh`, matches reviewer completion on the head SHA, optionally posts the
 // trigger comment of a reviewer that needs one, and backs off while nothing
-// changes. A failing check never ends the wait early: the reviews are always
+// changes. A reviewer with no activity at all on the pull request after
+// --absent-minutes is marked absent and no longer blocks the wait. A failing check never ends the wait early: the reviews are always
 // awaited, so the next fix round handles both.
 //
 // The last stdout line is the outcome as JSON ({ status, summary, outputs }):
@@ -43,6 +45,7 @@ export class WaitError extends Error {
 export const STATE_FORMAT = 1;
 export const DEFAULT_STATE_FILE = "fix-review-wait.json";
 export const DEFAULT_CHECKS_GRACE_SECONDS = 120;
+export const DEFAULT_ABSENT_MINUTES = 10;
 const SHORT_SHA = 7;
 const MAX_CONSECUTIVE_ERRORS = 5;
 const CODEX_STATE = /<!--\s*codex-review-state:v1\s+(\{.*?\})\s*-->/s;
@@ -63,9 +66,10 @@ export function sameLogin(a, b) {
 }
 
 /**
- * Resolve requested reviewer names to `{ name, login, trigger }`. A name found
- * in `fix-review.wait.reviewers` uses its login and trigger. Any other value is
- * taken as a raw login with no trigger.
+ * Resolve requested reviewer names to `{ name, login, trigger, reactions? }`.
+ * A name found in `fix-review.wait.reviewers` uses its login, trigger and
+ * reactions (`{ done, in_progress }` reaction contents). Any other value is
+ * taken as a raw login with no trigger and no reactions.
  */
 export function resolveReviewers(
   names,
@@ -85,7 +89,12 @@ export function resolveReviewers(
     const entry = configured[name];
     reviewers.push(
       entry
-        ? { name, login: entry.login, trigger: entry.trigger ?? null }
+        ? {
+            name,
+            login: entry.login,
+            trigger: entry.trigger ?? null,
+            ...(entry.reactions ? { reactions: entry.reactions } : {})
+          }
         : { name, login: name, trigger: null }
     );
   }
@@ -133,12 +142,22 @@ export function codexState(body) {
  *    head SHA with status `completed` (Codex summary comment).
  * 3. A comment by the login without such a state, created or edited at or
  *    after the head commit date, that is not a progress placeholder.
+ * 4. A reaction by the login on the pull request description, created at or
+ *    after the head commit date, whose content is in `reviewer.reactions.done`
+ *    (an `in_progress` content means started). Reactions carry no SHA, so an
+ *    older one, or any one without a head date, is ignored.
  *
  * Returns `{ status: reviewed|in-progress|pending, kind, url, at, stale }`.
  * `stale` counts reviews by the login on other commits.
  */
 export function reviewerStatus(reviewer, snapshot) {
-  const { head, headDate, reviews = [], comments = [] } = snapshot;
+  const {
+    head,
+    headDate,
+    reviews = [],
+    comments = [],
+    reactions = []
+  } = snapshot;
   const mine = reviews.filter((r) => sameLogin(r.login, reviewer.login));
   const stale = mine.filter((r) => r.commit_id && r.commit_id !== head).length;
   const onHead = mine
@@ -222,6 +241,32 @@ export function reviewerStatus(reviewer, snapshot) {
       stale
     };
   }
+
+  const done = reviewer.reactions?.done ?? [];
+  const started = reviewer.reactions?.in_progress ?? [];
+  const since = Date.parse(headDate ?? "");
+  if ((done.length > 0 || started.length > 0) && Number.isFinite(since)) {
+    const recent = reactions
+      .filter(
+        (r) =>
+          sameLogin(r.login, reviewer.login) &&
+          Date.parse(r.created_at ?? "") >= since
+      )
+      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+    const reaction = (status, r) => ({
+      status,
+      kind: "reaction",
+      state: r.content ?? null,
+      id: r.id ?? null,
+      url: null,
+      at: r.created_at ?? null,
+      stale
+    });
+    const finished = recent.find((r) => done.includes(r.content));
+    if (finished) return reaction("reviewed", finished);
+    const begun = recent.find((r) => started.includes(r.content));
+    if (begun) inProgress ??= reaction("in-progress", begun);
+  }
   return (
     inProgress ?? {
       status: "pending",
@@ -232,6 +277,18 @@ export function reviewerStatus(reviewer, snapshot) {
       at: null,
       stale
     }
+  );
+}
+
+/**
+ * True when the reviewer's login left any review, comment or reaction on the
+ * pull request, on any commit: the reviewer is installed.
+ */
+export function hasActivity(reviewer, snapshot) {
+  const by = (list) =>
+    (list ?? []).some((item) => sameLogin(item.login, reviewer.login));
+  return (
+    by(snapshot.reviews) || by(snapshot.comments) || by(snapshot.reactions)
   );
 }
 
@@ -372,6 +429,17 @@ export function ghClient({ cwd, env = process.env } = {}) {
         ])
       );
     },
+    reactions(repo, number) {
+      return parseJsonLines(
+        gh([
+          "api",
+          "--paginate",
+          `repos/${repo}/issues/${number}/reactions?per_page=100`,
+          "--jq",
+          ".[] | {id, login: .user.login, content, created_at}"
+        ])
+      );
+    },
     comment(number, body) {
       gh(["pr", "comment", String(number), "--body", body]);
     },
@@ -432,7 +500,8 @@ function checksSummary(checks, pr, short) {
  * Wait for reviewers, and for checks with `checks`. Options: `pr`,
  * `reviewers` (resolved), `timeoutMinutes`, `pollSeconds`, `maxPollSeconds`,
  * `backoff`, `trigger`, `once`, `statePath`, `runDir`, `checks`,
- * `checksGraceSeconds`. Deps: `client`, `sleep(ms)`, `now()` (Date), `log(line)`, `env`.
+ * `checksGraceSeconds`, `absentMinutes` (0 or absent: never mark a reviewer
+ * absent). Deps: `client`, `sleep(ms)`, `now()` (Date), `log(line)`, `env`.
  * Returns `{ result, state }`.
  */
 export async function waitForReview(options, deps) {
@@ -444,6 +513,16 @@ export async function waitForReview(options, deps) {
     env = process.env
   } = deps;
   const reviewers = options.reviewers;
+  const absentMs = Math.max(0, options.absentMinutes ?? 0) * 60_000;
+  // Reactions are fetched only when a reviewer reads them, or as activity
+  // for the absent check.
+  const withReactions =
+    absentMs > 0 ||
+    reviewers.some(
+      (r) =>
+        (r.reactions?.done?.length ?? 0) > 0 ||
+        (r.reactions?.in_progress?.length ?? 0) > 0
+    );
   const timeoutMs = options.timeoutMinutes * 60_000;
   const base = options.pollSeconds;
   const cap = Math.max(base, options.maxPollSeconds ?? base * 5);
@@ -467,6 +546,9 @@ export async function waitForReview(options, deps) {
     updated_at: startedAt.toISOString(),
     ended_at: null,
     timeout_minutes: options.timeoutMinutes,
+    absent_minutes: options.absentMinutes ?? 0,
+    first_seen_at: null,
+    absent: [],
     polls: 0,
     status: "waiting",
     reviewers: {},
@@ -505,7 +587,10 @@ export async function waitForReview(options, deps) {
     const completed = names.filter(
       (n) => state.reviewers[n]?.status === "reviewed"
     );
-    const pending = names.filter((n) => !completed.includes(n));
+    const absent = names.filter((n) => state.reviewers[n]?.status === "absent");
+    const pending = names.filter(
+      (n) => !completed.includes(n) && !absent.includes(n)
+    );
     const result = {
       status,
       summary,
@@ -519,6 +604,9 @@ export async function waitForReview(options, deps) {
         ),
         completed,
         pending,
+        ...(absent.length > 0
+          ? { absent, absent_minutes: state.absent_minutes }
+          : {}),
         triggered: state.triggered
           .filter((t) => t.head === state.head)
           .map((t) => t.reviewer),
@@ -563,6 +651,15 @@ export async function waitForReview(options, deps) {
         deadline = startedAt.getTime() + timeoutMs;
       }
       carriedClock = false;
+      // The absent window runs from the first wait on this pull request, and
+      // a reviewer found absent stays absent while it shows no activity.
+      if (state.first_seen_at === null) {
+        const same = previous && String(previous.pr) === String(pr.number);
+        state.first_seen_at =
+          (same && previous.first_seen_at) || state.started_at;
+        state.absent =
+          same && Array.isArray(previous.absent) ? [...previous.absent] : [];
+      }
       state.pr = pr.number;
       state.url = pr.url;
       state.repo ??= repoFromUrl(pr.url);
@@ -590,8 +687,25 @@ export async function waitForReview(options, deps) {
         headDate: state.head_date,
         reviews: client.reviews(state.repo, state.pr),
         comments: client.comments(state.repo, state.pr),
+        reactions: [],
         checks: withChecks ? client.checks(state.pr) : null
       };
+      // A reactions error never fails the wait: it counts as no reactions,
+      // and it never makes a reviewer newly absent (see the absent check).
+      if (withReactions) {
+        try {
+          snapshot.reactions = client.reactions(state.repo, state.pr);
+        } catch (err) {
+          if (!(err instanceof WaitError) && !(err instanceof SyntaxError))
+            throw err;
+          snapshot.reactionsFailed = true;
+          state.errors = [
+            ...state.errors,
+            { at: now().toISOString(), message: err.message }
+          ].slice(-10);
+          log(`poll ${state.polls}: reactions: ${err.message}`);
+        }
+      }
       consecutiveErrors = 0;
     } catch (err) {
       if (!(err instanceof WaitError) && !(err instanceof SyntaxError))
@@ -613,8 +727,74 @@ export async function waitForReview(options, deps) {
       continue;
     }
 
+    const triggeredOnHead = (reviewer) =>
+      state.triggered.some(
+        (t) => t.reviewer === reviewer.name && t.head === state.head
+      );
+    // Record a trigger comment already posted for the head (by anyone).
+    const notePostedTrigger = (reviewer, snap) => {
+      if (!triggerPosted(reviewer.trigger, snap)) return false;
+      state.triggered.push({
+        reviewer: reviewer.name,
+        head: state.head,
+        at: now().toISOString(),
+        posted: false
+      });
+      return true;
+    };
+    const absentAt = (reviewer) => {
+      const triggers = state.triggered
+        .filter((t) => t.reviewer === reviewer.name)
+        .map((t) => Date.parse(t.at ?? ""))
+        .filter(Number.isFinite);
+      // A trigger of its own waits for an answer: the window restarts there.
+      return Math.max(Date.parse(state.first_seen_at), ...triggers) + absentMs;
+    };
     for (const reviewer of reviewers) {
-      const status = reviewerStatus(reviewer, snapshot);
+      let status = reviewerStatus(reviewer, snapshot);
+      if (status.status !== "reviewed" && absentMs > 0) {
+        // Triggers come before absence: one already posted since the head
+        // commit restarts the window before the window is checked.
+        if (
+          options.trigger &&
+          status.status !== "in-progress" &&
+          !triggeredOnHead(reviewer)
+        )
+          notePostedTrigger(reviewer, snapshot);
+        const wasAbsent = state.absent.includes(reviewer.name);
+        const active = hasActivity(reviewer, snapshot);
+        const windowOpen = now().getTime() < absentAt(reviewer);
+        // With auto-trigger, a reviewer is never newly absent before the
+        // wait triggered it on this head.
+        const awaitingTrigger =
+          options.trigger &&
+          !options.once &&
+          Boolean(reviewer.trigger) &&
+          !triggeredOnHead(reviewer);
+        if (active && wasAbsent) {
+          // Activity means installed: a reviewer found absent is pending again.
+          state.absent = state.absent.filter((n) => n !== reviewer.name);
+          log(`${reviewer.name} active on #${state.pr}: no longer absent`);
+        } else if (!active && wasAbsent && windowOpen) {
+          // A fresh trigger restarted the window: pending again until it ends.
+          state.absent = state.absent.filter((n) => n !== reviewer.name);
+          log(`${reviewer.name} triggered on #${state.pr}: no longer absent`);
+        } else if (
+          !active &&
+          (wasAbsent ||
+            // Without the reactions, a reaction-only reviewer looks inactive:
+            // it turns absent only on a poll that fetched them.
+            (!snapshot.reactionsFailed && !windowOpen && !awaitingTrigger))
+        ) {
+          status = { ...status, status: "absent", kind: null };
+          if (!wasAbsent) {
+            state.absent.push(reviewer.name);
+            log(
+              `${reviewer.name} absent: no activity on #${state.pr} after ${state.absent_minutes} min`
+            );
+          }
+        }
+      }
       state.reviewers[reviewer.name] = {
         login: reviewer.login,
         head: state.head,
@@ -641,14 +821,36 @@ export async function waitForReview(options, deps) {
     }
     const checksPending = withChecks ? state.checks.pending : [];
 
+    const absent = reviewers.filter(
+      (r) => state.reviewers[r.name].status === "absent"
+    );
     const pending = reviewers.filter(
-      (r) => state.reviewers[r.name].status !== "reviewed"
+      (r) => !["reviewed", "absent"].includes(state.reviewers[r.name].status)
     );
     const short = state.head.slice(0, SHORT_SHA);
     if (pending.length === 0 && checksPending.length === 0) {
-      const names = reviewers.map((r) => r.name).join(", ");
+      const names = reviewers
+        .filter((r) => state.reviewers[r.name].status === "reviewed")
+        .map((r) => r.name)
+        .join(", ");
+      const absentNames = absent.map((r) => r.name).join(", ");
+      const absentPart = `${absentNames} absent (no activity on #${state.pr} after ${state.absent_minutes} min)`;
+      // Every reviewer absent and no checks to wait for: nothing reviewed.
+      if (!names && !withChecks) {
+        return finish(
+          "awaiting-human",
+          `No reviewer showed up on #${state.pr}: ${absentPart}.`,
+          {
+            blockers: absent.map(
+              (r) =>
+                `${r.name} did not show up on #${state.pr} after ${state.absent_minutes} min: check that it is enabled in the repository, or continue without it.`
+            )
+          }
+        );
+      }
       const parts = [];
       if (names) parts.push(`${names} reviewed #${state.pr} at ${short}`);
+      if (absent.length > 0) parts.push(absentPart);
       if (withChecks) parts.push(checksSummary(state.checks, state.pr, short));
       return finish("done", `${parts.join("; ")}.`);
     }
@@ -672,21 +874,8 @@ export async function waitForReview(options, deps) {
           state.reviewers[reviewer.name].status === "in-progress"
         )
           continue;
-        if (
-          state.triggered.some(
-            (t) => t.reviewer === reviewer.name && t.head === state.head
-          )
-        )
-          continue;
-        if (triggerPosted(reviewer.trigger, snapshot)) {
-          state.triggered.push({
-            reviewer: reviewer.name,
-            head: state.head,
-            at: now().toISOString(),
-            posted: false
-          });
-          continue;
-        }
+        if (triggeredOnHead(reviewer)) continue;
+        if (notePostedTrigger(reviewer, snapshot)) continue;
         if (lastKey === null || !lastKey.startsWith(`${state.head}|`)) continue;
         try {
           client.comment(state.pr, reviewer.trigger);
@@ -736,9 +925,18 @@ export async function waitForReview(options, deps) {
     const key = `${state.head}|${reviewers.map((r) => `${r.name}:${state.reviewers[r.name].status}`).join(",")}${checksKey}`;
     if (key !== lastKey) idle = 0;
     lastKey = key;
+    // Poll again when the next pending reviewer can turn absent.
+    const absentIn =
+      absentMs > 0
+        ? pending
+            .filter((r) => !hasActivity(r, snapshot))
+            .map((r) => absentAt(r) - now().getTime())
+            .filter((ms) => ms > 0)
+        : [];
     const wait = Math.min(
       nextInterval(base, factor, idle++, cap) * 1000,
-      remaining
+      remaining,
+      ...absentIn
     );
     state.updated_at = now().toISOString();
     state.next_poll_at = new Date(now().getTime() + wait).toISOString();
@@ -772,6 +970,9 @@ Options:
   --checks                   Also wait until no CI check of the head is pending (a
                              failing check does not end the wait early); the outcome
                              carries outputs.checks { failing, pending, passing }
+  --absent-minutes <n>       Stop waiting for a reviewer with no activity at all on the
+                             pull request after n minutes (0 disables; default:
+                             fix-review.wait.absent_minutes)
   --checks-grace-seconds <n> An empty check list is pending for n seconds after the
                              head commit (default: fix-review.wait.checks_grace_seconds)
   --once                     Check once and exit (status done, or awaiting-human while pending)
@@ -867,6 +1068,10 @@ export function resolveOptions(cli, positional, env = process.env) {
       cli["checks-grace-seconds"] !== undefined
         ? positiveNumber(cli["checks-grace-seconds"], "checks-grace-seconds", 0)
         : (section.checks_grace_seconds ?? DEFAULT_CHECKS_GRACE_SECONDS),
+    absentMinutes:
+      cli["absent-minutes"] !== undefined
+        ? positiveNumber(cli["absent-minutes"], "absent-minutes", 0)
+        : (section.absent_minutes ?? DEFAULT_ABSENT_MINUTES),
     timeoutMinutes:
       cli["timeout-minutes"] !== undefined
         ? positiveNumber(cli["timeout-minutes"], "timeout-minutes", 0)

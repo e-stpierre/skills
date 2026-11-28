@@ -665,6 +665,16 @@ describe("init: adoption, merge policy, checks and parent run", () => {
     assert.equal("checks_grace_seconds" in ship("next").json(), false);
   });
 
+  test("next at fix-review carries the reviewers, kept or replaced by a resume", () => {
+    initInline("--reviewers", "claude");
+    finishUntil("fix-review");
+    assert.equal(ship("next").json().reviewers, "claude");
+    assert.equal(ship("init", "--resume").json().reviewers, "claude");
+    assert.equal(ship("next").json().reviewers, "claude");
+    ship("init", "--resume", "--reviewers", "codex");
+    assert.equal(ship("next").json().reviewers, "codex");
+  });
+
   test("--parent-run links both runs and freezes the parent snapshot under the project config", () => {
     const created = cli(RUNS, [
       "create",
@@ -1149,6 +1159,38 @@ describe("loops", () => {
     assert.equal(ship("pr-loop", "--after", "await").code, 2);
   });
 
+  test("pr-loop --after wait logs one medium-risk decision per absent reviewer", () => {
+    init();
+    const wait = done({
+      reviewers: { claude: "absent", codex: "reviewed" },
+      completed: ["codex"],
+      pending: [],
+      absent: ["claude"],
+      absent_minutes: 10
+    });
+    writeStep("fix-review-wait", wait);
+    const out = ship("pr-loop", "--after", "wait").json();
+    assert.equal(out.action, "fix");
+    assert.deepEqual(out.absent, ["claude"]);
+    // A later round with the same absent reviewer logs nothing new.
+    writeStep("fix-review-wait", wait);
+    ship("pr-loop", "--after", "wait");
+    const absent = jsonl("decisions.jsonl").filter(
+      (d) => d.phase === "fix-review-wait"
+    );
+    assert.equal(absent.length, 1);
+    assert.equal(absent[0].source, "policy");
+    assert.equal(absent[0].risk, "medium");
+    assert.equal(
+      absent[0].decision,
+      "Did not wait for claude: no activity after 10 min"
+    );
+    const body = ship("pr-body").stdout;
+    assert.match(body, /Did not wait for claude: no activity after 10 min/);
+    writeStep("fix-review-wait", done({ reviewers: { codex: "reviewed" } }));
+    assert.equal(ship("pr-loop", "--after", "wait").json().absent, undefined);
+  });
+
   test("pr-loop records the rounds and the stop, on both tracks", () => {
     for (const track of ["orchestrated", "inline"]) {
       rmSync(join(runDir, "ship.json"), { force: true });
@@ -1518,6 +1560,15 @@ describe("stop, halt and resume", () => {
     assert.equal(resumed.builder_model, "opus");
     assert.equal(resumed.flags.parallel, true);
     assert.equal(ship("init", "--resume", "--model", "gpt").code, 2);
+  });
+
+  test("a resume with --reviewers replaces the recorded reviewers", () => {
+    init("--reviewers", "claude");
+    ship("stop", "--status", "awaiting-human", "--reason", "open question");
+    assert.equal(ship("init", "--resume").json().reviewers, "claude");
+    const resumed = ship("init", "--resume", "--reviewers", "codex").json();
+    assert.equal(resumed.reviewers, "codex");
+    assert.equal(state().reviewers, "codex");
   });
 
   test("a resume leaves a failed stop and a halt in place", () => {
