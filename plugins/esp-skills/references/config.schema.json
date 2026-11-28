@@ -287,7 +287,7 @@
               "minimum": 0
             },
             "absent_minutes": {
-              "description": "Stop waiting for a requested reviewer with no review, comment or reaction on the pull request, on any commit, this long after the first wait started (0 disables). A trigger comment posted for the reviewer restarts its absent window.",
+              "description": "Stop waiting for a requested reviewer with no review, comment or reaction on the pull request, on any commit, this long after the first wait started (0 disables). With fix-review.wait.auto_trigger on, the absent window restarts when the wait posts the reviewer's trigger comment or finds one already posted since the head commit.",
               "type": "integer",
               "minimum": 0
             }

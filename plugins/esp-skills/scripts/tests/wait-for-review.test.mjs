@@ -911,6 +911,52 @@ describe("absent reviewers", () => {
     assert.ok(lines.includes("claude active on #7: no longer absent"));
   });
 
+  test("a failed reactions fetch never newly marks a reaction-only reviewer absent", async () => {
+    const statePath = join(dir, "wait.json");
+    const clock = fakeClock();
+    const options = baseOptions({
+      reviewers: resolveReviewers(["claude", "codex"], WITH_REACTIONS),
+      checks: true,
+      absentMinutes: 10,
+      statePath
+    });
+    const first = await waitForReview(options, {
+      client: fakeClient([
+        {
+          reviews: [codexReview(HEAD, { login: "claude[bot]" })],
+          reactions: [reaction("+1", "2026-11-08T10:04:00Z")],
+          checks: pass
+        }
+      ]),
+      ...clock
+    });
+    assert.equal(first.result.status, "done");
+    assert.equal(first.state.reviewers.codex.kind, "reaction");
+    await clock.sleep(20 * 60 * 1000);
+    const second = await waitForReview(
+      { ...options, once: true },
+      {
+        client: fakeClient([
+          {
+            head: OLD,
+            headDate: "2026-11-08T10:24:00Z",
+            reviews: [
+              codexReview(HEAD, { login: "claude[bot]" }),
+              codexReview(OLD, { id: 2, login: "claude[bot]" })
+            ],
+            reactions: new WaitError("gh api reactions failed: HTTP 502"),
+            checks: pass
+          }
+        ]),
+        ...clock
+      }
+    );
+    assert.notEqual(second.result.status, "done");
+    assert.equal(second.result.outputs.reviewers.codex, "pending");
+    assert.equal(second.result.outputs.absent, undefined);
+    assert.deepEqual(second.state.absent, []);
+  });
+
   test("a trigger of its own restarts the window", async () => {
     // codex triggers on its second poll (60 s), so it turns absent 10 min later.
     const client = fakeClient([{}]);

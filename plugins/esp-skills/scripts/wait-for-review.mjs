@@ -690,13 +690,15 @@ export async function waitForReview(options, deps) {
         reactions: [],
         checks: withChecks ? client.checks(state.pr) : null
       };
-      // A reactions error never fails the wait: it counts as no reactions.
+      // A reactions error never fails the wait: it counts as no reactions,
+      // and it never makes a reviewer newly absent (see the absent check).
       if (withReactions) {
         try {
           snapshot.reactions = client.reactions(state.repo, state.pr);
         } catch (err) {
           if (!(err instanceof WaitError) && !(err instanceof SyntaxError))
             throw err;
+          snapshot.reactionsFailed = true;
           state.errors = [
             ...state.errors,
             { at: now().toISOString(), message: err.message }
@@ -744,7 +746,11 @@ export async function waitForReview(options, deps) {
           log(`${reviewer.name} active on #${state.pr}: no longer absent`);
         } else if (
           !active &&
-          (wasAbsent || now().getTime() >= absentAt(reviewer))
+          (wasAbsent ||
+            // Without the reactions, a reaction-only reviewer looks inactive:
+            // it turns absent only on a poll that fetched them.
+            (!snapshot.reactionsFailed &&
+              now().getTime() >= absentAt(reviewer)))
         ) {
           status = { ...status, status: "absent", kind: null };
           if (!wasAbsent) {
