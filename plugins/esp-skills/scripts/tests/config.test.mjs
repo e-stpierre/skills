@@ -121,6 +121,11 @@ describe("schema and defaults", () => {
     assert.equal(fixReview.wait.poll_seconds, 60);
     assert.equal(fixReview.wait.auto_trigger, false);
     assert.equal(fixReview.wait.checks_grace_seconds, 120);
+    assert.deepEqual(fixReview.wait.reviewers.codex.reactions, {
+      done: ["+1"],
+      in_progress: ["eyes"]
+    });
+    assert.equal(fixReview.wait.reviewers.claude.reactions, undefined);
   });
 
   test("ralph declares the loop defaults and rejects invalid values", () => {
@@ -597,6 +602,32 @@ describe("invalid config", () => {
     const result = cli("validate");
     assert.equal(result.code, 1);
     assert.match(result.stderr, /branch\.patern: is not a known key/);
+  });
+
+  test("reviewer reactions accept done and in_progress, and reject unknown keys", () => {
+    const reviewer = (reactions) => ({
+      "fix-review": {
+        wait: {
+          reviewers: { bot: { login: "bot[bot]", trigger: null, reactions } }
+        }
+      }
+    });
+    writeJson(
+      join(home, "config.json"),
+      reviewer({ done: ["+1", "hooray"], in_progress: ["eyes"] })
+    );
+    const good = cli("validate");
+    assert.equal(good.code, 0, good.stderr);
+    writeJson(
+      join(home, "config.json"),
+      reviewer({ done: ["+1"], started: [] })
+    );
+    const bad = cli("validate");
+    assert.equal(bad.code, 1);
+    assert.match(
+      bad.stderr,
+      /fix-review\.wait\.reviewers\.bot\.reactions\.started: is not a known key/
+    );
   });
 
   test("nested model choices are validated", () => {

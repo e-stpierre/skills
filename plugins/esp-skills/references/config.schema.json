@@ -246,6 +246,25 @@
                   "trigger": {
                     "description": "Comment that triggers a review. null when the reviewer runs on its own.",
                     "type": ["string", "null"]
+                  },
+                  "reactions": {
+                    "description": "Reactions by the reviewer on the pull request description, added at or after the head commit, that report its state.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "done": {
+                        "description": "Reaction contents that mean reviewed with no findings (e.g. +1).",
+                        "type": "array",
+                        "items": { "type": "string", "minLength": 1 },
+                        "uniqueItems": true
+                      },
+                      "in_progress": {
+                        "description": "Reaction contents that mean the review started (e.g. eyes).",
+                        "type": "array",
+                        "items": { "type": "string", "minLength": 1 },
+                        "uniqueItems": true
+                      }
+                    }
                   }
                 }
               }

@@ -42,7 +42,8 @@ function codexSummary(sha, status) {
 
 /**
  * A scripted fake GitHub client. `steps` is a list of per-poll snapshots:
- * `{ head, state, reviews, comments }`; the last one repeats.
+ * `{ head, state, reviews, comments, reactions }`; the last one repeats. A
+ * `reactions` value that is an Error is thrown by the reactions call.
  */
 function fakeClient(steps, { failures = 0 } = {}) {
   let poll = -1;
@@ -75,6 +76,12 @@ function fakeClient(steps, { failures = 0 } = {}) {
     },
     comments() {
       return current().comments ?? [];
+    },
+    reactions() {
+      calls.reactions = (calls.reactions ?? 0) + 1;
+      const reactions = current().reactions ?? [];
+      if (reactions instanceof Error) throw reactions;
+      return reactions;
     },
     comment(number, body) {
       calls.comment.push({ number, body });
@@ -121,6 +128,20 @@ const codexReview = (commit_id, extra = {}) => ({
   state: "COMMENTED",
   submitted_at: "2026-11-08T10:10:00Z",
   html_url: "https://github.com/o/r/pull/7#pullrequestreview-1",
+  ...extra
+});
+
+const CODEX_REACTIONS = { done: ["+1"], in_progress: ["eyes"] };
+const WITH_REACTIONS = {
+  ...CONFIGURED,
+  codex: { ...CONFIGURED.codex, reactions: CODEX_REACTIONS }
+};
+
+const reaction = (content, created_at, extra = {}) => ({
+  id: 5,
+  login: "chatgpt-codex-connector[bot]",
+  content,
+  created_at,
   ...extra
 });
 
@@ -282,6 +303,129 @@ describe("reviewerStatus", () => {
       }).status,
       "in-progress"
     );
+  });
+
+  describe("reactions", () => {
+    const codexR = resolveReviewers(["codex"], WITH_REACTIONS)[0];
+    const after = "2026-11-08T10:25:00Z";
+    const before = "2026-11-08T09:55:00Z";
+
+    test("resolveReviewers carries the configured reactions", () => {
+      assert.deepEqual(codexR.reactions, CODEX_REACTIONS);
+    });
+
+    test("a done reaction at or after the head commit completes the reviewer", () => {
+      const status = reviewerStatus(codexR, {
+        head: HEAD,
+        headDate: HEAD_DATE,
+        reactions: [reaction("+1", after)]
+      });
+      assert.equal(status.status, "reviewed");
+      assert.equal(status.kind, "reaction");
+      assert.equal(status.state, "+1");
+      assert.equal(status.at, after);
+      assert.equal(
+        reviewerStatus(codexR, {
+          head: HEAD,
+          headDate: HEAD_DATE,
+          reactions: [reaction("+1", HEAD_DATE)]
+        }).status,
+        "reviewed"
+      );
+    });
+
+    test("a reaction older than the head commit is ignored", () => {
+      const status = reviewerStatus(codexR, {
+        head: HEAD,
+        headDate: HEAD_DATE,
+        reactions: [reaction("+1", before), reaction("eyes", before)]
+      });
+      assert.equal(status.status, "pending");
+      assert.equal(
+        reviewerStatus(codexR, {
+          head: HEAD,
+          headDate: null,
+          reactions: [reaction("+1", after)]
+        }).status,
+        "pending"
+      );
+    });
+
+    test("an in-progress reaction means started, a later done reaction completes", () => {
+      const started = reviewerStatus(codexR, {
+        head: HEAD,
+        headDate: HEAD_DATE,
+        reactions: [reaction("eyes", after)]
+      });
+      assert.equal(started.status, "in-progress");
+      assert.equal(started.kind, "reaction");
+      assert.equal(
+        reviewerStatus(codexR, {
+          head: HEAD,
+          headDate: HEAD_DATE,
+          reactions: [
+            reaction("eyes", "2026-11-08T10:05:00Z"),
+            reaction("+1", after)
+          ]
+        }).status,
+        "reviewed"
+      );
+    });
+
+    test("a reaction by another login or with another content does not count", () => {
+      assert.equal(
+        reviewerStatus(codexR, {
+          head: HEAD,
+          headDate: HEAD_DATE,
+          reactions: [reaction("+1", after, { login: "someone" })]
+        }).status,
+        "pending"
+      );
+      assert.equal(
+        reviewerStatus(codexR, {
+          head: HEAD,
+          headDate: HEAD_DATE,
+          reactions: [reaction("heart", after)]
+        }).status,
+        "pending"
+      );
+    });
+
+    test("a reviewer without a reactions config ignores reactions", () => {
+      assert.equal(
+        reviewerStatus(codex, {
+          head: HEAD,
+          headDate: HEAD_DATE,
+          reactions: [reaction("+1", after)]
+        }).status,
+        "pending"
+      );
+    });
+
+    test("a review or a comment keeps precedence over a reaction", () => {
+      const review = reviewerStatus(codexR, {
+        head: HEAD,
+        headDate: HEAD_DATE,
+        reviews: [codexReview(HEAD)],
+        reactions: [reaction("+1", after)]
+      });
+      assert.equal(review.kind, "review");
+      const comment = reviewerStatus(codexR, {
+        head: HEAD,
+        headDate: HEAD_DATE,
+        comments: [
+          {
+            id: 9,
+            login: "chatgpt-codex-connector[bot]",
+            body: codexSummary(HEAD, "completed"),
+            created_at: after,
+            updated_at: after
+          }
+        ],
+        reactions: [reaction("+1", after)]
+      });
+      assert.equal(comment.kind, "comment");
+    });
   });
 
   test("triggerPosted only sees trigger comments on the current head", () => {
@@ -539,6 +683,68 @@ describe("waitForReview", () => {
   });
 });
 
+describe("waiting on reactions", () => {
+  test("a done reaction on the head ends the wait, a stale one before a new head does not", async () => {
+    const clock = fakeClock();
+    const client = fakeClient([
+      { reactions: [reaction("+1", "2026-11-08T10:20:00Z")] },
+      {
+        head: OLD,
+        headDate: "2026-11-08T10:30:00Z",
+        reactions: [reaction("+1", "2026-11-08T10:20:00Z")]
+      },
+      {
+        head: OLD,
+        headDate: "2026-11-08T10:30:00Z",
+        reactions: [
+          reaction("+1", "2026-11-08T10:20:00Z"),
+          reaction("+1", "2026-11-08T10:40:00Z", { id: 6 })
+        ]
+      }
+    ]);
+    const options = baseOptions({
+      reviewers: resolveReviewers(["codex"], WITH_REACTIONS),
+      once: true
+    });
+    const first = await waitForReview(options, { client, ...clock });
+    assert.equal(first.result.status, "done");
+    assert.equal(first.state.reviewers.codex.kind, "reaction");
+
+    const second = await waitForReview(
+      { ...options, once: false },
+      { client, ...clock }
+    );
+    assert.equal(second.result.status, "done");
+    assert.equal(second.result.outputs.head, OLD);
+    assert.equal(second.result.outputs.polls, 2);
+    assert.equal(second.state.reviewers.codex.id, 6);
+  });
+
+  test("a reactions error is logged and counts as no reactions", async () => {
+    const clock = fakeClock();
+    const client = fakeClient([
+      { reactions: new WaitError("gh api reactions failed: HTTP 502") }
+    ]);
+    const { result, state } = await waitForReview(
+      baseOptions({
+        reviewers: resolveReviewers(["codex"], WITH_REACTIONS),
+        once: true
+      }),
+      { client, ...clock }
+    );
+    assert.equal(result.status, "awaiting-human");
+    assert.equal(state.errors.length, 1);
+    assert.match(state.errors[0].message, /reactions failed/);
+  });
+
+  test("reactions are not fetched when no reviewer reads them", async () => {
+    const clock = fakeClock();
+    const client = fakeClient([{ reviews: [codexReview(HEAD)] }]);
+    await waitForReview(baseOptions({ once: true }), { client, ...clock });
+    assert.equal(client.calls.reactions, undefined);
+  });
+});
+
 describe("waiting for checks", () => {
   const check = (name, bucket) => ({ name, state: bucket, bucket });
   const reviewed = { reviews: [codexReview(HEAD)] };
@@ -716,6 +922,7 @@ if (args[0] === "pr" && args[1] === "view") {
 } else if (args[0] === "api" && args[2].includes("/reviews")) {
   for (const r of ${JSON.stringify(reviews)}) console.log(JSON.stringify(r));
 } else if (args[0] === "api" && args[2].includes("/comments")) {
+} else if (args[0] === "api" && args[2].includes("/reactions")) {
 } else if (args[0] === "pr" && args[1] === "checks") {
   console.log(JSON.stringify([{ name: "ci", state: "FAILURE", bucket: "fail", link: "", workflow: "ci" }]));
   process.exit(1);

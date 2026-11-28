@@ -71,7 +71,8 @@
         "claude": { "login": "claude[bot]", "trigger": null },
         "codex": {
           "login": "chatgpt-codex-connector[bot]",
-          "trigger": "@codex review"
+          "trigger": "@codex review",
+          "reactions": { "done": ["+1"], "in_progress": ["eyes"] }
         }
       },
       "default_reviewers": ["claude"],

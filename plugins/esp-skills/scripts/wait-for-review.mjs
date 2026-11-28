@@ -5,7 +5,8 @@
 // of a GitHub pull request and, with --checks, until no CI check of that head
 // is pending, without an LLM session polling: the skill starts this script in
 // the background and resumes when it exits. Each poll reads the pull request,
-// its reviews, its issue comments and (with --checks) its checks through
+// its reviews, its issue comments, the reactions on its description and
+// (with --checks) its checks through
 // `gh`, matches reviewer completion on the head SHA, optionally posts the
 // trigger comment of a reviewer that needs one, and backs off while nothing
 // changes. A failing check never ends the wait early: the reviews are always
@@ -63,9 +64,10 @@ export function sameLogin(a, b) {
 }
 
 /**
- * Resolve requested reviewer names to `{ name, login, trigger }`. A name found
- * in `fix-review.wait.reviewers` uses its login and trigger. Any other value is
- * taken as a raw login with no trigger.
+ * Resolve requested reviewer names to `{ name, login, trigger, reactions? }`.
+ * A name found in `fix-review.wait.reviewers` uses its login, trigger and
+ * reactions (`{ done, in_progress }` reaction contents). Any other value is
+ * taken as a raw login with no trigger and no reactions.
  */
 export function resolveReviewers(
   names,
@@ -85,7 +87,12 @@ export function resolveReviewers(
     const entry = configured[name];
     reviewers.push(
       entry
-        ? { name, login: entry.login, trigger: entry.trigger ?? null }
+        ? {
+            name,
+            login: entry.login,
+            trigger: entry.trigger ?? null,
+            ...(entry.reactions ? { reactions: entry.reactions } : {})
+          }
         : { name, login: name, trigger: null }
     );
   }
@@ -133,12 +140,22 @@ export function codexState(body) {
  *    head SHA with status `completed` (Codex summary comment).
  * 3. A comment by the login without such a state, created or edited at or
  *    after the head commit date, that is not a progress placeholder.
+ * 4. A reaction by the login on the pull request description, created at or
+ *    after the head commit date, whose content is in `reviewer.reactions.done`
+ *    (an `in_progress` content means started). Reactions carry no SHA, so an
+ *    older one, or any one without a head date, is ignored.
  *
  * Returns `{ status: reviewed|in-progress|pending, kind, url, at, stale }`.
  * `stale` counts reviews by the login on other commits.
  */
 export function reviewerStatus(reviewer, snapshot) {
-  const { head, headDate, reviews = [], comments = [] } = snapshot;
+  const {
+    head,
+    headDate,
+    reviews = [],
+    comments = [],
+    reactions = []
+  } = snapshot;
   const mine = reviews.filter((r) => sameLogin(r.login, reviewer.login));
   const stale = mine.filter((r) => r.commit_id && r.commit_id !== head).length;
   const onHead = mine
@@ -221,6 +238,32 @@ export function reviewerStatus(reviewer, snapshot) {
       at,
       stale
     };
+  }
+
+  const done = reviewer.reactions?.done ?? [];
+  const started = reviewer.reactions?.in_progress ?? [];
+  const since = Date.parse(headDate ?? "");
+  if ((done.length > 0 || started.length > 0) && Number.isFinite(since)) {
+    const recent = reactions
+      .filter(
+        (r) =>
+          sameLogin(r.login, reviewer.login) &&
+          Date.parse(r.created_at ?? "") >= since
+      )
+      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+    const reaction = (status, r) => ({
+      status,
+      kind: "reaction",
+      state: r.content ?? null,
+      id: r.id ?? null,
+      url: null,
+      at: r.created_at ?? null,
+      stale
+    });
+    const finished = recent.find((r) => done.includes(r.content));
+    if (finished) return reaction("reviewed", finished);
+    const begun = recent.find((r) => started.includes(r.content));
+    if (begun) inProgress ??= reaction("in-progress", begun);
   }
   return (
     inProgress ?? {
@@ -372,6 +415,17 @@ export function ghClient({ cwd, env = process.env } = {}) {
         ])
       );
     },
+    reactions(repo, number) {
+      return parseJsonLines(
+        gh([
+          "api",
+          "--paginate",
+          `repos/${repo}/issues/${number}/reactions?per_page=100`,
+          "--jq",
+          ".[] | {id, login: .user.login, content, created_at}"
+        ])
+      );
+    },
     comment(number, body) {
       gh(["pr", "comment", String(number), "--body", body]);
     },
@@ -444,6 +498,12 @@ export async function waitForReview(options, deps) {
     env = process.env
   } = deps;
   const reviewers = options.reviewers;
+  // Reactions are fetched only when a reviewer reads them.
+  const withReactions = reviewers.some(
+    (r) =>
+      (r.reactions?.done?.length ?? 0) > 0 ||
+      (r.reactions?.in_progress?.length ?? 0) > 0
+  );
   const timeoutMs = options.timeoutMinutes * 60_000;
   const base = options.pollSeconds;
   const cap = Math.max(base, options.maxPollSeconds ?? base * 5);
@@ -590,8 +650,23 @@ export async function waitForReview(options, deps) {
         headDate: state.head_date,
         reviews: client.reviews(state.repo, state.pr),
         comments: client.comments(state.repo, state.pr),
+        reactions: [],
         checks: withChecks ? client.checks(state.pr) : null
       };
+      // A reactions error never fails the wait: it counts as no reactions.
+      if (withReactions) {
+        try {
+          snapshot.reactions = client.reactions(state.repo, state.pr);
+        } catch (err) {
+          if (!(err instanceof WaitError) && !(err instanceof SyntaxError))
+            throw err;
+          state.errors = [
+            ...state.errors,
+            { at: now().toISOString(), message: err.message }
+          ].slice(-10);
+          log(`poll ${state.polls}: reactions: ${err.message}`);
+        }
+      }
       consecutiveErrors = 0;
     } catch (err) {
       if (!(err instanceof WaitError) && !(err instanceof SyntaxError))
