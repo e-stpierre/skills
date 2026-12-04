@@ -625,12 +625,14 @@ export function diffPlans(previous, next, completed = []) {
 
 // A task list is a markdown file with a checkbox progress list whose items
 // name work packages (`- [ ] ESH-03: Triage`) and one heading per package
-// (`### ESH-03: Triage`, at any level). Each package section may carry
-// `**Goal**`-style fields and Tasks, Acceptance Criteria and Validation
-// lists, as subsections or bold labels.
+// (`### ESH-03: Triage`, at any level). A package ID is a prefix, a hyphen
+// and a number (`ESH-03`), or one capital letter and a number (`T3`). Each
+// package section may carry `**Goal**`-style fields and Tasks (or
+// Requirements), Acceptance Criteria and Validation lists, as subsections or
+// bold labels.
 const PACKAGE_ID =
-  /^(?:\*\*|`)?([A-Z][A-Z0-9]*-\d+[a-z]?)\b(?:\*\*|`)?[\s:.)-]*/;
-const PACKAGE_REF = /\b[A-Z][A-Z0-9]*-\d+[a-z]?\b/g;
+  /^(?:\*\*|`)?((?:[A-Z][A-Z0-9]*-\d+|[A-Z]\d+)[a-z]?)\b(?:\*\*|`)?[\s:.)-]*/;
+const PACKAGE_REF = /\b(?:[A-Z][A-Z0-9]*-\d+|[A-Z]\d+)[a-z]?\b/g;
 const CHECKBOX = /^\s{0,3}[-*+]\s+\[([^\]])\]\s+(.*)$/;
 const ANY_HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
 const BOLD_FIELD = /^\s*(?:[-*+]\s+)?\*\*([A-Za-z][A-Za-z ]*?):?\*\*:?\s*(.*)$/;
@@ -639,6 +641,7 @@ const PACKAGE_FIELDS = {
   objective: "goal",
   complexity: "complexity",
   size: "complexity",
+  effort: "complexity",
   depends: "depends",
   "depends on": "depends",
   dependencies: "depends",
@@ -648,6 +651,7 @@ const PACKAGE_FIELDS = {
 const PACKAGE_LISTS = {
   tasks: "tasks",
   steps: "tasks",
+  requirements: "tasks",
   "acceptance criteria": "acceptance",
   acceptance: "acceptance",
   validation: "validation",
@@ -899,6 +903,25 @@ export function renderPlan({
   ].join("\n\n")}\n`;
 }
 
+// T-shirt sizes (`**Effort**: M`) map to the plan complexities.
+const SIZES = {
+  xs: "low",
+  s: "low",
+  small: "low",
+  m: "medium",
+  l: "high",
+  large: "high",
+  xl: "high"
+};
+
+function complexityOf(value) {
+  const v = String(value ?? "")
+    .trim()
+    .toLowerCase();
+  if (COMPLEXITIES.includes(v)) return v;
+  return SIZES[v] ?? "medium";
+}
+
 /** Order packages so each comes after the packages it depends on (stable). */
 function dependencyOrder(packages) {
   const byId = new Map(packages.map((p) => [p.id, p]));
@@ -940,9 +963,7 @@ export function importTaskList(text, { source = null, type, created } = {}) {
     id: idOf.get(p.id),
     title: `${p.id} ${p.title}`.trim(),
     goal: p.goal || p.title || p.id,
-    complexity: COMPLEXITIES.includes(p.complexity?.toLowerCase())
-      ? p.complexity.toLowerCase()
-      : "medium",
+    complexity: complexityOf(p.complexity),
     depends: p.depends.filter((d) => idOf.has(d)).map((d) => idOf.get(d)),
     files: p.files,
     tasks: p.tasks,
@@ -970,6 +991,14 @@ export function importTaskList(text, { source = null, type, created } = {}) {
     created,
     overview,
     context: [
+      ...(source
+        ? [
+            {
+              title: "Source Document",
+              body: `\`${source}\` holds the packages. Its sections outside the packages (decisions, required reading, conventions) apply to every milestone: read them before building one.`
+            }
+          ]
+        : []),
       {
         title: "Packages",
         body: listBlock(open.map((p) => `${idOf.get(p.id)}: ${p.id}`))

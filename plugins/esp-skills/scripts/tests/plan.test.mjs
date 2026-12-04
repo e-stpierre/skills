@@ -578,6 +578,81 @@ describe("task lists", () => {
     assert.deepEqual(plan.milestones[1].validation, ["npm test ui"]);
   });
 
+  test("short IDs, Requirements and Effort sizes import as packages", () => {
+    const text = `# Milestone 01
+
+Rebuild the stats.
+
+## Technical decisions
+
+- Seven attributes
+
+### Progress tracking
+
+- [x] T1 Add the attributes
+- [ ] T2 Add hit resolution
+- [ ] T3 Add attack speed tiers
+
+## Tasks
+
+### T1 Add the attributes
+
+**Status**: Completed
+**Effort**: M
+
+**Requirements**:
+
+- \`luk\` added
+
+### T2 Add hit resolution
+
+**Status**: Not Started
+**Effort**: L
+**Depends on**: T1
+
+**Requirements**:
+
+- A pure \`resolveHit\`
+
+**Acceptance criteria**:
+
+- [ ] A seeded test gives a 90% hit rate
+
+### T3 Add attack speed tiers
+
+**Status**: Not Started
+**Effort**: S
+**Depends on**: T1, T2
+
+**Requirements**:
+
+- \`ATTACK_SPEED_TIERS\`
+`;
+    const list = parseTaskList(text);
+    assert.deepEqual(
+      list.packages.map((p) => [p.id, p.checked, p.depends]),
+      [
+        ["T1", true, []],
+        ["T2", false, ["T1"]],
+        ["T3", false, ["T1", "T2"]]
+      ]
+    );
+    assert.deepEqual(list.packages[1].tasks, ["A pure `resolveHit`"]);
+    assert.deepEqual(list.packages[1].acceptance, [
+      "A seeded test gives a 90% hit rate"
+    ]);
+    const draft = importTaskList(text, { source: "/r/01_stats.md" });
+    const { plan } = parsePlan(draft.markdown);
+    assert.deepEqual(
+      plan.milestones.map((m) => [m.id, m.title, m.complexity, m.depends]),
+      [
+        ["M1", "T2 Add hit resolution", "high", []],
+        ["M2", "T3 Add attack speed tiers", "low", ["M1"]]
+      ]
+    );
+    assert.match(draft.markdown, /## Source Document\n\n`\/r\/01_stats\.md`/);
+  });
+
   test("a file without matching package headings has no packages", () => {
     assert.deepEqual(parseTaskList("# Notes\n\n- [ ] buy milk\n").packages, []);
     assert.deepEqual(parseTaskList(EXAMPLE).packages, []);
