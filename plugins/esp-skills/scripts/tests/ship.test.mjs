@@ -59,6 +59,7 @@ function cli(script, args, extraEnv = {}) {
       ...process.env,
       ESP_SKILLS_HOME: home,
       ESP_RUNS_NOW: NOW,
+      CLAUDE_CONFIG_DIR: join(home, ".claude"),
       ...extraEnv
     }
   });
@@ -2551,6 +2552,7 @@ describe("builder reuse", () => {
       agent_id: "a1",
       model: "sonnet",
       used: 40000,
+      used_source: "estimate",
       cost: 40000,
       limit: 250000
     });
@@ -2661,6 +2663,46 @@ describe("builder reuse", () => {
     });
     assert.equal(exact.decision, "reuse");
     assert.equal(exact.used + exact.cost, 250000);
+  });
+
+  test("the builder's transcript gives its measured context", () => {
+    plan(milestone("M1"), milestone("M2", { depends: "M1" }));
+    init();
+    run("M1", "a1", "--tokens", "100000");
+    finish("M1");
+    const sub = join(
+      home,
+      ".claude",
+      "projects",
+      "other-project",
+      "s1",
+      "subagents"
+    );
+    mkdirSync(sub, { recursive: true });
+    const call = (input, read) =>
+      JSON.stringify({
+        message: {
+          usage: {
+            input_tokens: input,
+            cache_creation_input_tokens: 1000,
+            cache_read_input_tokens: read,
+            output_tokens: 500
+          }
+        }
+      });
+    writeFileSync(
+      join(sub, "agent-a1.jsonl"),
+      `${call(2, 10000)}
+${call(3, 225000)}
+{"partial`
+    );
+    const out = reuse("M2", "--agent-id", "a1");
+    // 226503 measured + 40000 (low) > 250000: the reported 100000 is ignored.
+    assert.equal(out.used, 226503);
+    assert.equal(out.used_source, "transcript");
+    assert.equal(out.decision, "fresh");
+    // Another agent ID reads no transcript.
+    assert.equal(reuse("M2", "--agent-id", "zz").used_source, "reported");
   });
 
   test("configured limit and costs replace the defaults", () => {
