@@ -653,6 +653,27 @@ Rebuild the stats.
     assert.match(draft.markdown, /## Source Document\n\n`\/r\/01_stats\.md`/);
   });
 
+  test("Tasks and Requirements of one package are combined", () => {
+    const text = `# Backlog
+
+- [ ] BKL-1: API
+
+### BKL-1: API
+
+#### Tasks
+
+- Add the route
+
+#### Requirements
+
+- Return JSON
+`;
+    assert.deepEqual(parseTaskList(text).packages[0].tasks, [
+      "Add the route",
+      "Return JSON"
+    ]);
+  });
+
   test("a file without matching package headings has no packages", () => {
     assert.deepEqual(parseTaskList("# Notes\n\n- [ ] buy milk\n").packages, []);
     assert.deepEqual(parseTaskList(EXAMPLE).packages, []);

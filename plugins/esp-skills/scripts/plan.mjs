@@ -714,7 +714,13 @@ function parsePackageSection(lines) {
   let list = null;
   let buffer = [];
   const flush = () => {
-    if (list) out[list] = listItems(buffer).map(cleanItem).filter(Boolean);
+    // Append: two sections that map to one list (Tasks and Requirements)
+    // both keep their items.
+    if (list)
+      out[list] = [
+        ...out[list],
+        ...listItems(buffer).map(cleanItem).filter(Boolean)
+      ];
     buffer = [];
   };
   for (const l of lines) {

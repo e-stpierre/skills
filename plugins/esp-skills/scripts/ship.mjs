@@ -126,7 +126,9 @@ Commands:
     models <id>        Builder and verifier { model, effort } (--model <model> [--effort <level>];
                        --model defaults to the one recorded by init)
     reuse <id>         Continue the last builder with a milestone or spawn a fresh one:
-                       { decision: reuse|fresh, agent_id, reason, used, cost, limit }; logs a
+                       { decision: reuse|fresh, agent_id, reason, used, used_source, cost,
+                       limit }; used is measured from the builder's Claude Code transcript when
+                       it exists, else reported or estimated; logs a
                        policy decision (--agent-id <id> held by this session, --parallel,
                        --model, --effort)
     agent <id>         Record the builder agent of the current attempt (--agent-id <id>

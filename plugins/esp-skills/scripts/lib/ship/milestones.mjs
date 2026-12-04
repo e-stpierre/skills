@@ -17,6 +17,7 @@ import { withLock } from "../lock.mjs";
 import { filesOverlap, planBatches, readPlan, wholeRepo } from "../../plan.mjs";
 import { appendDecision, latestPlan, now } from "../../runs.mjs";
 import { gatesForOptions } from "./gates.mjs";
+import { measuredContext } from "./transcript.mjs";
 import {
   configOf,
   freezeConfig,
@@ -652,6 +653,8 @@ function builderModel(dir, state, m, options) {
  * session still holds the builder's agent ID, `id` is a retry of that builder
  * or depends on / shares files with a milestone it ran, the builder model and
  * effort of `id` equal the builder's, and `used + cost(id) <= limit`.
+ * `measured` is the builder's context read from its transcript: it replaces
+ * the reported or estimated usage when given.
  */
 export function reuseDecision({
   state,
@@ -660,17 +663,32 @@ export function reuseDecision({
   agentId = null,
   batch = [],
   limit = REUSE_DEFAULTS.limit_tokens,
-  cost = REUSE_DEFAULTS.cost
+  cost = REUSE_DEFAULTS.cost,
+  measured = null
 }) {
   const ms = state.milestones;
   const m = ms[id];
   const builder = state.builder ?? null;
-  const used = builder ? builderUsed(builder, cost) : 0;
+  const useMeasured = Boolean(builder) && Number.isInteger(measured);
+  const used = useMeasured
+    ? measured
+    : builder
+      ? builderUsed(builder, cost)
+      : 0;
+  const usedSource = useMeasured
+    ? "transcript"
+    : Number.isInteger(builder?.tokens) &&
+        (builder.tokens_runs ?? builder.runs.length) >= builder.runs.length
+      ? "reported"
+      : builder
+        ? "estimate"
+        : "none";
   const next = costOf(cost, m.complexity);
   const facts = {
     milestone: id,
     model,
     used,
+    used_source: usedSource,
     cost: next,
     limit,
     builder_agent_id: builder?.agent_id ?? null
@@ -736,11 +754,24 @@ export function cmdReuse(id, options, env = process.env) {
   const next = nextStep(state, {
     parallel: parallelOf(dir, state, options)
   });
+  const agentId = stringOption(options["agent-id"]);
+  // The transcript gives the exact context of the builder this session holds.
+  const measured =
+    agentId && agentId === state.builder?.agent_id
+      ? measuredContext(agentId, {
+          projectDir:
+            stringOption(options["project-dir"]) ??
+            shipJson(dir)?.project_dir ??
+            process.cwd(),
+          env
+        })
+      : null;
   const gate = reuseDecision({
     state,
     id,
     model: builderModel(dir, state, m, options),
-    agentId: stringOption(options["agent-id"]),
+    agentId,
+    measured: measured?.tokens ?? null,
     batch: ["run", "retry"].includes(next.action) ? next.batch : [],
     limit,
     cost
@@ -761,6 +792,7 @@ export function cmdReuse(id, options, env = process.env) {
         agent_id: gate.agent_id ?? gate.builder_agent_id,
         model: modelLabel(gate.model),
         used: gate.used,
+        used_source: gate.used_source,
         cost: gate.cost,
         limit: gate.limit
       }

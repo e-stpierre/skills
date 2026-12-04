@@ -4,6 +4,8 @@
 
 - Task lists accept short package IDs (`T1`), read `**Requirements**` as the tasks and `**Effort**` sizes (`S`, `M`, `L`) as the complexity
 - An imported plan names its source in a `## Source Document` section; esp-ship passes the plan path to each builder, which reads the plan context and the source document's shared sections (decisions, required reading)
+- Builder reuse measures the builder's context from its Claude Code transcript (`agent-<id>.jsonl`), and falls back to the reported or estimated usage elsewhere; `milestone reuse` returns `used_source`
+- A package's Tasks and Requirements sections are combined instead of the last one replacing the other
 - esp-plan fills a missing validation from the repository's test guidance, never with a command that guidance forbids
 
 ## 0.13.0
