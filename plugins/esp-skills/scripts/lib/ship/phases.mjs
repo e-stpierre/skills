@@ -425,25 +425,30 @@ export function cmdInit(options, env = process.env) {
   return { state_path: path, created: true, ...state };
 }
 
-/**
- * Resume a run. An awaiting-human stop is lifted and the phases it left
- * unfinished are restored, keeping the completed work. Halted and failed
- * runs stay stopped. --model, --parallel and --reviewers, when given, replace
- * the ones recorded at init.
- */
 /** Stops that --resume lifts: a human answered, or a fresh session took over. */
 export const RESUMABLE_STOPS = ["awaiting-human", "paused"];
 
+/**
+ * Resume a run. An awaiting-human or paused stop is lifted and the phases it
+ * left unfinished are restored, keeping the completed work. Halted and failed
+ * runs stay stopped. A run with no stop lost its session without recording one
+ * (a usage limit, a crash, a closed terminal): the time since its last state
+ * update counts as paused, so the wall-time budget does not charge the idle
+ * gap. --model, --parallel and --reviewers, when given, replace the ones
+ * recorded at init.
+ */
 export function resumeRun(dir, env = process.env, options = {}) {
   const model = modelOption(options.model);
   const reviewers = stringOption(options.reviewers);
   const path = statePath(dir);
   let resumed = null;
+  let interrupted = null;
   // Time spent stopped does not count against the wall-time budget.
   const addPause = (s, since) => {
     const gap = (now(env).getTime() - Date.parse(since ?? "")) / 60000;
-    if (Number.isFinite(gap) && gap > 0)
-      s.paused_minutes = (s.paused_minutes ?? 0) + gap;
+    if (!Number.isFinite(gap) || gap <= 0) return 0;
+    s.paused_minutes = (s.paused_minutes ?? 0) + gap;
+    return gap;
   };
   const state = updateState(
     dir,
@@ -452,7 +457,18 @@ export function resumeRun(dir, env = process.env, options = {}) {
       if (reviewers) s.reviewers = reviewers;
       if (options.parallel === true) s.flags = { ...s.flags, parallel: true };
       if (s.halt) return;
-      if (!RESUMABLE_STOPS.includes(s.stop?.status)) return;
+      if (!s.stop) {
+        // updateState stamps updated_at after this callback, so it still
+        // holds the last activity of the lost session here.
+        const since = s.updated_at;
+        const gap = addPause(s, since);
+        if (gap > 0) {
+          interrupted = { since, idle_minutes: Math.round(gap * 10) / 10 };
+          s.resumed_at = now(env).toISOString();
+        }
+        return;
+      }
+      if (!RESUMABLE_STOPS.includes(s.stop.status)) return;
       resumed = s.stop;
       addPause(s, s.stop.at);
       s.resumed_at = now(env).toISOString();
@@ -462,6 +478,19 @@ export function resumeRun(dir, env = process.env, options = {}) {
     },
     env
   );
+  if (interrupted)
+    appendDecision(
+      dir,
+      {
+        phase: "ship",
+        source: "policy",
+        risk: "low",
+        decision: `Count ${interrupted.idle_minutes} min since the last state update (${interrupted.since}) as paused`,
+        rationale:
+          "--resume found no stop: the previous session ended without recording one (usage limit, crash or closed terminal), so the idle gap does not count against the wall-time budget"
+      },
+      env
+    );
   if (reviewers)
     appendDecision(
       dir,
@@ -478,6 +507,7 @@ export function resumeRun(dir, env = process.env, options = {}) {
     state_path: path,
     created: false,
     resumed: Boolean(resumed),
+    interrupted,
     ...state
   };
 }

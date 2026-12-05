@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.1
+
+- `esp-ship --resume` on a run whose session ended without recording a stop (a usage limit, a crash, a closed terminal) counts the time since the run's last state update as paused, logs it as a decision and returns it as `interrupted`, so the wall-time budget no longer halts a run on the idle gap
+
 ## 0.14.0
 
 - New `esp-retro` skill and `scripts/retro.mjs`: how runs and sessions performed, with context against a soft and hard budget (300k/400k), tokens, durations, end reasons, cut agents, usage limits, tool errors and leftover probes, written up with improvement tasks
