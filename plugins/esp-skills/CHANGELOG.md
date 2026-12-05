@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.14.0
+
+- New `esp-retro` skill and `scripts/retro.mjs`: how runs and sessions performed, with context against a soft and hard budget (300k/400k), tokens, durations, end reasons, cut agents, usage limits, tool errors and leftover probes, written up with improvement tasks
+- Builder reuse defaults match measured milestones: `ship.reuse.limit_tokens` 300000 and `cost` 90000/170000/250000, and the cost rises to the median context growth the run measured for that complexity (`cost_source: run`)
+- Main session budget: with `--session-id` (Claude Code), `next` and `milestone next` measure the session's own transcript and return `pause` past `ship.session.limit_tokens` (350000); the run stops `paused` and `--resume` continues it in a fresh session
+- Token telemetry: `milestone agent` and `milestone finish --verifier-agent-id` record each builder's and verifier's context growth and tokens in `state.json`, summed into `run.json` `budgets_used`
+- Interrupted builders: one short progress line per task (`milestone progress`) reaches the builder of the retry; `milestone start` deletes untracked `zz-*` probe files, and builders name every probe so
+- Carried failures: a check a builder sees failing outside its scope (`failing-check` discovered item, or `milestone carry`) is re-run after each later milestone until it passes
+- Builders read and edit files with the file tools, keep the shell for commands with capped output, and never rewrite source files with `sed` or scripts
+- esp-ralph checks a plan against a loop plan structure (index, rules for agents, milestone documents with importable task lists) and adapts it with the user before it builds the prompt; a new `ship` preset runs one esp-ship pull request per iteration and resumes a paused run
+
 ## 0.13.1
 
 - Task lists accept short package IDs (`T1`), read `**Requirements**` as the tasks and `**Effort**` sizes (`S`, `M`, `L`) as the complexity

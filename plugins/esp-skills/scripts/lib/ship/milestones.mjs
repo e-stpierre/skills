@@ -17,6 +17,15 @@ import { withLock } from "../lock.mjs";
 import { filesOverlap, planBatches, readPlan, wholeRepo } from "../../plan.mjs";
 import { appendDecision, latestPlan, now } from "../../runs.mjs";
 import { gatesForOptions } from "./gates.mjs";
+import {
+  agentUsage,
+  builderRunUsage,
+  cleanProbes,
+  learnedCost,
+  runBudgets,
+  sessionBudget,
+  writeRunBudgets
+} from "./budget.mjs";
 import { measuredContext } from "./transcript.mjs";
 import {
   configOf,
@@ -31,6 +40,7 @@ import {
   shipSettings,
   statePath as shipStatePath,
   stringOption,
+  updateState as updateShipState,
   writeJson
 } from "./state.mjs";
 
@@ -360,7 +370,8 @@ export function nextStep(state, { parallel = false } = {}) {
       attempt: m.attempts + 1,
       amend: m.commit ?? null,
       last_failure: m.last_failure,
-      failures: m.last_failures ?? []
+      failures: m.last_failures ?? [],
+      progress: m.progress ?? []
     };
   }
 
@@ -408,10 +419,61 @@ function parallelOf(dir, state, options) {
   return shipJson(dir)?.flags?.parallel === true || state.parallel === true;
 }
 
-export function cmdMilestoneNext(options) {
+export function cmdMilestoneNext(options, env = process.env) {
   const dir = runDirOf(options);
   const state = readMilestoneState(dir);
-  return nextStep(state, { parallel: parallelOf(dir, state, options) });
+  const step = nextStep(state, { parallel: parallelOf(dir, state, options) });
+  const carried = openCarried(state);
+  if (carried.length > 0) step.carried_failures = carried;
+  // The main session pauses before it starts another milestone when its own
+  // context would pass ship.session.limit_tokens (see budget.mjs).
+  const sessionId = stringOption(options["session-id"]);
+  if (sessionId && ["run", "retry"].includes(step.action)) {
+    const session = recordSession(dir, state, sessionId, options, env);
+    if (session.action === "pause")
+      return {
+        ...step,
+        action: "pause",
+        paused_before: step.milestone,
+        reason: session.reason,
+        session
+      };
+    step.session = session;
+  }
+  return step;
+}
+
+const openCarried = (state) =>
+  (state.carried_failures ?? []).filter((c) => c.status === "open");
+
+/** Measure the main session, record it in ship.json and run.json. */
+export function recordSession(dir, state, sessionId, options, env) {
+  const ship = shipJson(dir);
+  const session = sessionBudget(configOf(state.config_snapshot), {
+    sessionId,
+    projectDir: stringOption(options["project-dir"]) ?? ship?.project_dir,
+    env
+  });
+  if (ship && Number.isInteger(session.used)) {
+    const updated = updateShipState(
+      dir,
+      (s) => {
+        s.session_usage = {
+          session_id: sessionId,
+          context: session.used,
+          peak_context: Math.max(
+            session.used,
+            s.session_usage?.peak_context ?? 0
+          ),
+          limit: session.limit,
+          at: now(env).toISOString()
+        };
+      },
+      env
+    );
+    writeRunBudgets(dir, runBudgets(state, updated), env);
+  }
+  return session;
 }
 
 // ---------------------------------------------------------------------------
@@ -427,6 +489,29 @@ function milestoneOf(state, id) {
 
 export function cmdStart(id, options, env = process.env) {
   const dir = runDirOf(options);
+  // Probes (zz-*) a killed builder left behind never reach the next commit.
+  const ship = shipJson(dir);
+  const cwd =
+    stringOption(options["project-dir"]) ??
+    ship?.worktree ??
+    ship?.project_dir ??
+    null;
+  const probes = cwd ? cleanProbes(cwd) : { removed: [], untracked: [] };
+  if (probes.removed.length > 0)
+    appendDecision(
+      dir,
+      {
+        phase: "build",
+        source: "policy",
+        risk: "low",
+        decision: `Remove ${probes.removed.length} probe file(s) before ${id}`,
+        rationale:
+          "Untracked zz-* files are builder probes left by an interrupted attempt",
+        files: probes.removed,
+        refs: [id]
+      },
+      env
+    );
   const entry = updateState(
     dir,
     (state) => {
@@ -453,7 +538,11 @@ export function cmdStart(id, options, env = process.env) {
     },
     env
   );
-  return entry;
+  const out = { ...entry, removed_probes: probes.removed };
+  // Other untracked files: an interrupted attempt's work, or the user's.
+  if (probes.untracked.length > 0)
+    out.untracked = probes.untracked.slice(0, 50);
+  return out;
 }
 
 /** --failures <json>: the verifier's failures, a list of objects or strings. */
@@ -485,10 +574,32 @@ export function cmdFinish(id, options, env = process.env) {
   if (commit && !SHA.test(commit))
     throw new ShipError(`--commit must be a commit SHA, got ${commit}`, 2);
   const failures = failuresOption(options.failures);
+  const ship = shipJson(dir);
+  const verifierId = stringOption(options["verifier-agent-id"]);
+  const verifier = verifierId
+    ? agentUsage(verifierId, {
+        projectDir: stringOption(options["project-dir"]) ?? ship?.project_dir,
+        env
+      })
+    : null;
+  // Failing checks the builder found outside its scope (discovered items of
+  // type failing-check with a command) are carried to later milestones.
+  const found = (
+    (ship?.steps ?? []).find((r) => r.name === `build-${id}`)
+      ?.discovered_items ?? []
+  ).filter((d) => d?.type === "failing-check" && typeof d.command === "string");
   const entry = updateState(
     dir,
     (state) => {
       const m = milestoneOf(state, id);
+      if (verifier) m.usage = { ...m.usage, verifier };
+      for (const d of found)
+        addCarried(state, {
+          command: d.command,
+          reason: d.title ?? d.evidence ?? "failing check",
+          from: id,
+          at: now(env).toISOString()
+        });
       // A failed milestone can be marked halted (retries exhausted) without a new attempt.
       const haltFailed = status === "halted" && m.status === "failed";
       if (m.status !== "in-progress" && !haltFailed)
@@ -514,12 +625,116 @@ export function cmdFinish(id, options, env = process.env) {
         status,
         attempt: m.attempts,
         commit: m.commit,
-        attempts_left: Math.max(0, 1 + state.max_retries - m.attempts)
+        attempts_left: Math.max(0, 1 + state.max_retries - m.attempts),
+        carried_failures: openCarried(state)
       };
     },
     env
   );
+  if (verifier)
+    writeRunBudgets(dir, runBudgets(readMilestoneState(dir), ship), env);
   return entry;
+}
+
+// ---------------------------------------------------------------------------
+// carry: failing checks outside a milestone's scope, re-run after each one
+// ---------------------------------------------------------------------------
+
+/** Add an open carried failure unless the same command is already open; returns it. */
+function addCarried(state, { command, reason, from = null, at }) {
+  const list = (state.carried_failures ??= []);
+  const open = list.find((c) => c.status === "open" && c.command === command);
+  if (open) return open;
+  const entry = {
+    id: `C${list.length + 1}`,
+    command,
+    reason,
+    from,
+    status: "open",
+    added_at: at,
+    resolved_at: null
+  };
+  list.push(entry);
+  return entry;
+}
+
+/**
+ * `milestone carry`: --command <cmd> --reason <text> [--milestone <id>] adds a
+ * failing check; --clear <C<n>> marks it resolved (its command passed);
+ * neither lists them.
+ */
+export function cmdCarry(options, env = process.env) {
+  const dir = runDirOf(options);
+  const command = stringOption(options.command);
+  const clear = stringOption(options.clear);
+  if (command && clear)
+    throw new ShipError("carry takes --command or --clear, not both", 2);
+  if (!command && !clear) {
+    const state = readMilestoneState(dir);
+    return {
+      open: openCarried(state),
+      resolved: (state.carried_failures ?? []).filter(
+        (c) => c.status !== "open"
+      )
+    };
+  }
+  return updateState(
+    dir,
+    (state) => {
+      const at = now(env).toISOString();
+      if (command) {
+        const reason = stringOption(options.reason);
+        if (!reason) throw new ShipError("carry --command needs --reason", 2);
+        const entry = addCarried(state, {
+          command,
+          reason,
+          from: stringOption(options.milestone),
+          at
+        });
+        return { action: "added", entry, open: openCarried(state) };
+      }
+      const entry = (state.carried_failures ?? []).find((c) => c.id === clear);
+      if (!entry) throw new ShipError(`Unknown carried failure: ${clear}`, 2);
+      entry.status = "resolved";
+      entry.resolved_at = at;
+      return { action: "cleared", entry, open: openCarried(state) };
+    },
+    env
+  );
+}
+
+// ---------------------------------------------------------------------------
+// progress: one short line per task, read by the builder of a retry
+// ---------------------------------------------------------------------------
+
+export const PROGRESS_MAX_LENGTH = 200;
+const PROGRESS_KEEP = 30;
+
+/** `milestone progress <id> --text <line>`: what is done and what is next. */
+export function cmdProgress(id, options, env = process.env) {
+  const dir = runDirOf(options);
+  const text = String(stringOption(options.text) ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!text) throw new ShipError("progress needs --text <line>", 2);
+  if (text.length > PROGRESS_MAX_LENGTH)
+    throw new ShipError(
+      `A progress line holds at most ${PROGRESS_MAX_LENGTH} characters (got ${text.length}): keep only what is done and what is next`,
+      2
+    );
+  return updateState(
+    dir,
+    (state) => {
+      const m = milestoneOf(state, id);
+      const list = [
+        ...(m.progress ?? []),
+        { at: now(env).toISOString(), attempt: m.attempts, text }
+      ];
+      m.progress = list.slice(-PROGRESS_KEEP);
+      return { milestone: id, attempt: m.attempts, progress: m.progress };
+    },
+    env
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -598,8 +813,8 @@ export function cmdModels(id, options) {
 // ---------------------------------------------------------------------------
 
 export const REUSE_DEFAULTS = {
-  limit_tokens: 250000,
-  cost: { low: 40000, medium: 70000, high: 120000 }
+  limit_tokens: 300000,
+  cost: { low: 90000, medium: 170000, high: 250000 }
 };
 
 const reuseSettings = (config) => {
@@ -654,7 +869,9 @@ function builderModel(dir, state, m, options) {
  * or depends on / shares files with a milestone it ran, the builder model and
  * effort of `id` equal the builder's, and `used + cost(id) <= limit`.
  * `measured` is the builder's context read from its transcript: it replaces
- * the reported or estimated usage when given.
+ * the reported or estimated usage when given. `learned` is the median context
+ * growth this run measured for the milestone's complexity: it raises the
+ * configured cost when the real milestones cost more.
  */
 export function reuseDecision({
   state,
@@ -664,7 +881,8 @@ export function reuseDecision({
   batch = [],
   limit = REUSE_DEFAULTS.limit_tokens,
   cost = REUSE_DEFAULTS.cost,
-  measured = null
+  measured = null,
+  learned = null
 }) {
   const ms = state.milestones;
   const m = ms[id];
@@ -683,13 +901,16 @@ export function reuseDecision({
       : builder
         ? "estimate"
         : "none";
-  const next = costOf(cost, m.complexity);
+  const configured = costOf(cost, m.complexity);
+  const useLearned = Number.isInteger(learned) && learned > configured;
+  const next = useLearned ? learned : configured;
   const facts = {
     milestone: id,
     model,
     used,
     used_source: usedSource,
     cost: next,
+    cost_source: useLearned ? "run" : "config",
     limit,
     builder_agent_id: builder?.agent_id ?? null
   };
@@ -772,6 +993,7 @@ export function cmdReuse(id, options, env = process.env) {
     model: builderModel(dir, state, m, options),
     agentId,
     measured: measured?.tokens ?? null,
+    learned: learnedCost(state, m.complexity ?? "medium"),
     batch: ["run", "retry"].includes(next.action) ? next.batch : [],
     limit,
     cost
@@ -794,6 +1016,7 @@ export function cmdReuse(id, options, env = process.env) {
         used: gate.used,
         used_source: gate.used_source,
         cost: gate.cost,
+        cost_source: gate.cost_source,
         limit: gate.limit
       }
     },
@@ -832,7 +1055,13 @@ export function cmdAgent(id, options, env = process.env) {
       throw new ShipError("--tokens must be an integer >= 0", 2);
   }
   const worktree = options.worktree === true;
-  return updateState(
+  const ship = shipJson(dir);
+  // The builder has returned: its transcript holds the context it used.
+  const usage = agentUsage(agentId, {
+    projectDir: stringOption(options["project-dir"]) ?? ship?.project_dir,
+    env
+  });
+  const result = updateState(
     dir,
     (state) => {
       const m = milestoneOf(state, id);
@@ -850,11 +1079,18 @@ export function cmdAgent(id, options, env = process.env) {
             runs: [],
             tokens: null
           };
+      const run = builderRunUsage(usage, {
+        continued,
+        previousEnd: builder.runs.at(-1)?.end_context,
+        complexity: m.complexity ?? "medium"
+      });
       builder.runs.push({
         milestone: id,
         attempt: m.attempts,
-        complexity: m.complexity
+        complexity: m.complexity,
+        ...(run ? { end_context: run.end_context, growth: run.growth } : {})
       });
+      if (run) m.usage = { ...m.usage, builder: run };
       if (tokens !== null) {
         builder.tokens = tokens;
         builder.tokens_runs = builder.runs.length;
@@ -876,11 +1112,15 @@ export function cmdAgent(id, options, env = process.env) {
         used: builderUsed(builder, cost),
         tokens_source: Number.isInteger(builder.tokens)
           ? "reported"
-          : "estimate"
+          : "estimate",
+        usage: run
       };
     },
     env
   );
+  if (usage)
+    writeRunBudgets(dir, runBudgets(readMilestoneState(dir), ship), env);
+  return result;
 }
 
 /** The plan, the config snapshot and the flags recorded in ship.json, when the run has one. */

@@ -138,9 +138,10 @@
       "always": []
     },
     "reuse": {
-      "limit_tokens": 250000,
-      "cost": { "low": 40000, "medium": 70000, "high": 120000 }
-    }
+      "limit_tokens": 300000,
+      "cost": { "low": 90000, "medium": 170000, "high": 250000 }
+    },
+    "session": { "limit_tokens": 350000, "step_tokens": 25000 }
   },
   "ralph": {
     "max_iterations": 25,

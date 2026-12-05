@@ -39,6 +39,7 @@ export const OUTCOME_STATUSES = [
   "merged",
   "halted",
   "awaiting-human",
+  "paused",
   "failed"
 ];
 
@@ -479,6 +480,8 @@ function defaultSummary(status, state, merge, built) {
       return `Halted ${what}${state.halt ? ` (${state.halt.key}): ${state.halt.reason}` : state.stop ? `: ${state.stop.reason}` : "."}`;
     case "awaiting-human":
       return `Waiting for a human on ${what}${pr}${state.stop ? `: ${state.stop.reason}` : "."}`;
+    case "paused":
+      return `Paused ${what}${milestones}${pr} to resume in a fresh session${state.stop ? `: ${state.stop.reason}` : "."}`;
     default:
       return `Failed ${what}${pr}${state.stop ? `: ${state.stop.reason}` : "."}`;
   }

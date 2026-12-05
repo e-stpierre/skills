@@ -111,8 +111,12 @@ describe("schema and defaults", () => {
     assert.deepEqual(ship.gates.always, []);
     assert.equal(ship.gates.test, null);
     assert.deepEqual(ship.reuse, {
-      limit_tokens: 250000,
-      cost: { low: 40000, medium: 70000, high: 120000 }
+      limit_tokens: 300000,
+      cost: { low: 90000, medium: 170000, high: 250000 }
+    });
+    assert.deepEqual(ship.session, {
+      limit_tokens: 350000,
+      step_tokens: 25000
     });
     assert.equal(ship.phases, undefined);
     assert.deepEqual(fixReview.wait.default_reviewers, ["claude"]);

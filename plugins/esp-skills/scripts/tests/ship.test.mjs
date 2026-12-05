@@ -1517,7 +1517,7 @@ describe("stop, halt and resume", () => {
   test("a recorded stop sets the status and the blockers", () => {
     init();
     writeStep("build", done());
-    assert.equal(ship("stop", "--status", "paused", "--reason", "x").code, 2);
+    assert.equal(ship("stop", "--status", "bogus", "--reason", "x").code, 2);
     ship(
       "stop",
       "--status",
@@ -2484,8 +2484,16 @@ describe("parallel milestones", () => {
 describe("builder reuse", () => {
   const plan = (...items) =>
     writeFileSync(join(runDir, "plan.md"), planText(1, items));
+  // The reuse logic is checked against fixed costs, not the shipped defaults.
+  const PINNED = {
+    limit_tokens: 250000,
+    cost: { low: 40000, medium: 70000, high: 120000 }
+  };
   const init = (config = {}) => {
-    userConfig(config);
+    userConfig({
+      ...config,
+      ship: { ...config.ship, reuse: config.ship?.reuse ?? PINNED }
+    });
     const r = ship("milestone", "init", "--base", SHA1);
     assert.equal(r.code, 0, r.stderr);
   };
@@ -2549,6 +2557,7 @@ describe("builder reuse", () => {
     assert.equal(decisions[1].source, "policy");
     assert.equal(decisions[1].phase, "build");
     assert.deepEqual(decisions[1]["x-esp-builder-reuse"], {
+      cost_source: "config",
       agent_id: "a1",
       model: "sonnet",
       used: 40000,
@@ -2661,8 +2670,9 @@ describe("builder reuse", () => {
       model: { model: "sonnet" },
       agentId: "a1"
     });
+    // The shipped defaults: 210000 + 90000 (low) = 300000 limit_tokens.
     assert.equal(exact.decision, "reuse");
-    assert.equal(exact.used + exact.cost, 250000);
+    assert.equal(exact.used + exact.cost, 300000);
   });
 
   test("the builder's transcript gives its measured context", () => {
@@ -2908,7 +2918,7 @@ describe("milestone models", () => {
       { model: "opus" }
     );
     ship("milestone", "start", "M1", "--base", SHA1);
-    ship("milestone", "agent", "M1", "--agent-id", "a1");
+    ship("milestone", "agent", "M1", "--agent-id", "a1", "--tokens", "10000");
     assert.equal(milestones().builder.model, "haiku");
     ship("milestone", "finish", "M1", "--status", "done", "--commit", SHA2);
     // M2 is high complexity, but the pinned model matches the builder.
@@ -3017,5 +3027,197 @@ describe("milestone gates", () => {
       typecheck: "none",
       build: "none"
     });
+  });
+});
+
+describe("budgets, progress, carried failures and probes", () => {
+  const projects = () => join(home, ".claude", "projects", "p");
+  const call = (input, output = 500) =>
+    JSON.stringify({
+      type: "assistant",
+      timestamp: NOW,
+      message: {
+        id: `m${input}`,
+        model: "claude-opus",
+        usage: {
+          input_tokens: input,
+          cache_creation_input_tokens: 0,
+          cache_read_input_tokens: 0,
+          output_tokens: output
+        }
+      }
+    });
+  const prompt = (text) =>
+    JSON.stringify({
+      type: "user",
+      timestamp: NOW,
+      message: { content: text }
+    });
+  const agentTranscript = (id, lines) => {
+    const sub = join(projects(), "s1", "subagents");
+    mkdirSync(sub, { recursive: true });
+    writeFileSync(join(sub, `agent-${id}.jsonl`), lines.join("\n"));
+  };
+  const sessionTranscript = (id, lines) => {
+    mkdirSync(projects(), { recursive: true });
+    writeFileSync(join(projects(), `${id}.jsonl`), lines.join("\n"));
+  };
+  const setup = (...items) => {
+    writeFileSync(join(runDir, "plan.md"), planText(1, items));
+    init();
+    ship(
+      "phase",
+      "plan",
+      "--status",
+      "done",
+      "--plan",
+      join(runDir, "plan.md")
+    );
+    const r = ship("milestone", "init", "--base", SHA1);
+    assert.equal(r.code, 0, r.stderr);
+  };
+
+  test("agent and finish record usage, growth and run budgets", () => {
+    setup(milestone("M1"), milestone("M2", { depends: "M1" }));
+    agentTranscript("a1", [prompt("M1"), call(14000), call(150000, 1000)]);
+    agentTranscript("v1", [prompt("verify"), call(16000, 200)]);
+    ship("milestone", "start", "M1", "--base", SHA1);
+    const rec = ship("milestone", "agent", "M1", "--agent-id", "a1").json();
+    assert.equal(rec.usage.start_context, 14000);
+    assert.equal(rec.usage.end_context, 151000);
+    assert.equal(rec.usage.growth, 137000);
+    const fin = ship(
+      "milestone",
+      "finish",
+      "M1",
+      "--status",
+      "done",
+      "--commit",
+      SHA2,
+      "--verifier-agent-id",
+      "v1"
+    );
+    assert.equal(fin.code, 0, fin.stderr);
+    const m = milestones().milestones.M1;
+    assert.equal(m.usage.builder.growth, 137000);
+    assert.equal(m.usage.verifier.peak_context, 16200);
+    const budgets = runJson().budgets_used;
+    assert.equal(budgets["peak_context.builder"], 151000);
+    assert.equal(budgets["peak_context.verifier"], 16200);
+    assert.equal(budgets["output_tokens.builder"], 1500);
+  });
+
+  test("the reuse cost learns the measured growth of the run", () => {
+    setup(
+      milestone("M1", { complexity: "medium" }),
+      milestone("M2", { depends: "M1", complexity: "medium" })
+    );
+    // M1 grows by 200000, above the 170000 medium default.
+    agentTranscript("a1", [prompt("M1"), call(10000), call(209500)]);
+    ship("milestone", "start", "M1", "--base", SHA1);
+    ship("milestone", "agent", "M1", "--agent-id", "a1");
+    ship("milestone", "finish", "M1", "--status", "done", "--commit", SHA2);
+    const out = ship("milestone", "reuse", "M2", "--agent-id", "a1").json();
+    assert.equal(out.cost, 200000);
+    assert.equal(out.cost_source, "run");
+    assert.equal(out.decision, "fresh");
+  });
+
+  test("progress lines reach the retry", () => {
+    setup(milestone("M1"));
+    ship("milestone", "start", "M1", "--base", SHA1);
+    const p = ship("milestone", "progress", "M1", "--text", "T1 done; next T2");
+    assert.equal(p.code, 0, p.stderr);
+    assert.equal(
+      ship("milestone", "progress", "M1", "--text", "x".repeat(201)).code,
+      2
+    );
+    ship("milestone", "finish", "M1", "--status", "failed", "--reason", "cut");
+    const next = ship("milestone", "next").json();
+    assert.equal(next.action, "retry");
+    assert.deepEqual(
+      next.progress.map((e) => [e.attempt, e.text]),
+      [[1, "T1 done; next T2"]]
+    );
+  });
+
+  test("failing checks are carried from the build step and cleared", () => {
+    setup(milestone("M1"), milestone("M2", { depends: "M1" }));
+    ship("milestone", "start", "M1", "--base", SHA1);
+    writeStep("build-M1", {
+      status: "done",
+      commit: SHA2,
+      discovered_items: [
+        {
+          type: "failing-check",
+          title: "sim trial fails",
+          command: "pnpm test sim"
+        }
+      ]
+    });
+    const fin = ship(
+      "milestone",
+      "finish",
+      "M1",
+      "--status",
+      "done",
+      "--commit",
+      SHA2
+    ).json();
+    assert.equal(fin.carried_failures[0].command, "pnpm test sim");
+    const next = ship("milestone", "next").json();
+    assert.equal(next.carried_failures[0].id, "C1");
+    const added = ship(
+      "milestone",
+      "carry",
+      "--command",
+      "pnpm test sim",
+      "--reason",
+      "again"
+    ).json();
+    assert.equal(added.open.length, 1);
+    const cleared = ship("milestone", "carry", "--clear", "C1").json();
+    assert.equal(cleared.open.length, 0);
+    assert.equal(ship("milestone", "next").json().carried_failures, undefined);
+  });
+
+  test("start removes untracked zz- probes and lists other untracked files", () => {
+    setup(milestone("M1"));
+    mkdirSync(join(repo, "e2e"), { recursive: true });
+    writeFileSync(join(repo, "e2e", "zz-debug.spec.ts"), "x");
+    writeFileSync(join(repo, "zz-debug.json"), "{}");
+    writeFileSync(join(repo, "wip.ts"), "x");
+    const out = ship("milestone", "start", "M1", "--base", SHA1).json();
+    assert.deepEqual(out.removed_probes.sort(), [
+      "e2e/zz-debug.spec.ts",
+      "zz-debug.json"
+    ]);
+    assert.deepEqual(out.untracked, ["wip.ts"]);
+    assert.equal(existsSync(join(repo, "zz-debug.json")), false);
+    assert.ok(
+      jsonl("decisions.jsonl").some((d) => /probe file/.test(d.decision))
+    );
+  });
+
+  test("the session budget pauses before a milestone and a phase, and resume lifts it", () => {
+    setup(milestone("M1"));
+    sessionTranscript("s1", [prompt("ship"), call(340000)]);
+    const m = ship("milestone", "next", "--session-id", "s1").json();
+    assert.equal(m.action, "pause");
+    assert.equal(m.paused_before, "M1");
+    assert.equal(state().session_usage.peak_context, 340500);
+    assert.equal(runJson().budgets_used["peak_context.session"], 340500);
+    const n = ship("next", "--session-id", "s1").json();
+    assert.equal(n.action, "pause");
+    // Without a session ID, or with an unknown one, nothing pauses.
+    assert.equal(ship("next").json().action, "run");
+    assert.equal(ship("next", "--session-id", "nope").json().action, "run");
+    const stop = ship("stop", "--status", "paused", "--reason", n.reason);
+    assert.equal(stop.code, 0, stop.stderr);
+    assert.equal(ship("outcome").json().status, "paused");
+    const resumed = ship("init", "--resume").json();
+    assert.equal(resumed.resumed, true);
+    sessionTranscript("s2", [prompt("ship"), call(70000)]);
+    assert.equal(ship("next", "--session-id", "s2").json().action, "run");
   });
 });

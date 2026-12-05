@@ -123,13 +123,13 @@ Discovered: debt - Legacy rounding helper - src/round.js:1
 Question: Rename getUser() to fetchUser()? Options: keep it and defer (recommended); rename it and update 3 callers
 ```
 
-- `Status:` (always, first line): `done` (the work is complete), `failed` (it could not be done; the reason is in `Summary:`), `halted` (a stop condition is met, see Stop Conditions), or `needs-decision` (a question blocks the rest, see Asking Outside an Interactive Session)
+- `Status:` (always, first line): `done` (the work is complete), `failed` (it could not be done; the reason is in `Summary:`), `halted` (a stop condition is met, see Stop Conditions), or `needs-decision` (a question blocks the rest, see Asking Outside an Interactive Session). esp-ship also replies `paused`: it stopped at a clean boundary because its session's context budget is spent, and a fresh session continues it with `--resume`
 - `Commit:` (when the work made a commit): the full SHA from `git rev-parse HEAD`
 - `Summary:` (always): one or two sentences on what changed or what was found
 - `Blockers:` (when the caller must act): what stops the task, on the same line for one blocker or as a `-` list under it for several
 - `Discovered:` (one line per item): `<type> - <title> - <evidence>`, for issues outside the task (see Deferred Items)
 - `Question:` (with `needs-decision` only): the question and its options, the recommended one first
 
-A script outcome maps to the reply status: `done` and `merged` are `done`, `awaiting-human` is `needs-decision` (its `blockers` hold the question), `halted` and `failed` stay as they are.
+A script outcome maps to the reply status: `done` and `merged` are `done`, `awaiting-human` is `needs-decision` (its `blockers` hold the question), `paused`, `halted` and `failed` stay as they are.
 
 The caller reads changed files from git and gate results from its own gate run, so replies carry no file lists, gate tables or JSON. Details go to the run dir (`notes.md`, `decisions.jsonl`), not the reply. The orchestrating session records the facts it needs with `ship.mjs record`, `ship.mjs phase` and `ship.mjs milestone finish`. A skill's own report to the user may say more, but when another skill called it, it ends with this reply.

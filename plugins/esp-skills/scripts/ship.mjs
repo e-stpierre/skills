@@ -27,11 +27,13 @@ import {
 } from "./lib/ship/inline.mjs";
 import {
   cmdAgent,
+  cmdCarry,
   cmdFinish,
   cmdMilestoneGates,
   cmdMilestoneInit,
   cmdMilestoneNext,
   cmdModels,
+  cmdProgress,
   cmdReuse,
   cmdStart,
   readMilestoneState
@@ -73,7 +75,9 @@ Commands:
                        state; --resume lifts an awaiting-human stop (and takes --model, --parallel, --reviewers)
   show                 Print ship.json
   next                 What to run now: { action, track, phase, sub, skill, role, model, effort, cwd, ... };
-                       action finish means every phase ended: go to the outcome
+                       action finish means every phase ended: go to the outcome. --session-id <id>
+                       measures the main session's context (its Claude Code transcript) and returns
+                       action pause when it would pass ship.session.limit_tokens
   phase <name>         Record a phase: --status started|done|skipped|failed, and its facts
                        (--plan <file>, --branch, --base, --base-sha, --commit, --pr, --summary,
                        --gates <json>, --reason)
@@ -109,7 +113,8 @@ Commands:
   gate-failure         Inline track: count a gate failure (--reason); the second escalates, or halts
   switch-track         Inline run: move to the orchestrated track in place (--to orchestrated
                        --trigger files|design|gates --reason <text>); logs the Escalate decision
-  stop                 Record a stop (--status awaiting-human|failed|halted --reason <text>)
+  stop                 Record a stop (--status awaiting-human|paused|failed|halted --reason <text>);
+                       --resume lifts an awaiting-human or paused stop
   halt                 Halt under a halt_on key (--key --reason), log it, record it and print the halt
   pr-body              Pull request body from the run artifacts (--summary <text>, --out <file>): the
                        body of runs.mjs pr-body, with the frozen config and the plan overview or
@@ -118,22 +123,35 @@ Commands:
   milestone <cmd>      Milestone state (state.json) of the orchestrated track:
     init               Create state.json from the latest plan (or --plan), or sync it with an
                        amended plan; uses the run's frozen config
-    next               What to run now: { action: run|retry|halt|done|blocked, milestone, batch }
-                       (--parallel for a batch; defaults to the one recorded by init)
-    start <id>         Begin an attempt of a milestone
+    next               What to run now: { action: run|retry|halt|done|blocked|pause, milestone, batch,
+                       carried_failures } (--parallel for a batch; defaults to the one recorded
+                       by init); a retry returns the progress lines of earlier attempts;
+                       --session-id <id> returns pause before a milestone when the main session's
+                       context would pass ship.session.limit_tokens
+    start <id>         Begin an attempt of a milestone; removes untracked zz-* probe files from the
+                       workspace first ({ removed_probes, untracked })
     finish <id>        End the attempt: --status done|failed|halted [--commit <sha>] [--reason <text>]
                        [--failures <json>] (the verifier's failures, returned by next on the retry)
+                       [--verifier-agent-id <id>] (records the verifier's usage from its transcript);
+                       carries the failing-check discovered items of the build-<id> step
+    progress <id>      Record one progress line of the current attempt (--text <line>, at most 200
+                       characters): what is done and what is next
+    carry              Failing checks outside a milestone's scope: --command <cmd> --reason <text>
+                       [--milestone <id>] adds one, --clear <C<n>> resolves one, neither lists them
     models <id>        Builder and verifier { model, effort } (--model <model> [--effort <level>];
                        --model defaults to the one recorded by init)
     reuse <id>         Continue the last builder with a milestone or spawn a fresh one:
                        { decision: reuse|fresh, agent_id, reason, used, used_source, cost,
                        limit }; used is measured from the builder's Claude Code transcript when
-                       it exists, else reported or estimated; logs a
+                       it exists, else reported or estimated; cost is the larger of
+                       ship.reuse.cost and the median growth this run measured (cost_source); logs a
                        policy decision (--agent-id <id> held by this session, --parallel,
                        --model, --effort)
     agent <id>         Record the builder agent of the current attempt (--agent-id <id>
                        [--tokens <n> reported by the subagent result] [--worktree]
-                       [--model <m>] [--effort <e>] as given to milestone models)
+                       [--model <m>] [--effort <e>] as given to milestone models); records its
+                       context growth and token use from its transcript (state.json usage,
+                       run.json budgets_used)
     gates              Gate commands: configured, else detected from --project-dir, and the
                        checks of a scope: --milestone <id> (its validation commands plus
                        ship.gates.always, else the full gates) or --files <a,b> (a fix round:
@@ -217,7 +235,7 @@ function runMilestone(sub, args, options, env) {
     case "init":
       return { output: cmdMilestoneInit(options, env) };
     case "next":
-      return { output: cmdMilestoneNext(options) };
+      return { output: cmdMilestoneNext(options, env) };
     case "start":
       return { output: cmdStart(args[0], options, env) };
     case "finish":
@@ -228,6 +246,10 @@ function runMilestone(sub, args, options, env) {
       return { output: cmdReuse(args[0], options, env) };
     case "agent":
       return { output: cmdAgent(args[0], options, env) };
+    case "progress":
+      return { output: cmdProgress(args[0], options, env) };
+    case "carry":
+      return { output: cmdCarry(options, env) };
     case "gates":
       return { output: cmdMilestoneGates(options) };
     case "show":

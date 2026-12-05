@@ -9,7 +9,7 @@ compatibility: "Requires Claude Code (the loop runs as a saved workflow through 
 
 ## Overview
 
-Run a long task as a ralph loop: one fresh `esp-iterator` agent per iteration does one unit of work, commits and stops, until the task is complete, blocked or out of iterations. A workflow cannot ask anything, so this skill does the talking: it detects the kind of source, fills the prompt template with what the source and the repository already say, asks only for what is missing, writes `prompt.md` into a run directory for review, then launches the `esp-ralph-loop` saved workflow in the background. While the loop runs, a plain message in this session steers it. The loop needs a harness that runs saved workflows: elsewhere the skill refuses with a clear message.
+Run a long task as a ralph loop: one fresh `esp-iterator` agent per iteration does one unit of work, commits and stops, until the task is complete, blocked or out of iterations. A workflow cannot ask anything, so this skill does the talking: it detects the kind of source, checks a plan against the loop plan structure and adapts it with the user, fills the prompt template with what the source and the repository already say, asks only for what is missing, writes `prompt.md` into a run directory for review, then launches the `esp-ralph-loop` saved workflow in the background. While the loop runs, a plain message in this session steers it. The loop needs a harness that runs saved workflows: elsewhere the skill refuses with a clear message.
 
 In Claude Code, the saved workflow is `esp-skills:esp-ralph-loop`, launched with the Workflow tool.
 
@@ -38,9 +38,10 @@ If the line above holds no arguments or an unreplaced placeholder, read them fro
 
 ## Additional Resources
 
-- For the prompt slots and the rules for filling them, see [ralph-prompt-template.md](references/ralph-prompt-template.md): read it in step 5
-- For a filled prompt, see [plan-prompt.md](references/examples/plan-prompt.md) (the `plan` preset) and [tracker-prompt.md](references/examples/tracker-prompt.md) (the `tracker` preset): read the one of the detected preset in step 5
-- For the generic loop rules the prompt must not repeat, see [esp-iterator.md](../../../agents/esp-iterator.md): read it in step 5
+- For the prompt slots and the rules for filling them, see [ralph-prompt-template.md](references/ralph-prompt-template.md): read it in step 6
+- For a filled prompt, see [plan-prompt.md](references/examples/plan-prompt.md) (the `plan` preset) and [tracker-prompt.md](references/examples/tracker-prompt.md) (the `tracker` preset) and [ship-prompt.md](references/examples/ship-prompt.md) (the `ship` preset): read the one of the detected preset in step 6
+- For the generic loop rules the prompt must not repeat, see [esp-iterator.md](../../../agents/esp-iterator.md): read it in step 6
+- For the structure a loop plan needs, its checks and how to adapt a plan, see [loop-plan.md](references/loop-plan.md), with a [plan index](references/examples/loop-plan-index.md) and a [milestone document](references/examples/loop-plan-milestone.md): read them in step 5
 - For the run directory, the notes format and `runs.mjs`, see [run-directory.md](../../../references/run-directory.md): read it when a `runs.mjs` call fails
 - For the classes and decision logging, see [decision-policy.md](../../../references/decision-policy.md): read it before logging a decision
 
@@ -76,6 +77,8 @@ If the command exits with code 1 (invalid config), report its error and stop. If
   - **Variant**: a plan with its own `## Progress Tracking` checklist (a context section) marks done milestones by checking their boxes instead
   - **Completion**: every milestone done (plus the pull request, when the plan ends with one)
 - **`tracker`**: any other readable document with a checklist (`plan.mjs tasks <source>` returns packages) or one status line per item (`Status:`, `Decision:`, `[ ]`). The units are its items, the tracker is the document itself, and the pick rule, filters and status vocabulary come from how the document marks its items
+- **`ship`**: a loop plan (see loop-plan.md) whose milestones each ship as one pull request through the esp-ship skill: an index whose checklist links milestone documents with task lists, or a source that says each milestone is its own pull request. The unit is one milestone document, picked as the first unchecked one whose dependencies are checked, and the tracker is the index checklist. esp-ship's run directory goes to a `Ship run: <id>` note, so an iteration that ends with esp-ship `paused` (its session budget spent) is resumed by the next one with `--resume`
+  - **Subagents**: esp-ship spawns builders and verifiers, so iterations must be able to spawn subagents: turn `allow_subagents` on and log it as a decision
 - **`task`**: free text, or a path that holds neither. Write the task in a few sentences under Source and split it into a short numbered list of units under Unit. Progress goes to the run notes (`Started: <unit>`, `Done: <unit>`)
 
 A path that does not exist is an error, not free text: report it and stop.
@@ -107,33 +110,34 @@ A request to stop, pause or cancel is recorded the same way (`Stop the loop: <re
 2. **Parse arguments**: read each option by its short or long name (`-P` or `--prompt`, `-m` or `--max-iterations`, and so on; `--effort=<level>` works too) and `[source]`. Without `[source]`, `--prompt` or `--run-dir`, ask the user for the source (in a non-interactive session: report the missing source and stop). Done when the source, or the prompt file or run to reuse, is known.
 3. **Load configuration** (see Configuration), and resolve `max_iterations`, `allow_subagents`, `model` and `effort` from the arguments first, then the config. `no_progress_limit` comes from the config only.
 4. **Reuse a prompt or a run**:
-   - With `--prompt <file>`: check that the file exists, take it as the task file unchanged, and go to step 7 (no build, no review).
-   - With `--run-dir <path>` and no `[source]`: read the run (`runs.mjs get --run-dir <path>`), take `<path>/prompt.md` as the task file (report and stop when it is missing), and go to step 7. Its `notes.md` carries over, so the next iteration resumes where the last one stopped.
-   - Otherwise continue with step 5. Done when the task file is known, or the build is next.
-5. **Detect and build**: pick the preset (see Presets), read the template, the example of the preset, `esp-iterator.md`, the source in full, `AGENTS.md`, `CLAUDE.md` and the package scripts. Fill every slot (see Slot Sources), following the filling rules at the top of the template. For each slot still empty, ask the user, with the session's question tool if it has one, otherwise in plain text, one question at a time with the recommended answer first. In a non-interactive session, use the slot's template default, or your best reading of the source when it has none, and keep each choice to log as a decision in step 6.1. Done when every slot has content and nothing in the draft repeats a rule of `esp-iterator.md`.
-6. **Review**:
-   1. Create the run, or reuse `--run-dir`: `node "../../../scripts/runs.mjs" create <slug> --workflow esp-ralph --title "<title>" --repo <repo> --branch <branch>` (it prints `run_dir`). Log the non-interactive choices of step 5 as decisions.
+   - With `--prompt <file>`: check that the file exists, take it as the task file unchanged, and go to step 8 (no check, no build, no review).
+   - With `--run-dir <path>` and no `[source]`: read the run (`runs.mjs get --run-dir <path>`), take `<path>/prompt.md` as the task file (report and stop when it is missing), and go to step 8. Its `notes.md` carries over, so the next iteration resumes where the last one stopped.
+   - Otherwise continue with step 5. Done when the task file is known, or the check is next.
+5. **Check the plan** (a file source; skip it for a free-text task): pick the preset (see Presets), then read the source in full with every sub-plan it links, and run the Checks of loop-plan.md. When they all pass, go on. Otherwise list each gap with its proposed change (see Adapting there) and, in an interactive session without `--yes`, ask the user, with the session's question tool if it has one, otherwise in plain text: **Apply** (recommended), **Skip** (build the prompt from the plan as it is) or **Cancel** (stop). Ask each open question of the plan the same way, one at a time, and write the answers into the plan. In a non-interactive session or with `--yes`, apply only the additions, and keep each split and each open question to log as a decision in step 7.1. When an edited plan file is tracked in the repository, tell the user it must reach the branch the loop starts from (for the `ship` preset, the default branch) before the launch. Done when every check passes, or each remaining gap is accepted or logged.
+6. **Build**: with the preset of step 5 (or picked now for a free-text task, see Presets), read the template, the example of the preset, `esp-iterator.md`, the source in full, `AGENTS.md`, `CLAUDE.md` and the package scripts. Fill every slot (see Slot Sources), following the filling rules at the top of the template. For each slot still empty, ask the user, with the session's question tool if it has one, otherwise in plain text, one question at a time with the recommended answer first. In a non-interactive session, use the slot's template default, or your best reading of the source when it has none, and keep each choice to log as a decision in step 7.1. Done when every slot has content and nothing in the draft repeats a rule of `esp-iterator.md`.
+7. **Review**:
+   1. Create the run, or reuse `--run-dir`: `node "../../../scripts/runs.mjs" create <slug> --workflow esp-ralph --title "<title>" --repo <repo> --branch <branch>` (it prints `run_dir`). Log the non-interactive choices of steps 5 and 6 as decisions.
    2. Write the prompt to `<run-dir>/prompt.md`. Check that it holds no `{{`, no `<!--` and no `ralph_complete`, `ralph_failed` or `promise` block.
    3. Without `--yes` and in an interactive session, show the path and the summary (see Templates), then ask the user, with the session's question tool if it has one, otherwise in plain text: **Launch** (recommended), **Edit** or **Cancel**. On Edit, apply the user's change to `prompt.md` (or wait for them to edit it), show the summary again and ask again. On Cancel, run `runs.mjs update --status canceled --run-dir <run-dir>`, log the decision, and stop.
    4. Done when the user chose Launch, or `--yes` or a non-interactive session skipped the question.
-7. **Launch**:
-   1. With a reused run, set it running again: `runs.mjs update --status running --run-dir <run-dir>`. With `--prompt` and no run, create one as in step 6.1, taking the title and the repository from the prompt's `# Ralph Task:` and `**Repository**:` lines (else the file name and the current repository), then copy the prompt file unchanged to `<run-dir>/prompt.md` and take that copy as the task file, so `--run-dir` can resume the run.
+8. **Launch**:
+   1. With a reused run, set it running again: `runs.mjs update --status running --run-dir <run-dir>`. With `--prompt` and no run, create one as in step 7.1, taking the title and the repository from the prompt's `# Ralph Task:` and `**Repository**:` lines (else the file name and the current repository), then copy the prompt file unchanged to `<run-dir>/prompt.md` and take that copy as the task file, so `--run-dir` can resume the run.
    2. Log the launch as a decision (`phase: launch`, the preset, `max_iterations`, the agent type, `refs`: the prompt path).
    3. Launch the `esp-ralph-loop` saved workflow with `args: { task: "<prompt path>", run_dir: "<run-dir>", max_iterations: <n>, no_progress_limit: <n>, allow_subagents: <bool>, plugin_root: "<plugin-root>" }`, where `<plugin-root>` is this skill's `../../..` resolved to an absolute path, adding `model` and `effort` only when set. It returns at once; the loop runs in the background.
       - In Claude Code, call the Workflow tool with `name: "esp-skills:esp-ralph-loop"` and these `args`.
    4. Tell the user it started, with the run directory and how to steer and stop it (see Output Guidance). Done when the launch returned a task ID.
-8. **Steer**: until the workflow ends, record each user message about the loop (see Steering).
-9. **Report**: when the workflow's notification arrives, read its return value (`reason`, `blocker`, `run_dir`, `iterations`, `commits`):
-   1. Set the run status from the end reason with `runs.mjs update --status <status> --run-dir <run-dir>`: `done` on `complete`, `blocked` on `blocked`, `halted` on `max_iterations`, `no_progress` or `agent_failures`, and `failed` when the workflow itself failed (no return value, its error as the blocker). The last iteration may have set it already; setting it again is harmless.
-   2. Log the end reason as a decision (`phase: report`, `source: policy`, the blocker in `rationale` when there is one).
-   3. Report the end (see Output Guidance). Done when the run status matches the end reason and the report is sent.
+9. **Steer**: until the workflow ends, record each user message about the loop (see Steering).
+10. **Report**: when the workflow's notification arrives, read its return value (`reason`, `blocker`, `run_dir`, `iterations`, `commits`):
+    1. Set the run status from the end reason with `runs.mjs update --status <status> --run-dir <run-dir>`: `done` on `complete`, `blocked` on `blocked`, `halted` on `max_iterations`, `no_progress` or `agent_failures`, and `failed` when the workflow itself failed (no return value, its error as the blocker). The last iteration may have set it already; setting it again is harmless.
+    2. Log the end reason as a decision (`phase: report`, `source: policy`, the blocker in `rationale` when there is one).
+    3. Report the end (see Output Guidance). Done when the run status matches the end reason and the report is sent.
 
 ## Output Guidance
 
 Reply in short markdown for the user.
 
 - **Launch**: one line with the run directory and the iteration limit, then two lines: "Steer: send a message here, the next iteration applies it." and "Stop: ask me to stop the loop (it ends at the next iteration), or stop the workflow task to end it at once."
-- **Report**: the end reason in plain words (complete, blocked, out of iterations, no progress, agent failures), the number of iterations, one bullet per iteration with its summary and short commit SHAs, the blocker when there is one, and the relaunch when the work is not done: the esp-ralph skill with `--run-dir <run-dir>`.
+- **Report**: the end reason in plain words (complete, blocked, out of iterations, no progress, agent failures), the number of iterations, one bullet per iteration with its summary and short commit SHAs, the blocker when there is one, and the relaunch when the work is not done: the esp-ralph skill with `--run-dir <run-dir>`. End with one line offering the esp-retro skill on the run, to check its context budget, durations and errors.
 - **Cancel or error**: one line with what stopped the skill and the fix to try.
 
 ## Templates
