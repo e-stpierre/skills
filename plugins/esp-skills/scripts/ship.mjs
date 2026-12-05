@@ -72,7 +72,9 @@ Commands:
   init                 Create ship.json (--request <text> --track inline|orchestrated --base <branch>;
                        without --request, the title of the plan in the run directory); resolves
                        the phases of the track and freezes the config. A second call prints the
-                       state; --resume lifts an awaiting-human stop (and takes --model, --parallel, --reviewers)
+                       state; --resume lifts an awaiting-human or paused stop, counts the idle time
+                       of a session lost without a stop as paused (interrupted in the output), and
+                       takes --model, --parallel, --reviewers
   show                 Print ship.json
   next                 What to run now: { action, track, phase, sub, skill, role, model, effort, cwd, ... };
                        action finish means every phase ended: go to the outcome. --session-id <id>

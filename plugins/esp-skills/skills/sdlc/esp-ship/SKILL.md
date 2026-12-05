@@ -16,7 +16,7 @@ Take any task (a one-line fix, a feature prompt, a GitHub issue, a plan from `es
 
 ### Definitions
 
-- **`[-u|--resume]`** (optional): Continue the run in `--run-dir` from `ship.json`, with the flags recorded at its start. Lifts an `awaiting-human` or `paused` stop. `--model`, `--parallel` and `--reviewers` given with it replace the recorded ones. Fails when the run has no `ship.json`.
+- **`[-u|--resume]`** (optional): Continue the run in `--run-dir` from `ship.json`, with the flags recorded at its start. Lifts an `awaiting-human` or `paused` stop. A run with no stop lost its session without recording one (a usage limit, a crash): the time since its last state update counts as paused, so the wall-time budget does not charge it. `--model`, `--parallel` and `--reviewers` given with it replace the recorded ones. Fails when the run has no `ship.json`.
 - **`[-w|--worktree]`** (optional): Work in a task worktree under `worktrees.root`, so the current checkout stays untouched. Defaults to `ship.worktree` (`false`). A dirty working tree also runs in a task worktree, per `ship.dirty_tree` (`worktree`).
 - **`[-b|--branch <name>]`** (optional): Work on this branch: checked out when it exists locally, tracked when it exists on `origin`, else created from `origin/<base>`. Defaults to the current branch when it is not the base or the default branch and the working tree is clean (after the open pull request check, see [workspace.md](references/workspace.md)). Otherwise a new branch named per `branch.pattern`, in a task worktree when the tree is dirty or with `--worktree`.
 - **`[-P|--no-pr]`** (optional): Stop after the last commit and the internal review: no push, no pull request.
