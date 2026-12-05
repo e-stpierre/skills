@@ -425,6 +425,25 @@ export function cmdInit(options, env = process.env) {
   return { state_path: path, created: true, ...state };
 }
 
+/**
+ * Last recorded activity of a run: the later of ship.json's updated_at (read
+ * before updateState stamps it) and state.json's, which milestone finish and
+ * the other milestone commands update without touching ship.json.
+ */
+function lastActivity(dir, shipState) {
+  let milestonesAt = null;
+  try {
+    milestonesAt = readMilestoneState(dir).updated_at ?? null;
+  } catch {
+    // No milestone state (inline track, or before milestone init)
+  }
+  const times = [shipState.updated_at, milestonesAt].filter((t) =>
+    Number.isFinite(Date.parse(t ?? ""))
+  );
+  if (times.length === 0) return null;
+  return times.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a));
+}
+
 /** Stops that --resume lifts: a human answered, or a fresh session took over. */
 export const RESUMABLE_STOPS = ["awaiting-human", "paused"];
 
@@ -433,7 +452,7 @@ export const RESUMABLE_STOPS = ["awaiting-human", "paused"];
  * left unfinished are restored, keeping the completed work. Halted and failed
  * runs stay stopped. A run with no stop lost its session without recording one
  * (a usage limit, a crash, a closed terminal): the time since its last state
- * update counts as paused, so the wall-time budget does not charge the idle
+ * update (ship.json or state.json) counts as paused, so the wall-time budget does not charge the idle
  * gap. --model, --parallel and --reviewers, when given, replace the ones
  * recorded at init.
  */
@@ -460,7 +479,7 @@ export function resumeRun(dir, env = process.env, options = {}) {
       if (!s.stop) {
         // updateState stamps updated_at after this callback, so it still
         // holds the last activity of the lost session here.
-        const since = s.updated_at;
+        const since = lastActivity(dir, s);
         const gap = addPause(s, since);
         if (gap > 0) {
           interrupted = { since, idle_minutes: Math.round(gap * 10) / 10 };

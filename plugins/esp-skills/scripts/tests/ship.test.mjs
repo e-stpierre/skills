@@ -1609,6 +1609,35 @@ describe("stop, halt and resume", () => {
     assert.equal(halted.interrupted, null);
     assert.equal(state().paused_minutes, 540);
   });
+
+  test("the idle gap starts at the later milestone activity in state.json", () => {
+    init();
+    ship("phase", "plan", "--status", "done", "--plan", examplePlan());
+    // A milestone command at 12:30 updates state.json, not ship.json.
+    const r = cli(
+      SCRIPT,
+      [
+        "milestone",
+        "init",
+        "--base",
+        SHA1,
+        "--project-dir",
+        repo,
+        "--run-dir",
+        runDir
+      ],
+      { ESP_RUNS_NOW: "2026-11-08T12:30:00.000Z" }
+    );
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(state().updated_at, NOW);
+    const resumed = cli(SCRIPT, ["init", "--resume", "--run-dir", runDir], {
+      ESP_RUNS_NOW: "2026-11-08T21:00:00.000Z"
+    }).json();
+    assert.deepEqual(resumed.interrupted, {
+      since: "2026-11-08T12:30:00.000Z",
+      idle_minutes: 510
+    });
+  });
 });
 
 describe("record", () => {
