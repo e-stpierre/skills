@@ -1,0 +1,39 @@
+# Dependency automation for the pinned dependencies.
+#
+# The root package.json holds the only dependencies (the format and lint
+# tooling) and pnpm-lock.yaml is the only lockfile: the plugin scripts have no
+# runtime dependencies. Every update pull request goes through the CI workflow
+# like any other.
+version: 2
+
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: America/Toronto
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "[deps]"
+    groups:
+      # Everything non-breaking in one pull request keeps the weekly review to
+      # a glance; majors still arrive one per pull request because they need
+      # real reading.
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
+
+  # The `uses:` pins in `.github/workflows/`. Cheap to review, and the only
+  # guard against a pinned action going unmaintained unnoticed.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: America/Toronto
+    commit-message:
+      prefix: "[deps]"
