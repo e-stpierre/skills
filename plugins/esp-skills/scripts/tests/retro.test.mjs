@@ -206,6 +206,25 @@ describe("collect", () => {
     ]);
   });
 
+  test("--since and --until narrow the window of a run", () => {
+    const after = collect("--run-dir", runDir, "--since", "2026-11-02");
+    assert.deepEqual(after.sessions, []);
+    const before = collect("--run-dir", runDir, "--until", "2026-10-31");
+    assert.deepEqual(before.sessions, []);
+    const inside = collect(
+      "--run-dir",
+      runDir,
+      "--since",
+      "2026-11-01",
+      "--until",
+      "2026-11-01"
+    );
+    assert.deepEqual(
+      inside.sessions.map((s) => s.session_id),
+      ["s1"]
+    );
+  });
+
   test("a date range, flags and stats", () => {
     const out = collect(
       "--since",

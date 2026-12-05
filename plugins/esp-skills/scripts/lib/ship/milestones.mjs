@@ -24,6 +24,7 @@ import {
   learnedCost,
   recordSessionUsage,
   runBudgets,
+  setAgentUsage,
   writeRunBudgets
 } from "./budget.mjs";
 import { measuredContext } from "./transcript.mjs";
@@ -576,7 +577,7 @@ export function cmdFinish(id, options, env = process.env) {
     dir,
     (state) => {
       const m = milestoneOf(state, id);
-      if (verifier) m.usage = { ...m.usage, verifier };
+      if (verifier) setAgentUsage(m, "verifier", verifier);
       for (const d of found)
         addCarried(state, {
           command: d.command,
@@ -1074,7 +1075,7 @@ export function cmdAgent(id, options, env = process.env) {
         complexity: m.complexity,
         ...(run ? { end_context: run.end_context, growth: run.growth } : {})
       });
-      if (run) m.usage = { ...m.usage, builder: run };
+      if (run) setAgentUsage(m, "builder", run);
       if (tokens !== null) {
         builder.tokens = tokens;
         builder.tokens_runs = builder.runs.length;

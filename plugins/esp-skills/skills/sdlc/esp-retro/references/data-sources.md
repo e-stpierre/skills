@@ -19,7 +19,7 @@ Other harnesses write no such files: the retro then covers the run directories o
 A run directory (`<runs.root>/<YYYY-MM-DD>-<slug>`, see [run-directory.md](../../../../references/run-directory.md)) holds:
 
 - **`run.json`**: `started_at`, `updated_at`, `ended_at` (the window), `repo`, `worktree`, `branch`, `status`, and `budgets_used` (peak context, output tokens and cache reads per role when esp-ship recorded them)
-- **`state.json`**: one entry per milestone with `complexity`, `status`, `attempts`, the builder `reuse` decision, `usage` (builder: start, end, peak context, growth, output, cache reads, minutes, `continued`; verifier: peak, output, minutes) and `progress` lines; `carried_failures` lists gate failures carried from one milestone to the next
+- **`state.json`**: one entry per milestone with `complexity`, `status`, `attempts`, the builder `reuse` decision, `usage` (builder: start, end, peak context, growth, output, cache reads, minutes, `continued`; verifier: peak, output, minutes; `earlier` keeps the usage of the agents a retry replaced) and `progress` lines; `carried_failures` lists gate failures carried from one milestone to the next
 - **`ship.json`**: the track, the workspace, and `session_usage` (the main session context the run last measured, against its limit)
 - **`config.snapshot.json`**: the frozen config, with `ship.reuse` (`limit_tokens`, `cost.<complexity>`) and `ship.session` (`limit_tokens`)
 - **`decisions.jsonl`**: one decision per line; builder reuse decisions carry `x-esp-builder-reuse` (agent ID, model, used tokens, cost, limit)

@@ -3107,6 +3107,52 @@ describe("budgets, progress, carried failures and probes", () => {
     assert.equal(budgets["output_tokens.builder"], 1500);
   });
 
+  test("a retry with fresh agents keeps the earlier usage in the budgets", () => {
+    setup(milestone("M1"));
+    agentTranscript("a1", [prompt("M1"), call(14000), call(180000, 1000)]);
+    agentTranscript("v1", [prompt("verify"), call(30000, 300)]);
+    agentTranscript("a2", [prompt("M1 retry"), call(12000), call(60000, 400)]);
+    agentTranscript("v2", [prompt("verify"), call(16000, 200)]);
+    ship("milestone", "start", "M1", "--base", SHA1);
+    ship("milestone", "agent", "M1", "--agent-id", "a1");
+    ship(
+      "milestone",
+      "finish",
+      "M1",
+      "--status",
+      "failed",
+      "--verifier-agent-id",
+      "v1",
+      "--reason",
+      "T1 fails"
+    );
+    ship("milestone", "start", "M1", "--base", SHA1);
+    ship("milestone", "agent", "M1", "--agent-id", "a2");
+    const fin = ship(
+      "milestone",
+      "finish",
+      "M1",
+      "--status",
+      "done",
+      "--commit",
+      SHA2,
+      "--verifier-agent-id",
+      "v2"
+    );
+    assert.equal(fin.code, 0, fin.stderr);
+    const m = milestones().milestones.M1;
+    assert.equal(m.usage.builder.agent_id, "a2");
+    assert.deepEqual(
+      m.usage.earlier.map((e) => `${e.role}:${e.agent_id}`),
+      ["builder:a1", "verifier:v1"]
+    );
+    const budgets = runJson().budgets_used;
+    assert.equal(budgets["peak_context.builder"], 181000);
+    assert.equal(budgets["output_tokens.builder"], 2400);
+    assert.equal(budgets["peak_context.verifier"], 30300);
+    assert.equal(budgets["output_tokens.verifier"], 500);
+  });
+
   test("the reuse cost learns the measured growth of the run", () => {
     setup(
       milestone("M1", { complexity: "medium" }),

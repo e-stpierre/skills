@@ -64,6 +64,23 @@ export function builderRunUsage(usage, { continued, previousEnd, complexity }) {
   };
 }
 
+/**
+ * Set the `role` usage of milestone `m`. The usage of a different agent (a
+ * retry with a fresh builder or verifier) moves to `usage.earlier`, so the run
+ * budgets still count it.
+ */
+export function setAgentUsage(m, role, usage) {
+  const prev = m.usage?.[role];
+  const earlier = [...(m.usage?.earlier ?? [])];
+  if (prev?.agent_id && prev.agent_id !== usage.agent_id)
+    earlier.push({ role, ...prev });
+  m.usage = {
+    ...m.usage,
+    [role]: usage,
+    ...(earlier.length ? { earlier } : {})
+  };
+}
+
 const median = (values) => {
   const s = [...values].sort((a, b) => a - b);
   if (s.length === 0) return null;
@@ -94,12 +111,14 @@ export function runBudgets(state, ship) {
   const byAgent = (role) => {
     const agents = new Map();
     for (const m of Object.values(state?.milestones ?? {})) {
-      const u = m.usage?.[role];
-      if (!u?.agent_id) continue;
-      const prev = agents.get(u.agent_id);
-      // A continued agent reports its totals so far: keep the latest.
-      if (!prev || (u.output_tokens ?? 0) >= (prev.output_tokens ?? 0))
-        agents.set(u.agent_id, u);
+      const earlier = (m.usage?.earlier ?? []).filter((e) => e.role === role);
+      for (const u of [...earlier, m.usage?.[role]]) {
+        if (!u?.agent_id) continue;
+        const prev = agents.get(u.agent_id);
+        // A continued agent reports its totals so far: keep the latest.
+        if (!prev || (u.output_tokens ?? 0) >= (prev.output_tokens ?? 0))
+          agents.set(u.agent_id, u);
+      }
     }
     return [...agents.values()];
   };

@@ -427,11 +427,13 @@ export function cmdCollect(options, env = process.env) {
   );
   const found = new Map();
   const keep = (list) => list.forEach((s) => found.set(s.usage.path, s));
+  // Explicit --since and --until narrow the window of every run.
+  const narrow = (a, b, pick) => (a === null ? b : b === null ? a : pick(a, b));
   for (const r of runs) {
     const projects = [...new Set([r.project, r.worktree].filter(Boolean))];
-    keep(
-      sessionsIn(projects, time(r.window.from), time(r.window.to), env, cache)
-    );
+    const from = narrow(time(r.window.from), since, Math.max);
+    const to = narrow(time(r.window.to), until, Math.min);
+    keep(sessionsIn(projects, from, to, env, cache));
   }
   for (const id of options.session ?? []) {
     const path = findSessionTranscript(id, { projectDir, env });
