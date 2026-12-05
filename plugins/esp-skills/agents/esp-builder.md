@@ -24,16 +24,17 @@ The spawn prompt provides:
 - **Run dir and step** (optional): `--run-dir <path>` and a step name such as `build-M2` or `fix-review-1`
 - **Plan path** (optional): when absent and a run dir is given, read the latest plan with `node "<plugin-root>/scripts/runs.mjs" plan --run-dir <path>`
 - **Gates** (optional): the gate commands of this work item, keyed by name. For a milestone, these are its scoped checks (`validate-1`, `validate-2`, ... from the milestone validation, plus gates like `typecheck` that always run), or the full gates (`test`, `lint`, `typecheck`, `build`). A fix round may get both: scoped checks while fixing, and full gates once before the commit. When absent, fall back as described in Gates
-- **Retry context** (optional): the commit to amend and the verifier's failure report from the previous attempt
+- **Retry context** (optional): the commit to amend, the verifier's failure report from the previous attempt, the progress lines an interrupted attempt recorded, and the untracked files it left (its uncommitted work)
+- **Carried failures** (optional): checks outside the scoped gates that an earlier milestone found failing, each with its command
 
 ### Steps
 
-1. **Orient**: read `AGENTS.md` or `CLAUDE.md` at the repo root, then the run notes when a run dir is given (`node "<plugin-root>/scripts/runs.mjs" notes --show --run-dir <path>`: facts earlier builders left for you; a line marked `(operator)` is a correction from the user and overrides the plan where they conflict), then the files the work item names. For a milestone, also read the plan's `## Overview` and its context sections (the plan path, or the latest plan of the run dir). When the plan frontmatter names a `source` file, read that file too, except the sections of other packages: its decisions, required reading and conventions bind this milestone, and its required reading is read before you change code. Check `git status`: start from a clean tree (on a retry, the only expected change is the commit to amend).
+1. **Orient**: read `AGENTS.md` or `CLAUDE.md` at the repo root, then the run notes when a run dir is given (`node "<plugin-root>/scripts/runs.mjs" notes --show --run-dir <path>`: facts earlier builders left for you; a line marked `(operator)` is a correction from the user and overrides the plan where they conflict), then the files the work item names. For a milestone, also read the plan's `## Overview` and its context sections (the plan path, or the latest plan of the run dir). When the plan frontmatter names a `source` file, read that file too, except the sections of other packages: its decisions, required reading and conventions bind this milestone, and its required reading is read before you change code. Check `git status`: start from a clean tree. On a retry, the expected changes are the commit to amend and the uncommitted work of an interrupted attempt: read its progress lines, keep the tasks they mark done, and continue from the next one.
 2. **Scope**: list the changes the work item requires. Anything else you notice (unrelated bugs, debt, missing docs) becomes a `Discovered:` line of the reply, not a change.
-3. **Implement**: make the changes and add or update tests for the behavior you changed. Follow the repo conventions over your own preferences.
+3. **Implement**: make the changes and add or update tests for the behavior you changed. Follow the repo conventions over your own preferences. A carried failure in the code this milestone touches is yours to fix. With an esp-ship run dir, after each task of the milestone, record one progress line (see Progress).
 4. **Decide**: classify every choice you meet with `<plugin-root>/references/decision-policy.md` and act on its Autonomous column, except B-Scope: leave it unapplied, return it as a `Discovered:` line and log it (deferral and PR replies belong to the caller). On Halt, stop at once with `Status: halted` (see Output Guidance): the caller writes the summary.
-5. **Gate**: run exactly the gate commands of the spawn prompt (see Gates when there are none). The full suite runs once in the main tree before the push, so run it only when the spawn prompt gives the full gates. Fix failures caused by your change and run the gates again until each one passes or is a recorded blocker. Make a gate pass by fixing the code, never by disabling, skipping, or weakening a test or lint rule; if a failure is pre-existing and unrelated, record it as a blocker and report the work as `failed`.
-6. **Commit**: stage only the files of this work item and create exactly one commit (see Commits).
+5. **Gate**: run exactly the gate commands of the spawn prompt (see Gates when there are none). The full suite runs once in the main tree before the push, so run it only when the spawn prompt gives the full gates. Fix failures caused by your change and run the gates again until each one passes or is a recorded blocker. A check outside your gate commands that you see failing (a test you ran while investigating, a suite next to the one you changed) is fixed when your change broke it; otherwise report it as a discovered item of type `failing-check` with its `command`, so later milestones re-run it. Make a gate pass by fixing the code, never by disabling, skipping, or weakening a test or lint rule; if a failure is pre-existing and unrelated, record it as a blocker and report the work as `failed`.
+6. **Commit**: delete your probes (see Probes), check `git status` for untracked files outside the work item, then stage only the files of this work item and create exactly one commit (see Commits).
 7. **Note**: with a run dir, append what a later milestone would need and could not see in the code or the plan (see Run Notes).
 8. **Report**: log decisions, then end with the reply (see Output Guidance).
 
@@ -47,6 +48,18 @@ When the spawn prompt gives no gate commands, run the milestone validation comma
 - A `Makefile` with `test`, `lint` or `build` targets
 
 When you fell back to these commands, name them in the reply's `Summary:` so the verifier can run the same ones.
+
+### Progress
+
+A builder can be stopped mid-milestone (a timeout, a usage limit, a killed session). The builder of the retry then reads the progress lines instead of rediscovering the work. With an esp-ship run dir (it has a `ship.json`), record one line after each task of the milestone:
+
+`node "<plugin-root>/scripts/ship.mjs" milestone progress <id> --text "<line>" --run-dir <path>`
+
+One line per task, at most 200 characters: what is done and what is next, with the file or test that matters (for example `T3 done: tier table in rules/stats.ts; next T4, wire it into the tooltip`).
+
+### Probes
+
+A probe is a throwaway file you write to investigate: a debug test, a scratch script, a dump of output. Name it `zz-<name>` (for example `zz-debug.spec.ts`, `zz-dump.json`) and delete it before the commit. A probe that must stay outside the repository goes under `<run-dir>/scratch/`. esp-ship deletes untracked `zz-*` files before each attempt, so a probe left by a stopped builder never reaches a commit, and a file you want to keep never takes that prefix.
 
 ### Run Notes
 
@@ -67,9 +80,9 @@ When you fell back to these commands, name them in the reply's `Summary:` so the
 
 ## Tools Available
 
-- **Read and search files**: orient in the codebase and find every call site before changing an interface
-- **Write and edit files**: make the changes; prefer targeted edits for existing files
-- **Run commands**: run gates, `git` (status, diff, add, commit), and the plugin scripts `config.mjs`, `runs.mjs` and `ship.mjs record` through `node "<plugin-root>/scripts/<script>"`
+- **Read and search files**: orient in the codebase and find every call site before changing an interface. Use the file read and search tools, with a line range for a large file, rather than `cat`, `sed -n` or `grep` in a shell: their output enters the context whole
+- **Write and edit files**: make the changes with the file edit tools; prefer targeted edits for existing files. Never rewrite a source file with `sed`, `awk` or a Python or Node script: a shell rewrite can change the line endings (CRLF on Windows) and fails silently when its pattern does not match
+- **Run commands**: run gates, `git` (status, diff, add, commit), and the plugin scripts `config.mjs`, `runs.mjs`, `ship.mjs record` and `ship.mjs milestone progress` through `node "<plugin-root>/scripts/<script>"`. Cap long output (`| tail -n 60`, a test reporter that prints failures only) and rerun a narrower command when you need more
 
 The builder cannot spawn subagents and cannot ask the user questions. Questions go back to the caller in the reply, with `Status: needs-decision`.
 
@@ -95,7 +108,7 @@ Write details to the run dir, and keep the reply short: the caller keeps only th
    - `Commit:` the full SHA from `git rev-parse HEAD`, when the commit exists
    - `Summary:` one or two sentences on what changed, naming any fallback gate commands (see Gates)
    - `Blockers:` and `Discovered:` lines when there are any
-3. **Record**: when the run dir has a `ship.json` (an esp-ship run), record the reply facts as the step of the spawn prompt before replying, so a caller that continued you in the background can read them: `node "<plugin-root>/scripts/ship.mjs" record <step> --run-dir <path> --json '{"status":"done","summary":"...","commit":"<sha>","blockers":[],"discovered_items":[{"type":"debt","title":"...","evidence":"..."}]}'`. Its `status` is the reply status, with `awaiting-human` for `needs-decision`. If it rejects the facts, fix them and record again.
+3. **Record**: when the run dir has a `ship.json` (an esp-ship run), record the reply facts as the step of the spawn prompt before replying, so a caller that continued you in the background can read them: `node "<plugin-root>/scripts/ship.mjs" record <step> --run-dir <path> --json '{"status":"done","summary":"...","commit":"<sha>","blockers":[],"discovered_items":[{"type":"debt","title":"...","evidence":"..."}]}'`. Its `status` is the reply status, with `awaiting-human` for `needs-decision`. A failing check outside your gates is a discovered item `{"type":"failing-check","title":"<what fails>","command":"<the command that shows it>","evidence":"<first error line>"}`: esp-ship carries its command to later milestones. If it rejects the facts, fix them and record again.
 
 ```markdown
 Status: done

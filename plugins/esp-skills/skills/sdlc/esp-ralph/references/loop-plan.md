@@ -1,0 +1,55 @@
+# Loop Plan
+
+A ralph loop runs many fresh agents, one per iteration, and each one knows only the prompt, the files and the run notes. The plan it works from must answer what a new agent would otherwise guess: which unit is next, what done means, which rules bind every unit, and what was already decided. This file is the structure esp-ralph checks before it builds a prompt, and how it adapts a plan that falls short.
+
+## Structure
+
+A loop plan is an index, with its milestones either in the index or in one sub-plan document each. Sub-plans are optional: a short phase keeps every milestone in the index.
+
+### Index
+
+- **Goal**: one paragraph on what the work delivers and the end state that closes it
+- **How the plan is organized**: what one milestone is (one unit, and for the `ship` preset one pull request), the ID scheme (`M<n>`, `T<n>`), and where IDs may appear (plans, commits, pull requests; never code)
+- **Working a milestone**: the numbered steps every iteration follows, from the branch to the merge, naming the delivery skill (esp-ship for the `ship` preset), the full gates and the review round
+- **Branches and pull requests** (when units are pull requests): one branch per milestone, the order rule (the previous one merged first), and what never happens (a merge with a failing check)
+- **Milestones**: the tracker, a checklist in order with the dependencies of each item, linking each sub-plan
+- **Decisions**: the choices that bind every milestone, which agents never edit
+- **Build rules**: test scope (what a task runs, what it never runs), purity or layering rules, the evidence bar for a criterion, and the bar for asking the user
+- **Verified facts** (optional): library versions and APIs checked, with the date
+- **Open questions**: where a blocked agent writes a question for the user
+
+See [loop-plan-index.md](examples/loop-plan-index.md).
+
+### Milestone
+
+One section of the index, or one sub-plan document, with:
+
+- **Header**: the branch, for the `ship` preset
+- **Required reading**: what to read before changing code, in order
+- **Technical decisions**: the choices of this milestone only
+- **Tasks**: a checklist of `T<n>` packages, then one heading per package with `**Goal**`, `**Effort**` (`S`, `M`, `L`), `**Depends**`, `**Files**`, `**Requirements**`, `**Acceptance Criteria**` and `**Validation**` (a list of commands). esp-ship imports this list as its milestones, one verified commit per task
+
+See [loop-plan-milestone.md](examples/loop-plan-milestone.md).
+
+## Checks
+
+Run each check on the source and every sub-plan it links. Each one passes, or names the gap:
+
+1. **Units**: every unit has an ID, a place in the order and its dependencies. A unit sized for one iteration: at most about eight tasks, in one area of the code. A larger one is a split candidate
+2. **Tracker**: the document says how a unit is marked done and in progress, and an iteration can update it (a checklist, or a status line per unit)
+3. **Tasks** (the `ship` preset): `node "../../../../scripts/plan.mjs" import <milestone file> --run-dir <tmp>` prints `valid: true` for every milestone document not done, so esp-ship can import it without a planning model. Each error it prints is a gap
+4. **Acceptance**: every task has at least one checkable criterion and a validation command scoped to its tests
+5. **Rules for agents**: the index has Decisions and Build rules, with the test scope and the bar for asking. Without them, every iteration decides alone and differently
+6. **Required reading**: each milestone names what to read first
+7. **Open questions**: a question the plan leaves open, that a unit depends on, is asked now (see SKILL.md step 5), not left to an iteration
+
+## Adapting
+
+Adapt the plan to the structure with the smallest change that closes each gap, written in the plan's own style and language:
+
+- **Add** what is missing: a section of the index, a tracker checklist, a missing field of a task (an acceptance criterion from the task's requirements, a validation command from the repository's test scripts, an effort from the task's size)
+- **Split** a unit that is too large into consecutive units, each with its own tasks and the same dependencies
+- **Never** change a decision, a requirement or an acceptance criterion the plan already states, and never mark a unit done. A gap that needs one of those is a question for the user
+- **New documents**: a sub-plan document is created only when the user asks for one, or when a milestone of the index holds more than about twenty lines of tasks
+
+Show the gaps and the proposed changes as a short list before writing them (see SKILL.md step 5).

@@ -493,13 +493,13 @@
           }
         },
         "reuse": {
-          "description": "Builder reuse: continue a builder with the next milestone while its estimated context stays within limit_tokens.",
+          "description": "Builder reuse: continue a builder with the next milestone while its measured or estimated context plus the milestone cost stays within limit_tokens. The cost is the larger of cost.<complexity> and the median growth the run measured.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
             "limit_tokens": { "type": "integer", "minimum": 0 },
             "cost": {
-              "description": "Estimated context tokens of a milestone per complexity.",
+              "description": "Estimated context tokens a milestone adds to a builder, per complexity.",
               "type": "object",
               "additionalProperties": false,
               "properties": {
@@ -507,6 +507,19 @@
                 "medium": { "type": "integer", "minimum": 0 },
                 "high": { "type": "integer", "minimum": 0 }
               }
+            }
+          }
+        },
+        "session": {
+          "description": "Main session budget: with a session ID (Claude Code), next and milestone next return pause when the session's measured context plus step_tokens would pass limit_tokens, so a fresh session resumes the run.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "limit_tokens": { "type": "integer", "minimum": 1 },
+            "step_tokens": {
+              "description": "Context the main session adds for one more milestone or phase.",
+              "type": "integer",
+              "minimum": 0
             }
           }
         }

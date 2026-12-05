@@ -1,0 +1,5 @@
+interface:
+  display_name: "ESP Retro"
+  short_description: "Retro of session context, tokens and errors of runs"
+policy:
+  allow_implicit_invocation: true

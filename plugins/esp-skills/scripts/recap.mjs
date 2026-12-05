@@ -614,7 +614,9 @@ export function cmdRisks(options, env = process.env) {
       });
     }
     if (
-      ["halted", "awaiting-human", "blocked", "failed"].includes(entry.status)
+      ["halted", "awaiting-human", "paused", "blocked", "failed"].includes(
+        entry.status
+      )
     ) {
       stopped.push({
         ...ref,

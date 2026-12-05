@@ -24,6 +24,7 @@ Arguments work like a standard CLI: discrete values are named options with a sho
 - `/esp-skills:esp-ralph ~/.esp-skills/runs/2026-11-10-add-oauth-login/plan.md` - Build a ralph loop prompt from a plan, review it, and run the loop as a background workflow: one fresh agent and one commit per milestone, steered by a message in the same session
 - `/esp-skills:esp-codex Explain why the export test is flaky` - Delegate a task to Codex in a read-only sandbox and report its answer; `--review` runs a Codex review instead
 - `/esp-skills:esp-recap --last 7d` - Recap the runs of the last week; `--risks` lists high-risk decisions and critical findings, and a question gets an answer with sources
+- `/esp-skills:esp-retro --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login` - Retro of a run: context of every session and subagent against a 300k/400k budget, tokens, durations, kills, errors and improvement tasks
 - `/esp-skills:esp-analyze --type security` - Analyze the codebase for security issues
 - `/esp-skills:esp-qna How does OAuth 2.0 work?` - Get a concise answer without code changes
 - `/esp-skills:esp-config set --key pr.draft true` - Change a configuration default
@@ -93,6 +94,7 @@ How each skill group runs in each harness: `Full`, `Degraded` (runs with a limit
 | --------------------------------------------------------------------- | ----------- | -------------------------------------- | -------------------------- | ------------------- |
 | esp-branch, esp-commit, esp-pr, esp-markdown, esp-qna, esp-rubberduck | Full        | Full                                   | Full                       | Degraded (no shell) |
 | esp-config, esp-analyze, esp-create-skill, esp-plan, esp-recap        | Full        | Full                                   | Full                       | Unsupported         |
+| esp-retro                                                             | Full        | Degraded (run directories only)        | Full                       | Unsupported         |
 | esp-review, esp-fix-review, esp-merge                                 | Full        | Full (inline review without subagents) | Degraded (GraphQL)         | Unsupported         |
 | esp-ship, esp-orchestrate                                             | Full        | Degraded (sequential)                  | Degraded (GraphQL, waits)  | Unsupported         |
 | esp-ralph                                                             | Full        | Unsupported (refused)                  | Full                       | Unsupported         |
@@ -154,6 +156,7 @@ Subagents spawned by the workflow skills. Each ends with a short markdown reply 
 | `/esp-skills:esp-orchestrate` | **Beta** - A change across several PRs or repositories, as a task graph of esp-ship units |
 | `/esp-skills:esp-ralph`       | **Beta** - Build a ralph loop prompt, then run the loop as a workflow                     |
 | `/esp-skills:esp-recap`       | **Beta** - Recap runs, report their risks, or answer with sources                         |
+| `/esp-skills:esp-retro`       | **Beta** - Retro of runs and sessions: context budget, tokens, durations, errors          |
 | `/esp-skills:esp-analyze`     | **Beta** - Analyze codebase for bugs, debt, docs, security, or style                      |
 
 ### Runtime
@@ -281,8 +284,10 @@ Keys read by the current skills:
 | `ship.commit_per_milestone`                  | `true`                                                          | `esp-ship`                                | `false` squashes milestone commits at the end                                                                |
 | `ship.gates`                                 | all `null` (auto-detect), `always: []`                          | `esp-ship`, `esp-merge`, `esp-fix-review` | Gate commands: `test`, `lint`, `typecheck`, `build`; `always` runs in every scope                            |
 | `ship.gates_scope`                           | `milestone`                                                     | `esp-ship`                                | Builders and verifiers run the milestone's validation commands (`full`: all gates)                           |
-| `ship.reuse.limit_tokens`                    | `250000`                                                        | `esp-ship`                                | Context budget of a builder continued with the next milestone                                                |
-| `ship.reuse.cost`                            | `low: 40000, medium: 70000, high: 120000`                       | `esp-ship`                                | Estimated context per milestone complexity, for builder reuse                                                |
+| `ship.reuse.limit_tokens`                    | `300000`                                                        | `esp-ship`                                | Context budget of a builder continued with the next milestone                                                |
+| `ship.reuse.cost`                            | `low: 90000, medium: 170000, high: 250000`                      | `esp-ship`                                | Context a milestone adds to a builder, per complexity; raised to the run's measured median when higher       |
+| `ship.session.limit_tokens`                  | `350000`                                                        | `esp-ship`                                | Main session context budget: past it, the run pauses and a fresh session resumes it (Claude Code)            |
+| `ship.session.step_tokens`                   | `25000`                                                         | `esp-ship`                                | Context the main session adds per milestone or phase, kept free below the limit                              |
 | `pr.body_from_run`                           | `true`                                                          | `esp-ship`, `esp-pr`                      | Build the PR body from the run artifacts                                                                     |
 | `pr.body_sections`                           | `summary, milestones, decisions, review-resolution, follow-ups` | `esp-ship`, `esp-pr`                      | Sections of that body, in order; `decisions` lists the medium and high risk decisions only                   |
 | `ralph.max_iterations`                       | `25`                                                            | `esp-ralph`                               | Iterations of one loop launch when `--max-iterations` is not given                                           |
@@ -386,7 +391,11 @@ node scripts/ship.mjs milestone reuse M3 --agent-id <id> --run-dir ~/.esp-skills
 
 - **Parallel batches**: `plan.mjs batches` groups milestones whose dependencies are done and whose files do not overlap; with `ship.parallel: auto`, a batch of two or more is built in worktrees at once (up to `ship.max_parallel`), and the verified commits are cherry-picked in plan order
 - **Scoped gates**: builders and verifiers run the milestone's validation commands plus `ship.gates.always`; the full gates run once after the build, with one fixer round before the task halts
-- **Builder reuse**: a builder whose milestone the next one depends on, or shares files with, continues with it while the same model and effort apply and its estimated context stays within `ship.reuse.limit_tokens`. Verifiers are always fresh
+- **Builder reuse**: a builder whose milestone the next one depends on, or shares files with, continues with it while the same model and effort apply and its context plus the milestone's cost stays within `ship.reuse.limit_tokens`. The context is measured from the builder's Claude Code transcript, and the cost is `ship.reuse.cost.<complexity>`, raised to the median growth the run measured. Verifiers are always fresh
+- **Session budget**: in Claude Code, the main session measures its own context before each phase and milestone; past `ship.session.limit_tokens` the run stops as `paused`, and `--resume` continues it in a fresh session
+- **Telemetry**: each builder's context growth and tokens, and each verifier's, go to `state.json` (`milestones.<id>.usage`), and their peaks and totals to `run.json` `budgets_used`, for esp-retro
+- **Interruptions**: builders record one progress line per task (`milestone progress`), which the builder of a retry reads; `milestone start` deletes untracked `zz-*` probe files an interrupted builder left
+- **Carried failures**: a check a builder sees failing outside its scope (`failing-check` discovered item, or `milestone carry`) is re-run after every later milestone until it passes
 - **Run notes**: builders read `<run-dir>/notes.md` before they start and append short facts for later milestones (`runs.mjs notes`). A message you send while esp-ship runs is recorded there as an operator line (`runs.mjs notes --append <text> --from operator`), so the next builder applies it
 - An amended plan (`esp-plan --amend`) is picked up by `milestone init`, with done milestones kept
 
@@ -508,6 +517,15 @@ node scripts/recap.mjs sources --question "Why do refresh tokens rotate?"
 node scripts/recap.mjs show 2026-11-24-shared-presets/app-presets
 ```
 
+### Retros
+
+`esp-retro` looks at how runs performed rather than what they delivered. `scripts/retro.mjs collect` reads the Claude Code transcripts of the sessions in scope (a run directory's time window, a date range, session IDs, or a prompt marker with `--match`) and their subagents, with the run directory facts esp-ship records (milestone usage, reuse decisions, `budgets_used`, carried failures, leftover probes). It returns peaks against a soft and a hard budget (`--soft 300000 --hard 400000`), stats per group and agent type, and flags (above budget, cut agents, usage limits, milestone growth above the reuse cost). The skill investigates every flag in the transcripts and writes `<run-dir>/retro.md` with improvement tasks:
+
+```bash
+node scripts/retro.mjs collect --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login --errors
+node scripts/retro.mjs collect --since 2026-11-29 --match "Ralph Task" --format md
+```
+
 ### Long Work
 
 Long work runs on native Claude Code features, with no external harness. It needs Claude Code 2.1.326 or later (saved workflows shipped in a plugin, `agentType` for plugin agents, and the Workflow `schema` option).
@@ -516,10 +534,11 @@ Long work runs on native Claude Code features, with no external harness. It need
 - **esp-ralph**: a ralph loop, one fresh agent and one commit per unit of work, run as the `esp-ralph-loop` workflow in the background: `detect -> build -> review -> launch -> (steer) -> report`
 - **`/goal`**: a single-session loop, for work that fits one context and needs no fresh agent per unit
 
-`esp-ralph` builds the loop prompt from `references/ralph-prompt-template.md` (in the skill directory): source, tracker, unit, pick rule, required reading, procedure, verify commands, commit convention, conventions, where questions go, completion and finish step. The generic loop rules (one unit per iteration, resume an in-progress unit, split a unit that does not fit, never leave the branch broken, blocked handling, never merge or force-push) live in the `esp-iterator` agent, so a prompt holds only what is specific to its task. The skill detects one of three presets:
+`esp-ralph` builds the loop prompt from `references/ralph-prompt-template.md` (in the skill directory): source, tracker, unit, pick rule, required reading, procedure, verify commands, commit convention, conventions, where questions go, completion and finish step. The generic loop rules (one unit per iteration, resume an in-progress unit, split a unit that does not fit, never leave the branch broken, blocked handling, never merge or force-push) live in the `esp-iterator` agent, so a prompt holds only what is specific to its task. Before it builds the prompt, it checks a file source against the loop plan structure (`references/loop-plan.md`: an index with goal, working rules, decisions, build rules and a milestone checklist, and optional milestone documents with importable task lists), lists the gaps, and adapts the plan with your approval. The skill detects one of four presets:
 
 - **`plan`**: an esp-plan plan (`plan.mjs parse` succeeds). One milestone per iteration; `Done: M<n>` run notes track the progress (or the plan's own Progress Tracking checklist, when it has one)
 - **`tracker`**: a document that tracks its own work (a checklist, a task list, a findings document with one status line per item). One item per iteration, marked in the document
+- **`ship`**: a loop plan whose milestones each ship as one pull request through esp-ship. One milestone document per iteration, tracked in the index checklist; an esp-ship run left unfinished by a cut iteration is resumed by the next one. Iterations run with subagents
 - **`task`**: free text. The skill splits it into a short list of units, tracked in the run notes
 
 It fills every slot it can from the source, `AGENTS.md`, `CLAUDE.md` and the package scripts, asks at most four questions for the rest, writes `<run-dir>/prompt.md` and shows a five-line summary to launch, edit or cancel. `--prompt <file>` launches a hand-written prompt unchanged. The workflow takes these `args`:
@@ -1022,6 +1041,10 @@ node scripts/codex.mjs doctor
 # A plan: one milestone per iteration, finishing with the PR
 /esp-skills:esp-ralph ~/.esp-skills/runs/2026-11-10-add-oauth-login/plan.md
 
+# A loop plan of milestone documents, one merged pull request per iteration through esp-ship
+# (the skill checks the plan first and proposes the sections and fields it lacks)
+/esp-skills:esp-ralph docs/plans/sync/00_todo-sync.md
+
 # A findings document with one status line per item, at most 10 iterations on sonnet
 /esp-skills:esp-ralph --max-iterations 10 --model sonnet docs/audit-findings.md
 
@@ -1079,6 +1102,31 @@ Workflow(esp-skills:esp-ralph-loop, args: { task: "<run-dir>/prompt.md", run_dir
 
 # Ask why a decision was made, with sources
 /esp-skills:esp-recap Why do refresh tokens rotate on every use?
+```
+
+### /esp-skills:esp-retro
+
+**Arguments:**
+
+- `[-d|--run-dir <path>...]` - Run directories to review: their time window and project select the sessions
+- `[-s|--since <date>]`, `[-e|--until <date>]` - Date range of the sessions (default without any scope: the last 7 days of the project)
+- `[-S|--session <id>...]` - Claude Code main sessions to include
+- `[-m|--match <text>]` - Only main sessions whose first prompt contains this text
+- `[-F|--focus <area>]` - `budget`, `performance`, `issues` or `all` (default)
+- `[-o|--output <path>]` - Report file (default: `<run-dir>/retro.md` for one run, else the reply only)
+- `[context]` - What to look at, or a budget such as `250k/350k`
+
+**Examples:**
+
+```bash
+# Retro of one esp-ship run
+/esp-skills:esp-retro --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
+
+# Context budget of every ralph iteration since a date
+/esp-skills:esp-retro --since 2026-11-29 --match "Ralph Task" --focus budget
+
+# Why was an iteration killed?
+/esp-skills:esp-retro -S 3f238f47-0c1e-4d4b-9f5e-1a2b3c4d5e6f why did this session end?
 ```
 
 ### /esp-skills:esp-analyze

@@ -13,7 +13,9 @@ import {
   linkParent,
   now
 } from "../../runs.mjs";
+import { recordSessionUsage } from "./budget.mjs";
 import { finalGatesState, gatesFor } from "./gates.mjs";
+import { readMilestoneState } from "./milestones.mjs";
 import {
   modeOf,
   PLAN_MODES,
@@ -429,6 +431,9 @@ export function cmdInit(options, env = process.env) {
  * runs stay stopped. --model, --parallel and --reviewers, when given, replace
  * the ones recorded at init.
  */
+/** Stops that --resume lifts: a human answered, or a fresh session took over. */
+export const RESUMABLE_STOPS = ["awaiting-human", "paused"];
+
 export function resumeRun(dir, env = process.env, options = {}) {
   const model = modelOption(options.model);
   const reviewers = stringOption(options.reviewers);
@@ -447,7 +452,7 @@ export function resumeRun(dir, env = process.env, options = {}) {
       if (reviewers) s.reviewers = reviewers;
       if (options.parallel === true) s.flags = { ...s.flags, parallel: true };
       if (s.halt) return;
-      if (s.stop?.status !== "awaiting-human") return;
+      if (!RESUMABLE_STOPS.includes(s.stop?.status)) return;
       resumed = s.stop;
       addPause(s, s.stop.at);
       s.resumed_at = now(env).toISOString();
@@ -664,7 +669,29 @@ export function dispatch(dir, state, at, config) {
 export function cmdNext(options, env = process.env) {
   const dir = runDirOf(options);
   const state = readState(dir);
-  return dispatch(dir, state, now(env), configOf(state.config_snapshot));
+  const out = dispatch(dir, state, now(env), configOf(state.config_snapshot));
+  // The main session pauses at a phase boundary when its own context would
+  // pass ship.session.limit_tokens: a fresh session resumes the run.
+  const sessionId = stringOption(options["session-id"]);
+  if (!sessionId || out.action !== "run") return out;
+  const session = recordSessionUsage(dir, {
+    config: configOf(state.config_snapshot),
+    sessionId,
+    projectDir: stringOption(options["project-dir"]) ?? state.project_dir,
+    milestones: existsSync(join(dir, "state.json"))
+      ? readMilestoneState(dir)
+      : null,
+    env
+  });
+  if (session.action === "pause")
+    return {
+      ...out,
+      action: "pause",
+      paused_before: out.phase,
+      reason: session.reason,
+      session
+    };
+  return { ...out, session };
 }
 
 // ---------------------------------------------------------------------------
@@ -791,7 +818,7 @@ export function cmdPhase(name, options, env = process.env) {
 /** Record that a loop or phase stopped the task (the result status follows it). */
 export function cmdStop(options, env = process.env) {
   const dir = runDirOf(options);
-  const statuses = ["awaiting-human", "failed", "halted"];
+  const statuses = ["awaiting-human", "paused", "failed", "halted"];
   if (!statuses.includes(options.status))
     throw new ShipError(`--status must be one of ${statuses.join(", ")}`, 2);
   if (!stringOption(options.reason))
