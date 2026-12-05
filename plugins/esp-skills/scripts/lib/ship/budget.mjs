@@ -17,8 +17,8 @@
 
 import { existsSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
-import { cmdUpdate } from "../../runs.mjs";
-import { lines, tryGit } from "./state.mjs";
+import { cmdUpdate, now } from "../../runs.mjs";
+import { lines, tryGit, updateState as updateShipState } from "./state.mjs";
 import {
   findTranscript,
   measuredSessionContext,
@@ -178,6 +178,38 @@ export function sessionBudget(
     session_id: sessionId ?? null,
     ...sessionDecision({ used: measured?.tokens ?? null, limit, step })
   };
+}
+
+/**
+ * Measure main session `sessionId` and decide; a measured session is recorded
+ * in ship.json `session_usage` and, with the milestone state `milestones`
+ * (or null), in run.json `budgets_used`.
+ */
+export function recordSessionUsage(
+  dir,
+  { config, sessionId, projectDir, milestones = null, env = process.env }
+) {
+  const session = sessionBudget(config, { sessionId, projectDir, env });
+  if (!Number.isInteger(session.used) || !existsSync(join(dir, "ship.json")))
+    return session;
+  const ship = updateShipState(
+    dir,
+    (s) => {
+      s.session_usage = {
+        session_id: sessionId,
+        context: session.used,
+        peak_context: Math.max(
+          session.used,
+          s.session_usage?.peak_context ?? 0
+        ),
+        limit: session.limit,
+        at: now(env).toISOString()
+      };
+    },
+    env
+  );
+  writeRunBudgets(dir, runBudgets(milestones, ship), env);
+  return session;
 }
 
 export const PROBE_PREFIX = "zz-";

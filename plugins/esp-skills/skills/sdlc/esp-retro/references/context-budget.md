@@ -15,8 +15,8 @@ Start from `stats` in the `collect` output:
 
 For each esp-ship milestone, the growth is what building it cost in context:
 
-- **Fresh builder**: peak context minus start context. The start is the system prompt, the agent definition and the milestone prompt (often 10k to 20k)
-- **Continued builder**: peak minus the context at hand-over (`usage.builder.start_context` when `continued` is true, or the `continuations` entry of the subagent in `collect`)
+- **Fresh builder**: end context minus start context (`usage.builder.growth`). The start is the system prompt, the agent definition and the milestone prompt (often 10k to 20k)
+- **Continued builder**: end context minus the context at hand-over (`usage.builder.start_context` when `continued` is true, or the `continuations` entry of the subagent in `collect`)
 - **Compare** each growth with `ship.reuse.cost.<complexity>` from `config.snapshot.json`. The script flags `growth_above_cost`. An estimate below the measured growth lets a reused builder go past `ship.reuse.limit_tokens`: the worst case is `limit_tokens - cost + max growth`
 - **Reuse decisions**: from `reuse_decisions`, check that each `used` matches the measured context of that agent (`used_source: transcript`), and that no reused builder ended above `limit_tokens`
 

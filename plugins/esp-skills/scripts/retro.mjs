@@ -278,9 +278,10 @@ export function readRun(dir, { projectDir, env }) {
   const snapshot = readJson(join(path, "config.snapshot.json"));
   const start = time(run.started_at);
   const stop = time(run.ended_at) ?? time(run.updated_at) ?? now(env).getTime();
-  const project = localPath(run.repo) ?? projectDir;
-  const worktree =
-    localPath(run.worktree) ?? localPath(ship?.workspace?.worktree);
+  // run.json repo is often owner/name: esp-ship records the local paths.
+  const project =
+    localPath(run.repo) ?? localPath(ship?.project_dir) ?? projectDir;
+  const worktree = localPath(run.worktree) ?? localPath(ship?.worktree);
   const reuseDecisions = readJsonl(join(path, "decisions.jsonl"))
     .filter((d) => d["x-esp-builder-reuse"])
     .slice(-10)
@@ -579,8 +580,8 @@ Selection (combined; with none, the last ${DEFAULT_DAYS} days of the project):
   --run-dir <dir>        An esp-skills run directory (repeatable): main sessions of
                          its project active from started_at to ended_at or
                          updated_at, with ${SLACK_MINUTES} minutes of slack
-  --project-dir <dir>    Project whose sessions are read (default: cwd; a run's
-                         run.json repo replaces it when it is a local path)
+  --project-dir <dir>    Project whose sessions are read (default: cwd; for a run,
+                         its run.json repo or ship.json project_dir when local)
   --since <date>         First day (YYYY-MM-DD) or ISO date-time
   --until <date>         Last day (YYYY-MM-DD) or ISO date-time
   --session <id>         A main session ID (repeatable)

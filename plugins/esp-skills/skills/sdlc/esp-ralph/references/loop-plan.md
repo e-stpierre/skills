@@ -50,6 +50,6 @@ Adapt the plan to the structure with the smallest change that closes each gap, w
 - **Add** what is missing: a section of the index, a tracker checklist, a missing field of a task (an acceptance criterion from the task's requirements, a validation command from the repository's test scripts, an effort from the task's size)
 - **Split** a unit that is too large into consecutive units, each with its own tasks and the same dependencies
 - **Never** change a decision, a requirement or an acceptance criterion the plan already states, and never mark a unit done. A gap that needs one of those is a question for the user
-- **Keep the meaning**: a sub-plan document is created only when the user asks for one, or when a milestone of the index holds more than about twenty lines of tasks
+- **New documents**: a sub-plan document is created only when the user asks for one, or when a milestone of the index holds more than about twenty lines of tasks
 
 Show the gaps and the proposed changes as a short list before writing them (see SKILL.md step 5).

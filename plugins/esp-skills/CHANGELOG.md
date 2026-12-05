@@ -9,7 +9,7 @@
 - Interrupted builders: one short progress line per task (`milestone progress`) reaches the builder of the retry; `milestone start` deletes untracked `zz-*` probe files, and builders name every probe so
 - Carried failures: a check a builder sees failing outside its scope (`failing-check` discovered item, or `milestone carry`) is re-run after each later milestone until it passes
 - Builders read and edit files with the file tools, keep the shell for commands with capped output, and never rewrite source files with `sed` or scripts
-- esp-ralph checks a plan against a loop plan structure (index, rules for agents, milestone documents with importable task lists) and adapts it with the user before it builds the prompt; a new `ship` preset runs one esp-ship pull request per iteration and resumes a paused run
+- esp-ralph checks a plan against a loop plan structure (index, rules for agents, milestone documents with importable task lists) and adapts it with the user before it builds the prompt; a new `ship` preset runs one esp-ship pull request per iteration and resumes a run a cut iteration left unfinished
 
 ## 0.13.1
 

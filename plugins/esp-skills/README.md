@@ -538,7 +538,7 @@ Long work runs on native Claude Code features, with no external harness. It need
 
 - **`plan`**: an esp-plan plan (`plan.mjs parse` succeeds). One milestone per iteration; `Done: M<n>` run notes track the progress (or the plan's own Progress Tracking checklist, when it has one)
 - **`tracker`**: a document that tracks its own work (a checklist, a task list, a findings document with one status line per item). One item per iteration, marked in the document
-- **`ship`**: a loop plan whose milestones each ship as one pull request through esp-ship. One milestone document per iteration, tracked in the index checklist; an iteration whose esp-ship run pauses on its session budget is resumed by the next one. Iterations run with subagents
+- **`ship`**: a loop plan whose milestones each ship as one pull request through esp-ship. One milestone document per iteration, tracked in the index checklist; an esp-ship run left unfinished by a cut iteration is resumed by the next one. Iterations run with subagents
 - **`task`**: free text. The skill splits it into a short list of units, tracked in the run notes
 
 It fills every slot it can from the source, `AGENTS.md`, `CLAUDE.md` and the package scripts, asks at most four questions for the rest, writes `<run-dir>/prompt.md` and shows a five-line summary to launch, edit or cancel. `--prompt <file>` launches a hand-written prompt unchanged. The workflow takes these `args`:

@@ -13,7 +13,7 @@ import {
   linkParent,
   now
 } from "../../runs.mjs";
-import { runBudgets, sessionBudget, writeRunBudgets } from "./budget.mjs";
+import { recordSessionUsage } from "./budget.mjs";
 import { finalGatesState, gatesFor } from "./gates.mjs";
 import { readMilestoneState } from "./milestones.mjs";
 import {
@@ -674,33 +674,15 @@ export function cmdNext(options, env = process.env) {
   // pass ship.session.limit_tokens: a fresh session resumes the run.
   const sessionId = stringOption(options["session-id"]);
   if (!sessionId || out.action !== "run") return out;
-  const session = sessionBudget(configOf(state.config_snapshot), {
+  const session = recordSessionUsage(dir, {
+    config: configOf(state.config_snapshot),
     sessionId,
     projectDir: stringOption(options["project-dir"]) ?? state.project_dir,
+    milestones: existsSync(join(dir, "state.json"))
+      ? readMilestoneState(dir)
+      : null,
     env
   });
-  if (Number.isInteger(session.used)) {
-    const updated = updateState(
-      dir,
-      (s) => {
-        s.session_usage = {
-          session_id: sessionId,
-          context: session.used,
-          peak_context: Math.max(
-            session.used,
-            s.session_usage?.peak_context ?? 0
-          ),
-          limit: session.limit,
-          at: now(env).toISOString()
-        };
-      },
-      env
-    );
-    const milestones = existsSync(join(dir, "state.json"))
-      ? readMilestoneState(dir)
-      : null;
-    writeRunBudgets(dir, runBudgets(milestones, updated), env);
-  }
   if (session.action === "pause")
     return {
       ...out,

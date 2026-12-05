@@ -26,8 +26,8 @@ The first unchecked milestone of the checklist whose dependencies are checked.
 
 ## Procedure
 
-1. Pull `main`. When a `Ship run: <nn>` note exists, run the esp-ship skill with `--resume --run-dir <path>`. Otherwise create the milestone's branch from `main` with `esp-branch`, check its box in the index as the first commit, then run the esp-ship skill on the milestone document with `--branch <branch>`, and record its run directory in a `Ship run: <nn>` note.
-2. Act on esp-ship's reply: `done` records `Done: <nn>` with the pull request URL. `paused` (its session budget is spent) records `Paused: <nn>` and ends the iteration with `status: continue`: the next iteration resumes the same run. `needs-decision` or `halted` adds the question to Open Questions in the index, records it in a note, and ends with `status: blocked`.
+1. Pull `main`. When a `Ship run: <nn>` note exists, an earlier iteration was cut before its esp-ship run ended: run the esp-ship skill with `--resume --run-dir <path>`. Otherwise record `Started: <nn>`, create the milestone's branch from `main` with `esp-branch`, check its box in the index as the first commit, then run the esp-ship skill on the milestone document with `--branch <branch>`, and record its run directory in a `Ship run: <nn>` note.
+2. Act on esp-ship's reply: `done` records `Done: <nn>` with the pull request URL. `needs-decision` or `halted` adds the question to Open Questions in the index, records it in a note, and ends with `status: blocked`.
 
 ## Verify
 

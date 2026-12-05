@@ -22,8 +22,8 @@ import {
   builderRunUsage,
   cleanProbes,
   learnedCost,
+  recordSessionUsage,
   runBudgets,
-  sessionBudget,
   writeRunBudgets
 } from "./budget.mjs";
 import { measuredContext } from "./transcript.mjs";
@@ -40,7 +40,6 @@ import {
   shipSettings,
   statePath as shipStatePath,
   stringOption,
-  updateState as updateShipState,
   writeJson
 } from "./state.mjs";
 
@@ -429,7 +428,14 @@ export function cmdMilestoneNext(options, env = process.env) {
   // context would pass ship.session.limit_tokens (see budget.mjs).
   const sessionId = stringOption(options["session-id"]);
   if (sessionId && ["run", "retry"].includes(step.action)) {
-    const session = recordSession(dir, state, sessionId, options, env);
+    const ship = shipJson(dir);
+    const session = recordSessionUsage(dir, {
+      config: configOf(state.config_snapshot),
+      sessionId,
+      projectDir: stringOption(options["project-dir"]) ?? ship?.project_dir,
+      milestones: state,
+      env
+    });
     if (session.action === "pause")
       return {
         ...step,
@@ -446,36 +452,6 @@ export function cmdMilestoneNext(options, env = process.env) {
 const openCarried = (state) =>
   (state.carried_failures ?? []).filter((c) => c.status === "open");
 
-/** Measure the main session, record it in ship.json and run.json. */
-export function recordSession(dir, state, sessionId, options, env) {
-  const ship = shipJson(dir);
-  const session = sessionBudget(configOf(state.config_snapshot), {
-    sessionId,
-    projectDir: stringOption(options["project-dir"]) ?? ship?.project_dir,
-    env
-  });
-  if (ship && Number.isInteger(session.used)) {
-    const updated = updateShipState(
-      dir,
-      (s) => {
-        s.session_usage = {
-          session_id: sessionId,
-          context: session.used,
-          peak_context: Math.max(
-            session.used,
-            s.session_usage?.peak_context ?? 0
-          ),
-          limit: session.limit,
-          at: now(env).toISOString()
-        };
-      },
-      env
-    );
-    writeRunBudgets(dir, runBudgets(state, updated), env);
-  }
-  return session;
-}
-
 // ---------------------------------------------------------------------------
 // start / finish: one attempt of one milestone
 // ---------------------------------------------------------------------------
@@ -487,8 +463,20 @@ function milestoneOf(state, id) {
   return m;
 }
 
+/** Throws when attempt `id` cannot start: done, halted, or out of attempts. */
+function assertStartable(state, id) {
+  const m = milestoneOf(state, id);
+  if (m.status === "done" || m.status === "halted")
+    throw new ShipError(`${id} is ${m.status}; it cannot start again`);
+  if (m.attempts >= 1 + state.max_retries)
+    throw new ShipError(`${id} has no attempts left (${m.attempts})`);
+  return m;
+}
+
 export function cmdStart(id, options, env = process.env) {
   const dir = runDirOf(options);
+  // Check before touching the tree: a refused start deletes nothing.
+  assertStartable(readMilestoneState(dir), id);
   // Probes (zz-*) a killed builder left behind never reach the next commit.
   const ship = shipJson(dir);
   const cwd =
@@ -515,11 +503,7 @@ export function cmdStart(id, options, env = process.env) {
   const entry = updateState(
     dir,
     (state) => {
-      const m = milestoneOf(state, id);
-      if (m.status === "done" || m.status === "halted")
-        throw new ShipError(`${id} is ${m.status}; it cannot start again`);
-      if (m.attempts >= 1 + state.max_retries)
-        throw new ShipError(`${id} has no attempts left (${m.attempts})`);
+      const m = assertStartable(state, id);
       // An interrupted attempt (status still in-progress) counts as used.
       m.status = "in-progress";
       m.attempts += 1;

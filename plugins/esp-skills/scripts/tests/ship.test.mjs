@@ -3199,6 +3199,14 @@ describe("budgets, progress, carried failures and probes", () => {
     );
   });
 
+  test("a refused start leaves the probes in place", () => {
+    setup(milestone("M1"));
+    writeFileSync(join(repo, "zz-debug.json"), "{}");
+    const r = ship("milestone", "start", "M9", "--base", SHA1);
+    assert.notEqual(r.status, 0);
+    assert.equal(existsSync(join(repo, "zz-debug.json")), true);
+  });
+
   test("the session budget pauses before a milestone and a phase, and resume lifts it", () => {
     setup(milestone("M1"));
     sessionTranscript("s1", [prompt("ship"), call(340000)]);

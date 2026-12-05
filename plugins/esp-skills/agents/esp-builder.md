@@ -55,7 +55,7 @@ A builder can be stopped mid-milestone (a timeout, a usage limit, a killed sessi
 
 `node "<plugin-root>/scripts/ship.mjs" milestone progress <id> --text "<line>" --run-dir <path>`
 
-One line per task, at most 200 characters: what is done and what is next, with the file or test that matters (for example `T3 done: tier table in rules/stats.ts; next T4, wire it into the tooltip`). No narrative, no reasoning, no list of every file.
+One line per task, at most 200 characters: what is done and what is next, with the file or test that matters (for example `T3 done: tier table in rules/stats.ts; next T4, wire it into the tooltip`).
 
 ### Probes
 

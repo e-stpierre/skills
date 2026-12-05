@@ -125,10 +125,10 @@ before(() => {
     id: "2026-11-01-task",
     type: "skill",
     status: "running",
-    repo: project,
+    repo: "acme/proj",
     started_at: "2026-11-01T10:00:00Z",
     updated_at: "2026-11-01T10:40:00Z",
-    budgets_used: { peak_context: { builder: 200110 } }
+    budgets_used: { "peak_context.builder": 200110 }
   });
   write("state.json", {
     milestones: {
@@ -140,7 +140,7 @@ before(() => {
         usage: { builder: { start_context: 14100, peak_context: 200110 } }
       }
     },
-    carried_failures: [{ id: "F1", command: "pnpm test", status: "open" }]
+    carried_failures: [{ id: "C1", command: "pnpm test", status: "open" }]
   });
   write("config.snapshot.json", {
     ship: { reuse: { limit_tokens: 250000, cost: { medium: 70000 } } }
@@ -153,8 +153,14 @@ before(() => {
       "x-esp-builder-reuse": { agent_id: "a1", used: 0 }
     }) + "\n"
   );
+  // esp-ship records the local paths in ship.json; run.json repo is owner/name.
+  const worktree = join(tmp, "wt");
+  mkdirSync(worktree);
+  write("ship.json", { track: "orchestrated", project_dir: project, worktree });
   spawnSync("git", ["init", "-q"], { cwd: project });
-  writeFileSync(join(project, "zz-probe.txt"), "probe");
+  spawnSync("git", ["init", "-q"], { cwd: worktree });
+  writeFileSync(join(project, "zz-other.txt"), "not the run's tree");
+  writeFileSync(join(worktree, "zz-probe.txt"), "probe");
 });
 
 after(() => rmSync(tmp, { recursive: true, force: true }));
