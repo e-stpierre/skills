@@ -108,7 +108,7 @@ A new epic gets a folder of its own: `--output` when given; else, when the repos
 
 With `--epic`, read the index and every plan it links, and find the state of each milestone (the explorer of the epic state, see explore.md):
 
-- **Done** (checked, or its pull request merged): never edited
+- **Done** (its pull request merged): never edited. The checklist alone does not tell: the loop ticks a row on the milestone branch before esp-ship runs, so only a row checked on `origin/<base>` means merged
 - **In flight** (an open pull request, or a ship run in its run directory): edited only when the user agrees in a question round
 - **Remaining**: realigned with the change, the new decisions and the code as it is now
 - **New milestones**: take the next free number, or a letter suffix (`08b`) to insert one between two existing ones, so the branches and run directories of the others stay stable

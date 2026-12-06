@@ -9,7 +9,7 @@ Give each explorer one focus, so their reports do not overlap. Pick the focuses 
 - **Area**: one per part of the codebase the epic changes (a package, an app, a module): its structure, its patterns, its tests, the code the request names, and what an epic milestone would touch there
 - **Conventions and gates**: `AGENTS.md`, `CLAUDE.md`, the package scripts, CI, the esp-skills config (`.esp-skills/config.json`), the test guidance (what a task runs, what only CI or the owner runs), where task documents live and their shape (frontmatter, naming, an ask-human queue), and the earlier epic folders worth copying
 - **Source documents**: a long source (a review report, a design document, an analysis) read in full, every finding or requirement listed with its evidence, so none is dropped from the plan
-- **Epic state** (updating an epic): each milestone of the index, its branch, and its pull request (`gh pr list --head <branch> --state all`), what `main` changed since the plan was written, and which tasks of a remaining plan no longer match the code
+- **Epic state** (updating an epic): each milestone of the index, its branch, and its pull request (`gh pr list --head <branch> --state all`), what `origin/<base>` changed since the plan was written, and which tasks of a remaining plan no longer match the code
 - **Web** (only when the epic depends on something outside the repository): library and tool versions, release notes, API facts, each with its source and the date checked
 
 Size the epic before splitting: a small request may need one explorer, a large one six.
