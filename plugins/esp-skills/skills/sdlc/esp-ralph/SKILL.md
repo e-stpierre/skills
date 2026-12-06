@@ -41,7 +41,7 @@ If the line above holds no arguments or an unreplaced placeholder, read them fro
 - For the prompt slots and the rules for filling them, see [ralph-prompt-template.md](references/ralph-prompt-template.md): read it in step 6
 - For a filled prompt, see [plan-prompt.md](references/examples/plan-prompt.md) (the `plan` preset), [tracker-prompt.md](references/examples/tracker-prompt.md) (the `tracker` preset) and [ship-prompt.md](references/examples/ship-prompt.md) (the `ship` preset): read the one of the detected preset in step 6
 - For the generic loop rules the prompt must not repeat, see [esp-iterator.md](../../../agents/esp-iterator.md): read it in step 6
-- For the structure a loop plan needs, its checks and how to adapt a plan, see [loop-plan.md](references/loop-plan.md), with a [plan index](references/examples/loop-plan-index.md) and a [milestone document](references/examples/loop-plan-milestone.md): read them in step 5
+- For the structure a loop plan needs, its checks and how to adapt a plan, see [loop-plan.md](../../../references/loop-plan.md), with a [plan index](../../../references/examples/loop-plan-index.md) and a [milestone document](../../../references/examples/loop-plan-milestone.md): read them in step 5
 - For the run directory, the notes format and `runs.mjs`, see [run-directory.md](../../../references/run-directory.md): read it when a `runs.mjs` call fails
 - For the classes and decision logging, see [decision-policy.md](../../../references/decision-policy.md): read it before logging a decision
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.0
+
+- New `esp-epic` skill: plans work that spans several pull requests as an index, one plan per pull request (a task list esp-ship imports as is) and a loop prompt that ships one milestone per iteration with esp-ship, after explorer subagents and question rounds with the user; a reviewer subagent checks the written plans (`--skip-review` to skip), and `--epic` updates or realigns an existing epic
+- The loop plan structure (`loop-plan.md` and its examples) moves to the shared `references/`, used by esp-epic and esp-ralph
+
 ## 0.14.1
 
 - `esp-ship --resume` on a run whose session ended without recording a stop (a usage limit, a crash, a closed terminal) counts the time since the run's last state update as paused, logs it as a decision and returns it as `interrupted`, so the wall-time budget no longer halts a run on the idle gap
