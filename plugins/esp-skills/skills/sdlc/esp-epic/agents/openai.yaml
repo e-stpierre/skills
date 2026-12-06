@@ -1,0 +1,5 @@
+interface:
+  display_name: "ESP Epic"
+  short_description: "Plan a multi-PR epic and its ralph loop prompt"
+policy:
+  allow_implicit_invocation: true

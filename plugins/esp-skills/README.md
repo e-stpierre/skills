@@ -154,6 +154,7 @@ Subagents spawned by the workflow skills. Each ends with a short markdown reply 
 | `/esp-skills:esp-plan`        | **Beta** - Create or amend a machine-readable implementation plan                         |
 | `/esp-skills:esp-ship`        | **Beta** - Any task to merged PR: inline, or as verified milestones                       |
 | `/esp-skills:esp-orchestrate` | **Beta** - A change across several PRs or repositories, as a task graph of esp-ship units |
+| `/esp-skills:esp-epic`        | **Beta** - Plan a multi-PR epic: index, one plan per PR and the loop prompt that ships it |
 | `/esp-skills:esp-ralph`       | **Beta** - Build a ralph loop prompt, then run the loop as a workflow                     |
 | `/esp-skills:esp-recap`       | **Beta** - Recap runs, report their risks, or answer with sources                         |
 | `/esp-skills:esp-retro`       | **Beta** - Retro of runs and sessions: context budget, tokens, durations, errors          |
@@ -534,7 +535,7 @@ Long work runs on native Claude Code features, with no external harness. It need
 - **esp-ralph**: a ralph loop, one fresh agent and one commit per unit of work, run as the `esp-ralph-loop` workflow in the background: `detect -> build -> review -> launch -> (steer) -> report`
 - **`/goal`**: a single-session loop, for work that fits one context and needs no fresh agent per unit
 
-`esp-ralph` builds the loop prompt from `references/ralph-prompt-template.md` (in the skill directory): source, tracker, unit, pick rule, required reading, procedure, verify commands, commit convention, conventions, where questions go, completion and finish step. The generic loop rules (one unit per iteration, resume an in-progress unit, split a unit that does not fit, never leave the branch broken, blocked handling, never merge or force-push) live in the `esp-iterator` agent, so a prompt holds only what is specific to its task. Before it builds the prompt, it checks a file source against the loop plan structure (`references/loop-plan.md`: an index with goal, working rules, decisions, build rules and a milestone checklist, and optional milestone documents with importable task lists), lists the gaps, and adapts the plan with your approval. The skill detects one of four presets:
+`esp-ralph` builds the loop prompt from `references/ralph-prompt-template.md` (in the skill directory): source, tracker, unit, pick rule, required reading, procedure, verify commands, commit convention, conventions, where questions go, completion and finish step. The generic loop rules (one unit per iteration, resume an in-progress unit, split a unit that does not fit, never leave the branch broken, blocked handling, never merge or force-push) live in the `esp-iterator` agent, so a prompt holds only what is specific to its task. Before it builds the prompt, it checks a file source against the loop plan structure (the shared `references/loop-plan.md`: an index with goal, working rules, decisions, build rules and a milestone checklist, and optional milestone documents with importable task lists), lists the gaps, and adapts the plan with your approval. The skill detects one of four presets:
 
 - **`plan`**: an esp-plan plan (`plan.mjs parse` succeeds). One milestone per iteration; `Done: M<n>` run notes track the progress (or the plan's own Progress Tracking checklist, when it has one)
 - **`tracker`**: a document that tracks its own work (a checklist, a task list, a findings document with one status line per item). One item per iteration, marked in the document
@@ -554,6 +555,17 @@ Each iteration returns a structured status (`continue`, `complete` or `blocked`,
 - **Resume**: relaunch with `/esp-skills:esp-ralph --run-dir <run-dir>`: its `prompt.md` and `notes.md` carry over, and the next iteration picks up the unit in progress. Relaunched in the same session, a workflow replays its completed agents from cache
 - **Durability**: a workflow pauses at a usage limit and continues on its own in an interactive terminal or the Desktop Code tab, not in a background session. For long loops away from the terminal, use `claude --bg` and agent view to keep sessions alive, Remote Control to steer from another device, and `PushNotification` to be told when the loop ends or blocks
 - **Cost**: `/usage` breaks usage down by skill, subagent and workflow; a workflow `budget` (for example `+500k` in the prompt) is a hard token ceiling, and `--max-budget-usd` bounds a headless session. See [Cost and Tokens](../../docs/cost-and-tokens.md)
+
+### Epics
+
+`esp-epic` plans work that spans several pull requests for an outer ralph loop that ships one pull request per iteration with esp-ship: `inputs -> explore -> question rounds -> outline -> write index, plans, prompt -> validate -> [review -> question rounds] -> report`. It starts from a request, source documents (a review report, a design document) or an existing epic (`--epic`, to update or realign it).
+
+- **Context**: explorer subagents, one per focus (each area the epic touches, the repository conventions and gates, a long source document, the state of an existing epic, the web when versions matter), on the `explorer` model
+- **Alignment**: question rounds with a recommended option first, as many as the request leaves open: none for a clear request, twenty or more for an unclear one. The answers become dated owner decisions in the index, and the outline of milestones is approved before the documents are written
+- **Documents**: in a dated folder beside the repository's task folders, `00_<slug>.md` (the index, per the shared loop plan structure), `<NN>_<milestone>.md` (one plan per pull request, whose task list esp-ship imports as is) and `prompt-<slug>-loop.md` (the loop prompt, which finds the next milestone from GitHub and fixed esp-ship run directories, so a cut iteration resumes). The milestone plans hold no loop or git instructions: the prompt owns the flow. Every plan passes `plan.mjs import` before the skill ends
+- **Review**: one reviewer subagent on the session model reads the documents as an iteration would and reports inconsistencies, gaps, wrong premises, sizing and loop risks; the A-Fix findings are applied and the others asked (`--skip-review` skips it)
+
+The terms: an epic is the folder, a milestone is one plan and one pull request (one esp-ship run, one loop iteration), and a task is one commit built by one esp-ship builder. The prompt is written for the esp-ralph skill by default (`esp-ralph --prompt <file> --allow-subagents`, steered from the launching session), or for agentic-forge's `ralph-loop` with `--runner af`.
 
 ### Codex
 
@@ -617,6 +629,7 @@ Workflow skills and agents share these references at the plugin root. A skill na
 - `references/summary-template.md`: frontmatter and sections of a run `summary.md`
 - `references/plan-format.md`: plan format 1, the milestone block, parsed JSON, amendments and plan-lint
 - `references/model-selection.md`: roles and the model and effort precedence
+- `references/loop-plan.md`: the loop plan structure (an index and one document per pull request), its checks and how to adapt a plan, with an example index and milestone document under `references/examples/`
 
 ## Complete Examples
 
@@ -1020,6 +1033,32 @@ node scripts/codex.mjs doctor
 # Continue an interrupted run
 /esp-skills:esp-orchestrate --resume --run-dir ~/.esp-skills/runs/2026-11-24-shared-presets
 /esp-skills:esp-orchestrate -u -d ~/.esp-skills/runs/2026-11-24-shared-presets
+```
+
+### /esp-skills:esp-epic
+
+**Arguments:**
+
+- `[-s|--skip-review]` - Skip the reviewer subagent and its question rounds
+- `[-R|--runner <runner>]` - The loop runner of the prompt: `esp-ralph` (default) or `af`
+- `[-e|--epic <path>]` - An existing epic index to update or realign; done milestones stay unchanged
+- `[-o|--output <dir>]` - Folder of a new epic (default: a dated folder beside the repository's task folders, confirmed first)
+- `[context]` - The request: free text, document paths, an issue, or a mix
+
+**Examples:**
+
+```bash
+# Plan an epic from a review report, with question rounds and a review of the written plans
+/esp-skills:esp-epic Close every finding of _docs/reviews/2026-12-06_validation.md, one PR per area
+
+# Plan from a prompt into a given folder, without the review step
+/esp-skills:esp-epic --skip-review --output docs/tasks/2026-12-06_sync Add offline editing and server sync to the todo app
+
+# Write the loop prompt for agentic-forge's ralph-loop instead of esp-ralph
+/esp-skills:esp-epic --runner af Rework the importer into a plugin system, one PR per importer
+
+# Realign an existing epic with new decisions and add a milestone
+/esp-skills:esp-epic --epic _docs/tasks/2026-12-03_phase-2/00_phase-2.md Move pets after items, and add a milestone for mounts
 ```
 
 ### /esp-skills:esp-ralph

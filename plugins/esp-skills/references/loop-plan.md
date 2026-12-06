@@ -1,8 +1,12 @@
 # Loop Plan
 
-A ralph loop runs many fresh agents, one per iteration, and each one knows only the prompt, the files and the run notes. The plan it works from must answer what a new agent would otherwise guess: which unit is next, what done means, which rules bind every unit, and what was already decided. This file is the structure esp-ralph checks before it builds a prompt, and how it adapts a plan that falls short.
+A ralph loop runs many fresh agents, one per iteration, and each one knows only the prompt, the files and the run notes. The plan it works from must answer what a new agent would otherwise guess: which unit is next, what done means, which rules bind every unit, and what was already decided. This file is the structure esp-epic writes and esp-ralph checks before it builds a prompt, and how a plan that falls short is adapted.
+
+Paths here are relative to this file's directory, the plugin's `references/`: resolve them to absolute paths before running a command.
 
 ## Structure
+
+The terms: an **epic** is the index with its milestone documents; a **milestone** is one unit (for the `ship` preset, one pull request shipped by one esp-ship run); a **task** is one `T<n>` package of a milestone, built as one commit.
 
 A loop plan is an index, with its milestones either in the index or in one sub-plan document each. Sub-plans are optional: a short phase keeps every milestone in the index.
 
@@ -37,11 +41,11 @@ Run each check on the source and every sub-plan it links. Each one passes, or na
 
 1. **Units**: every unit has an ID, a place in the order and its dependencies. A unit sized for one iteration: at most about eight tasks, in one area of the code. A larger one is a split candidate
 2. **Tracker**: the document says how a unit is marked done and in progress, and an iteration can update it (a checklist, or a status line per unit)
-3. **Tasks** (the `ship` preset): `node "../../../../scripts/plan.mjs" import <milestone file> --run-dir <tmp>` prints `valid: true` for every milestone document not done, so esp-ship can import it without a planning model. Each error it prints is a gap
+3. **Tasks** (the `ship` preset): `node "../scripts/plan.mjs" import <milestone file> --run-dir <tmp>` prints `valid: true` for every milestone document not done, so esp-ship can import it without a planning model. Each error it prints is a gap
 4. **Acceptance**: every task has at least one checkable criterion and a validation command scoped to its tests
 5. **Rules for agents**: the index has Decisions and Build rules, with the test scope and the bar for asking. Without them, every iteration decides alone and differently
 6. **Required reading**: each milestone names what to read first
-7. **Open questions**: a question the plan leaves open, that a unit depends on, is asked now (see SKILL.md step 5), not left to an iteration
+7. **Open questions**: a question the plan leaves open, that a unit depends on, is asked of the user before the loop starts, not left to an iteration
 
 ## Adapting
 
@@ -52,4 +56,4 @@ Adapt the plan to the structure with the smallest change that closes each gap, w
 - **Never** change a decision, a requirement or an acceptance criterion the plan already states, and never mark a unit done. A gap that needs one of those is a question for the user
 - **New documents**: a sub-plan document is created only when the user asks for one, or when a milestone of the index holds more than about twenty lines of tasks
 
-Show the gaps and the proposed changes as a short list before writing them (see SKILL.md step 5).
+Show the gaps and the proposed changes as a short list before writing them.
