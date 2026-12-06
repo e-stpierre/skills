@@ -39,7 +39,7 @@ If the line above holds no arguments or an unreplaced placeholder, read them fro
 
 ## Core Principles
 
-- This session orchestrates and writes: explorers and the reviewer return reports, and only this session edits the epic documents. The reviewer runs on the session model
+- This session orchestrates and writes: explorers and the reviewer return reports, and only this session edits the epic documents
 - Every milestone plan is self-contained: an agent that reads only the index and that plan, with the files it cites, can ship it. Each task carries its evidence (paths, findings, decisions) and its acceptance criteria
 - One milestone is one pull request, shipped by one esp-ship run: its tasks fit esp-ship's milestone budget, and its task list passes `plan.mjs import` as written
 - The owner decides scope and direction: ask what only the owner can settle, decide the rest with the recommended option, and record every answer as an owner decision in the index
@@ -65,6 +65,7 @@ node "../../../scripts/config.mjs" get defaults --project-dir <repo-root>
 node "../../../scripts/config.mjs" get ship --project-dir <repo-root>
 node "../../../scripts/config.mjs" get fix-review --project-dir <repo-root>
 node "../../../scripts/config.mjs" get runs.root --project-dir <repo-root>
+node "../../../scripts/config.mjs" get pr.base --project-dir <repo-root>
 ```
 
 If a command exits with code 1 (invalid config), report its error and stop. If it cannot run at all (no `node`), stop: the validation needs the scripts.
@@ -72,6 +73,7 @@ If a command exits with code 1 (invalid config), report its error and stop. If i
 - `ship.budgets.orchestrated.max_milestones` (default `12`): most tasks in one milestone plan, since esp-ship builds each task as one of its milestones and halts past this number
 - `ship.review_mode`, `ship.merge_policy`, `fix-review.max_rounds`, `fix-review.wait.default_reviewers`: the defaults of the loop settings
 - `runs.root` (default `~/.esp-skills/runs`): the root of the fixed esp-ship run directory of each milestone
+- `pr.base` (default `null`: the repository's default branch): the branch every milestone starts from and merges into
 - `defaults.models.explorer` (default the `low` tier): model and effort of each explorer
 - `defaults.language` (default `en-US`): language of the documents
 
@@ -117,7 +119,7 @@ Update the loop prompt when a setting changed, and its `max_iterations` for the 
 ## Instructions
 
 1. **Parse arguments**: read each option by its short or long name (`-s` or `--skip-review`, `-R` or `--runner`, `-e` or `--epic`, `-o` or `--output`; `--output=<dir>` works too) and the trailing `[context]`. A runner other than `esp-ralph` or `af`, no `[context]` without `--epic`, or an `--epic` path that does not exist, is a usage error: report it and stop. Done when the mode (new or update) and the request are known.
-2. **Load configuration** (see Configuration), with `<repo-root>` the git root of the current directory. Done when the four reads succeeded.
+2. **Load configuration** (see Configuration), with `<repo-root>` the git root of the current directory. Done when every read succeeded.
 3. **Read the inputs**: every document path of `[context]` in full, an issue with `gh issue view`, and with `--epic` the index and every plan it links. Read the repository's `AGENTS.md` and `CLAUDE.md`. Done when every input is read and the areas the epic touches are named.
 4. **Gather context**: pick the focuses (see [explore.md](references/explore.md)) and delegate each to a read-only explorer subagent with a fresh context window, briefed as explore.md shows, with the model and effort of the `explorer` role, in parallel when the harness supports it, otherwise one after another. Without subagents, cover the same focuses in this session.
    - In Claude Code, use the built-in `Explore` agent type with the `explorer` model.
@@ -126,7 +128,7 @@ Update the loop prompt when a setting changed, and its `max_iterations` for the 
 6. **Outline**: split the work into milestones: one pull request each, in one area of the code, with at most `max_milestones` tasks (about eight is the target), ordered so each one leaves the project working, with real dependencies only. Put shared groundwork in an early milestone. Present the outline (number, title, branch, dependencies, task count) and ask the user to approve or adjust it, unless the request already fixed the split. Done when the outline is approved or fixed by the request.
 7. **Write the index and the plans**: read [loop-plan.md](../../../references/loop-plan.md) and its two examples, and the earlier epics of the repository when the conventions explorer found any. Write the index (goal and sources, how the folder is organized, working a milestone with the loop settings, branches and pull requests, the milestones checklist with the order rules and a dependency graph when it branches, owner decisions, deferred items, verified facts with their date, open questions, references), then one plan per milestone (branch, end state, required reading, technical decisions, the task checklist, one section per task with every field loop-plan.md lists). Each `**Validation**` line follows the test scope. Done when every milestone of the outline has its plan, and every finding or requirement of the sources is covered by a task, deferred in the index, or decided against.
 8. **Write the loop prompt**: read [loop-prompt.md](references/loop-prompt.md) and fill its template into `prompt-<slug>-loop.md`, with the blocks of the runner (`--runner`). Done when it holds no `{{` and every slot has content.
-9. **Validate**: for each milestone plan not done, run `node "../../../scripts/plan.mjs" import <plan> --out <temp file>` and fix the plan until it prints `valid: true` with at most `max_milestones` milestones. Run the Checks of loop-plan.md on the index and every plan, and check that every relative link resolves. Done when every import is valid and every check passes.
+9. **Validate**: run the Checks of loop-plan.md on the index and every plan not done, and fix each plan until its import (check 3) prints `valid: true` with at most `max_milestones` milestones. Check that every relative link resolves. Done when every check passes on every plan.
 10. **Review** (unless `--skip-review`): read [review.md](references/review.md) and delegate the review to one subagent with a fresh context window and the session model (pass no model), briefed as review.md shows, with `<plugin-root>` this skill's `../../..` resolved to an absolute path. Without subagents, run the brief in this session. Act on its findings as review.md says, with question rounds for the B points, then validate again (step 9).
     - In Claude Code, use the `general-purpose` agent type.
     - Done when every finding is applied, answered or rejected with a reason, and step 9 passes again.

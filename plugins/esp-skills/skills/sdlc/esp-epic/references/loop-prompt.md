@@ -57,7 +57,7 @@ Return the iteration status:
 
 - **Continue**: the milestone merged and another one remains, or esp-ship paused on its session budget (the next iteration resumes it).
 - **Complete**: every milestone of the index has a merged pull request.
-- **Blocked**: `main` does not hold the index yet, or a milestone is blocked and recorded (see [Milestone Blocked](#milestone-blocked)), or an open `Merge blocked` entry already names the current milestone. Name the blocker and what the owner must do.
+- **Blocked**: `{{base}}` does not hold the index yet, or a milestone is blocked and recorded (see [Milestone Blocked](#milestone-blocked)), or an open `Merge blocked` entry already names the current milestone. Name the blocker and what the owner must do.
 ```
 
 `af` run comment:
@@ -75,7 +75,7 @@ af run ralph-loop --var "max_iterations={{max_iterations}}" --var "completion_pr
 ````markdown
 ## Loop Signals
 
-Stop the iteration without a signal after a merged milestone that is not the last, or when esp-ship paused on its session budget. End the loop only when every milestone of the index has a merged pull request, when `main` does not hold the index yet, or when a milestone is blocked and recorded (see [Milestone Blocked](#milestone-blocked)), or an open `Merge blocked` entry already names the current milestone. To end the loop, output:
+Stop the iteration without a signal after a merged milestone that is not the last, or when esp-ship paused on its session budget. End the loop only when every milestone of the index has a merged pull request, when `{{base}}` does not hold the index yet, or when a milestone is blocked and recorded (see [Milestone Blocked](#milestone-blocked)), or an open `Merge blocked` entry already names the current milestone. To end the loop, output:
 
 ```json
 { "ralph_complete": true, "promise": "COMPLETED" }
@@ -104,23 +104,23 @@ Read only what you need to orchestrate; the esp-ship builders read the plan, its
 
 ## Find the Milestone
 
-Run `git fetch origin --prune` first. Walk the index's `## Milestones` checklist on `origin/{{base}}` in order. For each row, read the branch its plan names and run `gh pr list --head <branch> --state all --json number,state,url`. Stop at the first row whose action is not "next row".
+Run `git fetch origin --prune` first. When `origin/{{base}}` does not hold the index, the epic has not started: end the loop (see [Loop Signals](#loop-signals)). Walk the index's `## Milestones` checklist on `origin/{{base}}` in order. For each row, read the branch its plan names and run `gh pr list --head <branch> --state all --json number,state,url`. Stop at the first row whose action is not "next row".
 
-Each milestone has a fixed esp-ship run directory: `{{runs_root}}/{{epic_slug}}-<NN>`, where `<NN>` is the plan's number prefix.
+Each milestone has a fixed esp-ship run directory: `{{runs_root}}/{{epic_slug}}-<NN>`, where `<NN>` is the plan's number prefix. A `Merge blocked` entry lives on the plan's branch (see [Milestone Blocked](#milestone-blocked)): read {{queue}} from `origin/<branch>` when that branch exists.
 
-| Pull request of the plan's branch | Condition                                           | Action                                           |
-| --------------------------------- | --------------------------------------------------- | ------------------------------------------------ |
-| merged                            | none                                                | next row                                         |
-| any but merged                    | an open `Merge blocked` entry names it in {{queue}} | end the loop (see [Loop Signals](#loop-signals)) |
-| open or none                      | the run directory holds a `ship.json`               | [Resume the Milestone](#resume-the-milestone)    |
-| open                              | no `ship.json` in the run directory                 | [Adopt the Pull Request](#adopt-the-pull-request) |
-| none                              | no `ship.json` in the run directory                 | [Start the Milestone](#start-the-milestone)      |
+| Pull request of the plan's branch | Condition                                            | Action                                            |
+| --------------------------------- | ---------------------------------------------------- | ------------------------------------------------- |
+| merged                            | none                                                 | next row                                          |
+| any but merged                    | an open `Merge blocked` entry on its branch names it | end the loop (see [Loop Signals](#loop-signals))  |
+| open or none                      | the run directory holds a `ship.json`                | [Resume the Milestone](#resume-the-milestone)     |
+| open                              | no `ship.json` in the run directory                  | [Adopt the Pull Request](#adopt-the-pull-request) |
+| none                              | no `ship.json` in the run directory                  | [Start the Milestone](#start-the-milestone)       |
 
 When every row has a merged pull request, the epic is complete (see [Loop Signals](#loop-signals)). A milestone starts only once every milestone before it in the checklist is merged.
 
 ## Start the Milestone
 
-1. **Branch from the latest `{{base}}`**: with a clean working tree, confirm that `origin/{{base}}` holds the index (if it does not, the epic has not started: see [Loop Signals](#loop-signals)), then create the plan's branch from it: `git switch --create <branch> --no-track origin/{{base}}`. When the branch already exists (an earlier iteration stopped before esp-ship started), switch to it, and skip step 2 when its marking commit is already there.
+1. **Branch from the latest `{{base}}`**: with a clean working tree, create the plan's branch from it: `git switch --create <branch> --no-track origin/{{base}}`. When the branch already exists (an earlier iteration stopped before esp-ship started), switch to it, and skip step 2 when its marking commit is already there.
 2. **Mark the milestone on its branch**, in one commit made with the `esp-skills:esp-commit` skill: tick its row in the index's `## Milestones` (and set the plan's frontmatter `status` to `completed` when it has one). The commit reaches `{{base}}` only with the merge, so `{{base}}` shows the milestone done exactly when its pull request merges. Do not push: esp-ship pushes the branch.
 3. **Ship it**: run the `esp-skills:esp-ship` skill, in the foreground, on the plan path with `--branch <the plan's branch> --run-dir <run directory> {{ship_flags}}`. esp-ship imports the plan's task list, builds one verified commit per task, and runs the push gate: {{gates}}.
 4. Go to [After esp-ship](#after-esp-ship).
@@ -129,7 +129,7 @@ When every row has a merged pull request, the epic is complete (see [Loop Signal
 
 An earlier iteration started esp-ship and was cut, or esp-ship paused. Run the `esp-skills:esp-ship` skill with `--resume --run-dir <run directory>` and no other argument: it returns to the branch it recorded. Go to [After esp-ship](#after-esp-ship).
 
-If the run already ended `halted`, `awaiting-human`, or `failed` and no `Merge blocked` entry names it yet, do not resume: follow [Milestone Blocked](#milestone-blocked).
+First read the run's `ship.json`. Follow [Milestone Blocked](#milestone-blocked) instead of resuming when its `halt` is set, when its `stop.status` is `failed`, or when it is `awaiting-human` and no resolved `Merge blocked` entry on the branch names the milestone (a resolved one means the owner answered: resume).
 
 ## Adopt the Pull Request
 
@@ -147,7 +147,7 @@ Read the `Status:` line of the esp-ship reply and the outcome in its report.
 
 A blocked milestone stops the loop: the next milestone never starts before this one is merged.
 
-1. On the plan's branch, add an entry to {{queue}}, titled `Merge blocked: <PR URL or plan title>`. State the milestone by title, the esp-ship status and its reason, the run directory, the pull request if one exists, and what the owner must do: fix the cause, then relaunch the loop, which resumes the run.
+1. On the plan's branch, add an entry to {{queue}}, titled `Merge blocked: <PR URL or plan title>`. State the milestone by title, the esp-ship status and its reason, the run directory, the pull request if one exists, and what the owner must do: fix the cause (answer an `awaiting-human` question; for a `halted` or `failed` run, delete its run directory so the next iteration adopts the pull request or starts over), mark this entry resolved on the branch, then relaunch the loop.
 2. Commit it with `esp-skills:esp-commit` and push it to the plan's branch with `git push -u origin <branch>`.
 3. End the loop (see [Loop Signals](#loop-signals)).
 

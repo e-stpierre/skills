@@ -12,7 +12,7 @@ Give each explorer one focus, so their reports do not overlap. Pick the focuses 
 - **Epic state** (updating an epic): each milestone of the index, its branch, and its pull request (`gh pr list --head <branch> --state all`), what `main` changed since the plan was written, and which tasks of a remaining plan no longer match the code
 - **Web** (only when the epic depends on something outside the repository): library and tool versions, release notes, API facts, each with its source and the date checked
 
-Size the epic before splitting: a small request may need one explorer, a large one six. Without subagents, cover the same focuses in this session, one after another.
+Size the epic before splitting: a small request may need one explorer, a large one six.
 
 ## Brief
 
@@ -34,5 +34,3 @@ Report, in at most about 80 lines:
 - Problems: conflicts between the request and the code, risks, and anything that looks wrong or already done
 - Questions: what only the owner can decide, each with the options you see and the one you would pick
 ```
-
-Run the explorers in parallel when the harness supports it, otherwise one after another, each with the `explorer` role model (see [model-selection.md](../../../../references/model-selection.md)).
