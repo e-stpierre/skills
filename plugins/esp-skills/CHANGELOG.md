@@ -2,7 +2,8 @@
 
 ## 0.15.0
 
-- New `esp-epic` skill: plans work that spans several pull requests as an index, one plan per pull request (a task list esp-ship imports as is) and a loop prompt that ships one milestone per iteration with esp-ship, after explorer subagents and question rounds with the user; a reviewer subagent checks the written plans (`--skip-review` to skip), and `--epic` updates or realigns an existing epic
+- New `esp-epic` skill: plans work that spans several pull requests as an index, one plan per pull request (a task list esp-ship imports as is) and a loop prompt that ships one milestone per iteration with esp-ship, after explorer subagents and question rounds with the user; a reviewer subagent checks the written plans (`--skip-review` to skip), `--epic` updates or realigns an existing epic, and `--runner` writes the prompt for esp-ralph (default) or agentic-forge's ralph loop
+- esp-iterator never merges by hand, but a skill the task delegates to (esp-ship) merges under its own checks
 - The loop plan structure (`loop-plan.md` and its examples) moves to the shared `references/`, used by esp-epic and esp-ralph
 
 ## 0.14.1

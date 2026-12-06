@@ -6,6 +6,8 @@ Paths here are relative to this file's directory, the plugin's `references/`: re
 
 ## Structure
 
+The terms: an **epic** is the index with its milestone documents; a **milestone** is one unit (for the `ship` preset, one pull request shipped by one esp-ship run); a **task** is one `T<n>` package of a milestone, built as one commit.
+
 A loop plan is an index, with its milestones either in the index or in one sub-plan document each. Sub-plans are optional: a short phase keeps every milestone in the index.
 
 ### Index
