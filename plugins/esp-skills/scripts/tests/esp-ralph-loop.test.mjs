@@ -155,7 +155,7 @@ describe("esp-ralph-loop workflow", () => {
     assert.ok(run.logs.some((l) => /agent error: api died/.test(l)));
   });
 
-  test("uses general-purpose only with allow_subagents: true", async () => {
+  test("always runs esp-iterator agents, ignoring allow_subagents", async () => {
     const types = async (extra) =>
       (
         await runWorkflow(LOOP, {
@@ -165,26 +165,12 @@ describe("esp-ralph-loop workflow", () => {
       ).calls[0].opts.agentType;
     assert.equal(await types({}), "esp-skills:esp-iterator");
     assert.equal(
-      await types({ allow_subagents: "true" }),
+      await types({ allow_subagents: true }),
       "esp-skills:esp-iterator"
     );
-    assert.equal(
-      await types({ allow_subagents: true, plugin_root: "C:/p" }),
-      "general-purpose"
-    );
   });
 
-  test("gives esp-iterator iterations the plugin root when given", async () => {
-    const run = await runWorkflow(LOOP, {
-      args: { task: "t", max_iterations: 1, plugin_root: "C:/p" },
-      respond: [step(1)]
-    });
-    assert.equal(run.calls[0].opts.agentType, "esp-skills:esp-iterator");
-    assert.match(run.calls[0].prompt, /^Plugin root: C:\/p$/m);
-    assert.doesNotMatch(run.calls[0].prompt, /esp-iterator\.md/);
-  });
-
-  test("points general-purpose iterations at the iterator rules", async () => {
+  test("gives iterations the plugin root when given", async () => {
     const prompt = async (extra) =>
       (
         await runWorkflow(LOOP, {
@@ -192,22 +178,10 @@ describe("esp-ralph-loop workflow", () => {
           respond: [step(1)]
         })
       ).calls[0].prompt;
-    const general = await prompt({
-      allow_subagents: true,
-      plugin_root: "C:/p"
-    });
-    assert.match(general, /read C:\/p\/agents\/esp-iterator\.md in full/);
-    assert.match(general, /In it, <plugin-root> is C:\/p\./);
-    assert.match(general, /^Plugin root: C:\/p$/m);
-    assert.doesNotMatch(await prompt({}), /esp-iterator\.md/);
+    const withRoot = await prompt({ plugin_root: "C:/p" });
+    assert.match(withRoot, /^Plugin root: C:\/p$/m);
+    assert.doesNotMatch(withRoot, /esp-iterator\.md/);
     assert.doesNotMatch(await prompt({}), /Plugin root:/);
-    await assert.rejects(
-      runWorkflow(LOOP, {
-        args: { task: "t", allow_subagents: true },
-        respond: []
-      }),
-      /args\.plugin_root is required/
-    );
   });
 
   test("passes model and effort to every iteration", async () => {

@@ -4,19 +4,16 @@ The loop prompt drives a ralph loop through the epic: every iteration is a fresh
 
 Paths here are relative to this file's directory: resolve them to absolute paths before running a command.
 
-## Runners
+## Runner
 
-- **`esp-ralph`** (default): the esp-ralph skill launches the prompt unchanged with `--prompt`, and the esp-ralph-loop workflow runs each iteration as an agent that may spawn subagents (esp-ship needs them), steered from the launching session. Each iteration returns a status: `continue`, `complete` or `blocked`. The generic loop rules (one unit, a clean branch, the run notes) come from [esp-iterator.md](../../../../agents/esp-iterator.md), so the prompt leaves them out
-- **`af`**: agentic-forge's `ralph-loop` workflow, where each iteration is a top-level session and the loop ends on a completion promise
-
-The index also passes the checks of [loop-plan.md](../../../../references/loop-plan.md), so the esp-ralph skill can also build its own prompt from the index (its `ship` preset).
+The prompt runs on agentic-forge's `ralph-loop` workflow (`af run ralph-loop`), which starts each iteration as a top-level `claude -p` session and ends the loop on a completion promise. A top-level session can spawn subagents, which esp-ship needs for its builders and verifiers. The esp-ralph skill is not a runner for an epic: its iterations are subagents of a workflow, which cannot spawn subagents, so esp-ship would build every task of a milestone in one context.
 
 ## Filling Rules
 
 - Fill every `{{slot}}` and keep every other line as written, adapted only where the epic has no such case (no other repository). The written prompt holds no `{{`
 - Write the index and plan paths relative to the repository root, and the run directory root as an absolute path
 - When the repository's task documents carry frontmatter (as its docs conventions or the existing plans show), give the prompt the same frontmatter, with the type the repository uses for prompts
-- Name skills as Claude Code invokes them, with the plugin namespace (`esp-skills:esp-ship`): both runners run in Claude Code
+- Name skills as Claude Code invokes them, with the plugin namespace (`esp-skills:esp-ship`): the runner's sessions are Claude Code sessions
 - The run directory of milestone `<NN>` is `<runs-root>/<epic-slug>-<NN>`, where `<runs-root>` is `runs.root` of the config resolved to an absolute path
 
 ## Slots
@@ -34,58 +31,15 @@ The index also passes the checks of [loop-plan.md](../../../../references/loop-p
 - **`{{queue}}`**: where a blocked milestone is recorded: the repository's existing ask-human document when it has one, else the index's `## Open Questions` section
 - **`{{conventions}}`**: the rules of the repository's `AGENTS.md` or `CLAUDE.md` that bind the orchestrating agent itself (a docs skill before a document edit, the markdown skill), one bullet each
 - **`{{other_repositories}}`**: only when a milestone works in another checkout: its path, its own branch and pull request, and what blocks on it. Delete the section otherwise
-- **`{{run_comment}}`** and **`{{loop_signals}}`**: the block of the runner, below
 
-### Runner Blocks
+## Template
 
-`esp-ralph` run comment:
-
-```markdown
-<!--
-Run from {{repo_path}} with the esp-ralph skill. One iteration ships one whole milestone through esp-ship, from its branch to its merged pull request. Steer the loop by sending a message in the session that launched it. Relaunch the same command to continue: the loop resumes from the state on GitHub and in the esp-ship run directories.
-
-/esp-skills:esp-ralph --prompt {{prompt_path}} --allow-subagents --max-iterations {{max_iterations}}
--->
-```
-
-`esp-ralph` loop signals:
-
-```markdown
-## Loop Signals
-
-Return the iteration status:
-
-- **Continue**: the milestone merged and another one remains, or esp-ship paused on its session budget (the next iteration resumes it).
-- **Complete**: every milestone of the index has a merged pull request.
-- **Blocked**: `{{base}}` does not hold the index yet, or a milestone is blocked and recorded (see [Milestone Blocked](#milestone-blocked)), or an open `Merge blocked` entry already names the current milestone. Name the blocker and what the owner must do.
-```
-
-`af` run comment:
-
-```markdown
+````text
 <!--
 Run from {{repo_path}} with agentic-forge's ralph-loop workflow. One iteration ships one whole milestone through esp-ship, from its branch to its merged pull request. Re-run the same command to continue: the loop resumes from the state on GitHub and in the esp-ship run directories.
 
 af run ralph-loop --var "max_iterations={{max_iterations}}" --var "completion_promise=COMPLETED" --var "task=Read {{prompt_path}} (relative to the repository root) in full and follow it."
 -->
-```
-
-`af` loop signals:
-
-````markdown
-## Loop Signals
-
-Stop the iteration without a signal after a merged milestone that is not the last, or when esp-ship paused on its session budget. End the loop only when every milestone of the index has a merged pull request, when `{{base}}` does not hold the index yet, or when a milestone is blocked and recorded (see [Milestone Blocked](#milestone-blocked)), or an open `Merge blocked` entry already names the current milestone. To end the loop, output:
-
-```json
-{ "ralph_complete": true, "promise": "COMPLETED" }
-```
-````
-
-## Template
-
-```text
-{{run_comment}}
 
 # Ralph Loop: Ship One {{title}} Milestone
 
@@ -163,5 +117,11 @@ A blocked milestone stops the loop: the next milestone never starts before this 
 - **Test runs stay light**: the index's build rules bind you, esp-ship, and every builder.
 {{conventions}}
 
-{{loop_signals}}
+## Loop Signals
+
+Stop the iteration without a signal after a merged milestone that is not the last, or when esp-ship paused on its session budget. End the loop only when every milestone of the index has a merged pull request, when `{{base}}` does not hold the index yet, or when a milestone is blocked and recorded (see [Milestone Blocked](#milestone-blocked)), or an open `Merge blocked` entry already names the current milestone. To end the loop, output:
+
+```json
+{ "ralph_complete": true, "promise": "COMPLETED" }
 ```
+````

@@ -1,20 +1,20 @@
 # Loop Plan
 
-A ralph loop runs many fresh agents, one per iteration, and each one knows only the prompt, the files and the run notes. The plan it works from must answer what a new agent would otherwise guess: which unit is next, what done means, which rules bind every unit, and what was already decided. This file is the structure esp-epic writes and esp-ralph checks before it builds a prompt, and how a plan that falls short is adapted.
+A ralph loop runs many fresh agents, one per iteration, and each one knows only the prompt, the files and the run notes. The plan it works from must answer what a new agent would otherwise guess: which unit is next, what done means, which rules bind every unit, and what was already decided. This file is the structure esp-epic writes and esp-ralph checks before it builds a prompt, and how a plan that falls short is adapted. An epic (one pull request per milestone, shipped by esp-ship) runs on agentic-forge's ralph loop, whose iterations can spawn esp-ship's subagents; esp-ralph runs the other loop plans, whose units one agent does alone.
 
 Paths here are relative to this file's directory, the plugin's `references/`: resolve them to absolute paths before running a command.
 
 ## Structure
 
-The terms: an **epic** is the index with its milestone documents; a **milestone** is one unit (for the `ship` preset, one pull request shipped by one esp-ship run); a **task** is one `T<n>` package of a milestone, built as one commit.
+The terms: an **epic** is the index with its milestone documents; a **milestone** is one unit (in an epic, one pull request shipped by one esp-ship run); a **task** is one `T<n>` package of a milestone, built as one commit.
 
 A loop plan is an index, with its milestones either in the index or in one sub-plan document each. Sub-plans are optional: a short phase keeps every milestone in the index.
 
 ### Index
 
 - **Goal**: one paragraph on what the work delivers and the end state that closes it
-- **How the plan is organized**: what one milestone is (one unit, and for the `ship` preset one pull request), the ID scheme (`M<n>`, `T<n>`), and where IDs may appear (plans, commits, pull requests; never code)
-- **Working a milestone**: the numbered steps every iteration follows, from the branch to the merge, naming the delivery skill (esp-ship for the `ship` preset), the full gates and the review round
+- **How the plan is organized**: what one milestone is (one unit, and in an epic one pull request), the ID scheme (`M<n>`, `T<n>`), and where IDs may appear (plans, commits, pull requests; never code)
+- **Working a milestone**: the numbered steps every iteration follows, from the branch to the merge, naming the delivery skill (esp-ship in an epic), the full gates and the review round
 - **Branches and pull requests** (when units are pull requests): one branch per milestone, the order rule (the previous one merged first), and what never happens (a merge with a failing check)
 - **Milestones**: the tracker, a checklist in order with the dependencies of each item, linking each sub-plan
 - **Decisions**: the choices that bind every milestone, which agents never edit
@@ -28,7 +28,7 @@ See [loop-plan-index.md](examples/loop-plan-index.md).
 
 One section of the index, or one sub-plan document, with:
 
-- **Header**: the branch, for the `ship` preset
+- **Header**: the branch, in an epic
 - **Required reading**: what to read before changing code, in order
 - **Technical decisions**: the choices of this milestone only
 - **Tasks**: a checklist of `T<n>` packages, then one heading per package with `**Goal**`, `**Effort**` (`S`, `M`, `L`), `**Depends**`, `**Files**`, `**Requirements**`, `**Acceptance Criteria**` and `**Validation**` (a list of commands). esp-ship imports this list as its milestones, one verified commit per task
@@ -41,7 +41,7 @@ Run each check on the source and every sub-plan it links. Each one passes, or na
 
 1. **Units**: every unit has an ID, a place in the order and its dependencies. A unit sized for one iteration: at most about eight tasks, in one area of the code. A larger one is a split candidate
 2. **Tracker**: the document says how a unit is marked done and in progress, and an iteration can update it (a checklist, or a status line per unit)
-3. **Tasks** (the `ship` preset): `node "../scripts/plan.mjs" import <milestone file> --run-dir <tmp>` prints `valid: true` for every milestone document not done, so esp-ship can import it without a planning model. Each error it prints is a gap
+3. **Tasks** (an epic): `node "../scripts/plan.mjs" import <milestone file> --run-dir <tmp>` prints `valid: true` for every milestone document not done, so esp-ship can import it without a planning model. Each error it prints is a gap
 4. **Acceptance**: every task has at least one checkable criterion and a validation command scoped to its tests
 5. **Rules for agents**: the index has Decisions and Build rules, with the test scope and the bar for asking. Without them, every iteration decides alone and differently
 6. **Required reading**: each milestone names what to read first
