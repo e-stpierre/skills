@@ -21,7 +21,7 @@ Arguments work like a standard CLI: discrete values are named options with a sho
 - `/esp-skills:esp-ship ~/.esp-skills/runs/2026-11-10-add-oauth-login/plan.md` - Ship a plan: one verified commit per milestone, internal review, bot review and CI fixes, merge
 - `/esp-skills:esp-ship docs/backlog.md` - Ship the unchecked packages of a task list (checkbox list plus one heading per package), imported as a plan and built in parallel batches where their files do not overlap
 - `/esp-skills:esp-orchestrate docs/presets-rollout.md` - Take a change that spans several PRs or repositories to merged code: a task graph of esp-ship units, PR waits and release checks, with local cleanup after each merge
-- `/esp-skills:esp-ralph ~/.esp-skills/runs/2026-11-10-add-oauth-login/plan.md` - Build a ralph loop prompt from a plan, review it, and run the loop as a background workflow: one fresh agent and one commit per milestone, steered by a message in the same session
+- `/esp-skills:esp-ralph docs/tasks/improvements.md` - Work through a task list (an improvement backlog, a findings document) as a ralph loop: one fresh agent and one task per iteration, run as a background workflow and steered by a message in the same session
 - `/esp-skills:esp-codex Explain why the export test is flaky` - Delegate a task to Codex in a read-only sandbox and report its answer; `--review` runs a Codex review instead
 - `/esp-skills:esp-recap --last 7d` - Recap the runs of the last week; `--risks` lists high-risk decisions and critical findings, and a question gets an answer with sources
 - `/esp-skills:esp-retro --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login` - Retro of a run: context of every session and subagent against a 300k/400k budget, tokens, durations, kills, errors and improvement tasks
@@ -155,7 +155,7 @@ Subagents spawned by the workflow skills. Each ends with a short markdown reply 
 | `/esp-skills:esp-ship`        | **Beta** - Any task to merged PR: inline, or as verified milestones                       |
 | `/esp-skills:esp-orchestrate` | **Beta** - A change across several PRs or repositories, as a task graph of esp-ship units |
 | `/esp-skills:esp-epic`        | **Beta** - Plan a multi-PR epic: index, one plan per PR and the loop prompt that ships it |
-| `/esp-skills:esp-ralph`       | **Beta** - Build a ralph loop prompt, then run the loop as a workflow                     |
+| `/esp-skills:esp-ralph`       | **Beta** - Run a task list as a ralph loop workflow, one task per iteration               |
 | `/esp-skills:esp-recap`       | **Beta** - Recap runs, report their risks, or answer with sources                         |
 | `/esp-skills:esp-retro`       | **Beta** - Retro of runs and sessions: context budget, tokens, durations, errors          |
 | `/esp-skills:esp-analyze`     | **Beta** - Analyze codebase for bugs, debt, docs, security, or style                      |
@@ -293,7 +293,6 @@ Keys read by the current skills:
 | `pr.body_sections`                           | `summary, milestones, decisions, review-resolution, follow-ups` | `esp-ship`, `esp-pr`                      | Sections of that body, in order; `decisions` lists the medium and high risk decisions only                             |
 | `ralph.max_iterations`                       | `25`                                                            | `esp-ralph`                               | Iterations of one loop launch when `--max-iterations` is not given                                                     |
 | `ralph.no_progress_limit`                    | `2`                                                             | `esp-ralph`                               | Consecutive iterations with no commit and no progress note before the loop stops                                       |
-| `ralph.allow_subagents`                      | `false`                                                         | `esp-ralph`                               | Run iterations as `general-purpose` agents, which may spawn subagents                                                  |
 | `codex.model`                                | `null`                                                          | `esp-codex`, `esp-review`                 | Codex model, `null` uses the Codex config                                                                              |
 | `codex.sandbox`                              | `read-only`                                                     | `esp-codex`                               | Sandbox of a Codex task: `read-only` or `workspace-write`                                                              |
 | `codex.timeout_minutes`                      | `30`                                                            | `esp-codex`, `esp-review`                 | Minutes before the Codex process tree is killed                                                                        |
@@ -529,25 +528,28 @@ node scripts/retro.mjs collect --since 2026-11-29 --match "Ralph Task" --format 
 
 ### Long Work
 
-Long work runs on native Claude Code features, with no external harness. It needs Claude Code 2.1.326 or later (saved workflows shipped in a plugin, `agentType` for plugin agents, and the Workflow `schema` option).
+Long work runs on native Claude Code features. It needs Claude Code 2.1.326 or later (saved workflows shipped in a plugin, `agentType` for plugin agents, and the Workflow `schema` option).
 
 - **esp-ship**: the main session drives the milestones and stops for sign-off where `--interactive` asks it to (see Shipping)
-- **esp-ralph**: a ralph loop, one fresh agent and one commit per unit of work, run as the `esp-ralph-loop` workflow in the background: `detect -> build -> review -> launch -> (steer) -> report`
+- **esp-ralph**: a ralph loop over a task list, one fresh agent and one task per iteration, run as the `esp-ralph-loop` workflow in the background: `detect -> build -> review -> launch -> (steer) -> report`
+- **esp-epic**: a loop that ships one pull request per iteration through esp-ship, run by agentic-forge's ralph loop (see Epics)
 - **`/goal`**: a single-session loop, for work that fits one context and needs no fresh agent per unit
+
+A workflow iteration is a subagent, and a subagent cannot spawn subagents. So an esp-ralph iteration does its task itself, and a skill it runs that delegates to subagents (esp-ship's builders and verifiers) runs in the iteration's single context. esp-ralph fits a list of many small tasks, each done by one agent: an improvement backlog, the findings of an audit, the milestones of a small plan. Work where each iteration ships a pull request through esp-ship needs iterations that are top-level sessions: plan it with esp-epic and run it with agentic-forge's ralph loop, which starts each iteration as a `claude -p` session.
 
 `esp-ralph` builds the loop prompt from `references/ralph-prompt-template.md` (in the skill directory): source, tracker, unit, pick rule, required reading, procedure, verify commands, commit convention, conventions, where questions go, completion and finish step. The generic loop rules (one unit per iteration, resume an in-progress unit, split a unit that does not fit, never leave the branch broken, blocked handling, never merge or force-push) live in the `esp-iterator` agent, so a prompt holds only what is specific to its task. Before it builds the prompt, it checks a file source against the loop plan structure (the shared `references/loop-plan.md`: an index with goal, working rules, decisions, build rules and a milestone checklist, and optional milestone documents with importable task lists), lists the gaps, and adapts the plan with your approval. The skill detects one of four presets:
 
+- **`tracker`** (the main use): a document that tracks its own work (an improvement backlog with a progress checklist and one details section per item, a task list, a findings document with one status line per item). One item per iteration, marked in the document
 - **`plan`**: an esp-plan plan (`plan.mjs parse` succeeds). One milestone per iteration; `Done: M<n>` run notes track the progress (or the plan's own Progress Tracking checklist, when it has one)
-- **`tracker`**: a document that tracks its own work (a checklist, a task list, a findings document with one status line per item). One item per iteration, marked in the document
-- **`ship`**: a loop plan whose milestones each ship as one pull request through esp-ship. One milestone document per iteration, tracked in the index checklist; an esp-ship run left unfinished by a cut iteration is resumed by the next one. Iterations run with subagents
 - **`task`**: free text. The skill splits it into a short list of units, tracked in the run notes
+
+An epic (a loop plan whose milestones each ship as one pull request through esp-ship) is refused with a pointer to esp-epic and agentic-forge, since an iteration cannot spawn esp-ship's subagents.
 
 It fills every slot it can from the source, `AGENTS.md`, `CLAUDE.md` and the package scripts, asks at most four questions for the rest, writes `<run-dir>/prompt.md` and shows a five-line summary to launch, edit or cancel. `--prompt <file>` launches a hand-written prompt unchanged. The workflow takes these `args`:
 
 - `task` (required): the task text, or the path of a prompt file
 - `max_iterations` (default `25`), `no_progress_limit` (default `2`), `run_dir`, `model`, `effort`
 - `plugin_root`: the absolute path of the plugin directory, which the skill always passes. Every iteration prompt carries it as `Plugin root: <path>`, so the iteration resolves `<plugin-root>/...` paths
-- `allow_subagents` (default `false`): `true` runs `general-purpose` iterations, which may spawn subagents; `esp-iterator` cannot. It requires `plugin_root`: each `general-purpose` iteration reads the loop rules from `<plugin_root>/agents/esp-iterator.md`
 
 Each iteration returns a structured status (`continue`, `complete` or `blocked`, its commits and a progress note) through the workflow `schema`, and the loop ends on `complete`, `blocked`, `max_iterations`, the no-progress limit or two failed iterations in a row. The skill then reports every iteration with its commits.
 
@@ -565,7 +567,7 @@ Each iteration returns a structured status (`continue`, `complete` or `blocked`,
 - **Documents**: in a dated folder beside the repository's task folders, `00_<slug>.md` (the index, per the shared loop plan structure), `<NN>_<milestone>.md` (one plan per pull request, whose task list esp-ship imports as is) and `prompt-<slug>-loop.md` (the loop prompt, which finds the next milestone from GitHub and fixed esp-ship run directories, so a cut iteration resumes). The milestone plans hold no loop or git instructions: the prompt owns the flow. Every plan passes `plan.mjs import` before the skill ends
 - **Review**: one reviewer subagent on the session model reads the documents as an iteration would and reports inconsistencies, gaps, wrong premises, sizing and loop risks; the A-Fix findings are applied and the others asked (`--skip-review` skips it)
 
-The terms: an epic is the folder, a milestone is one plan and one pull request (one esp-ship run, one loop iteration), and a task is one commit built by one esp-ship builder. The prompt is written for the esp-ralph skill by default (`esp-ralph --prompt <file> --allow-subagents`, steered from the launching session), or for agentic-forge's `ralph-loop` with `--runner af`.
+The terms: an epic is the folder, a milestone is one plan and one pull request (one esp-ship run, one loop iteration), and a task is one commit built by one esp-ship builder. The prompt is written for agentic-forge's `ralph-loop` (`af run ralph-loop`, the command in its header): each iteration is a top-level `claude -p` session, so esp-ship spawns its builders and verifiers in fresh contexts. The esp-ralph skill is not a runner for an epic, since its iterations cannot spawn subagents.
 
 ### Codex
 
@@ -1040,7 +1042,6 @@ node scripts/codex.mjs doctor
 **Arguments:**
 
 - `[-s|--skip-review]` - Skip the reviewer subagent and its question rounds
-- `[-R|--runner <runner>]` - The loop runner of the prompt: `esp-ralph` (default) or `af`
 - `[-e|--epic <path>]` - An existing epic index to update or realign; done milestones stay unchanged
 - `[-o|--output <dir>]` - Folder of a new epic (default: a dated folder beside the repository's task folders, confirmed first)
 - `[context]` - The request: free text, document paths, an issue, or a mix
@@ -1054,8 +1055,9 @@ node scripts/codex.mjs doctor
 # Plan from a prompt into a given folder, without the review step
 /esp-skills:esp-epic --skip-review --output docs/tasks/2026-12-06_sync Add offline editing and server sync to the todo app
 
-# Write the loop prompt for agentic-forge's ralph-loop instead of esp-ralph
-/esp-skills:esp-epic --runner af Rework the importer into a plugin system, one PR per importer
+# Plan an epic, then run its loop prompt with agentic-forge from the repository root
+/esp-skills:esp-epic Rework the importer into a plugin system, one PR per importer
+af run ralph-loop --var "max_iterations=8" --var "completion_promise=COMPLETED" --var "task=Read docs/tasks/2026-12-07_importer-plugins/prompt-importer-plugins-loop.md (relative to the repository root) in full and follow it."
 
 # Realign an existing epic with new decisions and add a milestone
 /esp-skills:esp-epic --epic _docs/tasks/2026-12-03_phase-2/00_phase-2.md Move pets after items, and add a milestone for mounts
@@ -1066,23 +1068,22 @@ node scripts/codex.mjs doctor
 **Arguments:**
 
 - `[-y|--yes]` - Launch without the review step (always on in a headless session)
-- `[-s|--allow-subagents]` - Run iterations as `general-purpose` agents, which may spawn subagents (default: `ralph.allow_subagents`)
 - `[-P|--prompt <file>]` - Launch this prompt file as it is: no detection, no building, no review
 - `[-m|--max-iterations <n>]` - Most iterations of this launch (default: `ralph.max_iterations`)
 - `[-a|--model <alias>]` - Model of every iteration (`opus`, `sonnet`, `haiku`, `fable`; default: the session model)
 - `[-e|--effort <level>]` - Reasoning effort of every iteration (`low` to `max`)
 - `[-d|--run-dir <path>]` - Reuse a run and its `prompt.md` and `notes.md`, to relaunch after a stop
-- `[source]` - An esp-plan plan, a document that tracks its own work, or a free-text task
+- `[source]` - A document that tracks its own work (an improvement backlog, a findings document), an esp-plan plan, or a free-text task
 
 **Examples:**
 
 ```bash
+# An improvement backlog: one checklist item per iteration, finishing with the PR
+# (the skill checks the document first and proposes the sections and fields it lacks)
+/esp-skills:esp-ralph docs/tasks/improvements.md
+
 # A plan: one milestone per iteration, finishing with the PR
 /esp-skills:esp-ralph ~/.esp-skills/runs/2026-11-10-add-oauth-login/plan.md
-
-# A loop plan of milestone documents, one merged pull request per iteration through esp-ship
-# (the skill checks the plan first and proposes the sections and fields it lacks)
-/esp-skills:esp-ralph docs/plans/sync/00_todo-sync.md
 
 # A findings document with one status line per item, at most 10 iterations on sonnet
 /esp-skills:esp-ralph --max-iterations 10 --model sonnet docs/audit-findings.md
@@ -1097,7 +1098,7 @@ node scripts/codex.mjs doctor
 /esp-skills:esp-ralph --run-dir ~/.esp-skills/runs/2026-11-16-csv-export
 
 # While it runs, steer it with a plain message in the same session
-Skip the docs milestone, the README is already up to date
+Skip IMP-014, it was fixed by hand
 ```
 
 The `esp-ralph-loop` workflow can also run without the skill, for example from another workflow or a session that already has a prompt:

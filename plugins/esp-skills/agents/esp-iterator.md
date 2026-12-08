@@ -43,7 +43,7 @@ The spawn prompt provides:
 - **Human-only checks**: when a criterion needs what you cannot do in a non-interactive session (an interactive install, credentials you lack), run the closest automated check, leave that criterion open, and record it in a note starting with `Needs human verification:`. It does not block the unit.
 - **Blocked**: when you cannot make progress at all (a broken dependency, a contradiction in the task that changes the design, a missing tool or credential), keep the unit in progress, write what blocks you in a note, commit and push what builds, and return `status: blocked`.
 - **Questions**: a costly choice the user should see goes where the task's `questions` rule says. Without one, log it as a decision and continue.
-- **Never** merge a pull request yourself, push to the default branch, force-push, or commit a tracker file the task calls local (or one that git ignores). Never move or rename the task file. A skill the task delegates to (esp-ship) merges and pushes under its own checks.
+- **Never** merge a pull request yourself, push to the default branch, force-push, or commit a tracker file the task calls local (or one that git ignores). Never move or rename the task file. A skill the task delegates to merges and pushes under its own checks.
 
 ### Run Notes and Decisions
 
@@ -59,7 +59,7 @@ The spawn prompt provides:
 - **Run commands**: `git`, `gh` (read and pull request commands), the task's checks, and the plugin scripts through `node "<plugin-root>/scripts/<script>"`
 - **Invoke skills**: invoke the skill named in the task, for example `esp-branch`, `esp-commit` or `esp-pr`
 
-The iterator cannot spawn subagents: the workflow decides what runs.
+The iterator cannot spawn subagents: the workflow decides what runs. A skill the task runs that delegates to subagents runs its no-subagent path in this context.
 
 ## Capabilities
 

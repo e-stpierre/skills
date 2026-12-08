@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.1
+
+- esp-ralph targets task lists, one task per iteration (an improvement backlog, a findings document, a small plan): a workflow iteration is a subagent and cannot spawn subagents, so each unit is work one agent does alone. The tracker example is an improvement backlog
+- Breaking: esp-ralph's `ship` preset is removed; an epic (one esp-ship pull request per milestone) is refused with a pointer to esp-epic and agentic-forge's ralph loop. `--allow-subagents`, `ralph.allow_subagents` and the workflow's `allow_subagents` arg are removed: they only switched iterations to `general-purpose` agents, which cannot spawn subagents either
+- esp-epic writes its loop prompt for agentic-forge's ralph loop only (`af run ralph-loop`), whose iterations are top-level sessions that run esp-ship with its builder and verifier subagents; `--runner` is removed
+
 ## 0.15.0
 
 - New `esp-epic` skill: plans work that spans several pull requests as an index, one plan per pull request (a task list esp-ship imports as is) and a loop prompt that ships one milestone per iteration with esp-ship, after explorer subagents and question rounds with the user; a reviewer subagent checks the written plans (`--skip-review` to skip), `--epic` updates or realigns an existing epic, and `--runner` writes the prompt for esp-ralph (default) or agentic-forge's ralph loop

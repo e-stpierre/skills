@@ -1,14 +1,14 @@
 ---
 name: esp-epic
-description: Epic plan for a ralph loop that ships one pull request per iteration with esp-ship, as an index, one plan per pull request and the loop prompt. Use to plan work that spans several pull requests, or to update or realign an existing epic plan.
-argument-hint: "[-s|--skip-review] [-R|--runner <runner>] [-e|--epic <path>] [-o|--output <dir>] [context]"
+description: Epic plan for an agentic-forge ralph loop that ships one pull request per iteration with esp-ship, as an index, one plan per pull request and the loop prompt. Use to plan work that spans several pull requests, or to update an existing epic plan.
+argument-hint: "[-s|--skip-review] [-e|--epic <path>] [-o|--output <dir>] [context]"
 ---
 
 # ESP Epic
 
 ## Overview
 
-Plan a body of work too large for one pull request as an epic: an index with the owner decisions, the order and the rules every milestone follows, one plan document per milestone (one pull request each, with a task list esp-ship imports as is), and the loop prompt that ships the milestones one per iteration through the esp-ship skill, for the esp-ralph skill or agentic-forge's ralph loop. This session orchestrates: explorer subagents gather the context, question rounds align the plan with the user, this session writes every document, and a reviewer subagent checks the result before a last round of questions.
+Plan a body of work too large for one pull request as an epic: an index with the owner decisions, the order and the rules every milestone follows, one plan document per milestone (one pull request each, with a task list esp-ship imports as is), and the loop prompt that ships the milestones one per iteration through the esp-ship skill, run by agentic-forge's ralph loop, whose iterations are top-level sessions that can spawn esp-ship's subagents (see [loop-prompt.md](references/loop-prompt.md)). Explorer subagents gather the context, question rounds align the plan with the user, and a reviewer subagent checks the written documents before a last round of questions.
 
 `inputs -> explore -> question rounds -> outline -> write index, plans, prompt -> validate -> [review -> question rounds] -> report`
 
@@ -17,7 +17,6 @@ Plan a body of work too large for one pull request as an epic: an index with the
 ### Definitions
 
 - **`[-s|--skip-review]`** (optional): Skip the review step: the skill ends after the validation of the written documents.
-- **`[-R|--runner <runner>]`** (optional): The loop runner the prompt is written for: `esp-ralph` (launched with the esp-ralph skill, steered from its session) or `af` (agentic-forge's `ralph-loop` workflow). Defaults to `esp-ralph`. With `--epic`, defaults to the runner of the existing prompt.
 - **`[-e|--epic <path>]`** (optional): An existing epic index to update or realign: `[context]` is then the change (new findings, new decisions, a new milestone), and done milestones stay as they are (see Updating an Epic).
 - **`[-o|--output <dir>]`** (optional): Folder of a new epic, relative to the repository root. Defaults to a `<YYYY-MM-DD>_<slug>/` folder beside the repository's existing task folders, confirmed in the first question round (see Output Folder). Ignored with `--epic`: the index's folder is used.
 - **`[context]`** (required unless `--epic`): The request: free text, one or more paths to documents (a review report, a design document, an analysis, a task list), an issue URL or `#<number>`, or a mix of these.
@@ -114,11 +113,11 @@ With `--epic`, read the index and every plan it links, and find the state of eac
 - **New milestones**: take the next free number, or a letter suffix (`08b`) to insert one between two existing ones, so the branches and run directories of the others stay stable
 - **Decisions**: appended with their date; a decision that replaces an earlier one says so, and the earlier one stays
 
-Update the loop prompt when a setting changed, and its `max_iterations` for the milestones left. A prompt that predates this skill is rewritten from the template, keeping its repository rules.
+Update the loop prompt when a setting changed, and its `max_iterations` for the milestones left. A prompt that predates this skill, or one written for the esp-ralph skill, is rewritten from the template, keeping its repository rules.
 
 ## Instructions
 
-1. **Parse arguments**: read each option by its short or long name (`-s` or `--skip-review`, `-R` or `--runner`, `-e` or `--epic`, `-o` or `--output`; `--output=<dir>` works too) and the trailing `[context]`. A runner other than `esp-ralph` or `af`, no `[context]` without `--epic`, or an `--epic` path that does not exist, is a usage error: report it and stop. Done when the mode (new or update) and the request are known.
+1. **Parse arguments**: read each option by its short or long name (`-s` or `--skip-review`, `-e` or `--epic`, `-o` or `--output`; `--output=<dir>` works too) and the trailing `[context]`. No `[context]` without `--epic`, or an `--epic` path that does not exist, is a usage error: report it and stop. Done when the mode (new or update) and the request are known.
 2. **Load configuration** (see Configuration), with `<repo-root>` the git root of the current directory. Done when every read succeeded.
 3. **Read the inputs**: every document path of `[context]` in full, an issue with `gh issue view`, and with `--epic` the index and every plan it links. Read the repository's `AGENTS.md` and `CLAUDE.md`. Done when every input is read and the areas the epic touches are named.
 4. **Gather context**: pick the focuses (see [explore.md](references/explore.md)) and delegate each to a read-only explorer subagent with a fresh context window, briefed as explore.md shows, with the model and effort of the `explorer` role, in parallel when the harness supports it, otherwise one after another. Without subagents, cover the same focuses in this session.
@@ -127,7 +126,7 @@ Update the loop prompt when a setting changed, and its `max_iterations` for the 
 5. **Align with the user**: run question rounds (see Question Rounds) on the open points of the inputs and the explorer reports, the output folder (see Output Folder) and the loop settings (see Loop Settings). Done when no open point would change a plan, or every one is recorded as assumed in a non-interactive session.
 6. **Outline**: split the work into milestones: one pull request each, in one area of the code, with at most `max_milestones` tasks (about eight is the target), ordered so each one leaves the project working, with real dependencies only. Put shared groundwork in an early milestone. Present the outline (number, title, branch, dependencies, task count) and ask the user to approve or adjust it, unless the request already fixed the split. Done when the outline is approved or fixed by the request.
 7. **Write the index and the plans**: read [loop-plan.md](../../../references/loop-plan.md) and its two examples, and the earlier epics of the repository when the conventions explorer found any. Write the index (goal and sources, how the folder is organized, working a milestone with the loop settings, branches and pull requests, the milestones checklist with the order rules and a dependency graph when it branches, owner decisions, deferred items, verified facts with their date, open questions, references), then one plan per milestone (branch, end state, required reading, technical decisions, the task checklist, one section per task with every field loop-plan.md lists). Each `**Validation**` line follows the test scope. Done when every milestone of the outline has its plan, and every finding or requirement of the sources is covered by a task, deferred in the index, or decided against.
-8. **Write the loop prompt**: read [loop-prompt.md](references/loop-prompt.md) and fill its template into `prompt-<slug>-loop.md`, with the blocks of the runner (`--runner`). Done when it holds no `{{` and every slot has content.
+8. **Write the loop prompt**: read [loop-prompt.md](references/loop-prompt.md) and fill its template into `prompt-<slug>-loop.md`. Done when it holds no `{{` and every slot has content.
 9. **Validate**: run the Checks of loop-plan.md on the index and every plan not done, and fix each plan until its import (check 3) prints `valid: true` with at most `max_milestones` milestones. Check that every relative link resolves. Done when every check passes on every plan.
 10. **Review** (unless `--skip-review`): read [review.md](references/review.md) and delegate the review to one subagent with a fresh context window and the session model (pass no model), briefed as review.md shows, with `<plugin-root>` this skill's `../../..` resolved to an absolute path. Without subagents, run the brief in this session. Act on its findings as review.md says, with question rounds for the B points, then validate again (step 9).
     - In Claude Code, use the `general-purpose` agent type.
@@ -145,7 +144,7 @@ A short report: the folder, the milestones, the decisions, what is left open, an
 
 - `00_post-follow-up.md`: index, 15 owner decisions, 2 deferred items
 - `01_reporting-and-tax-correctness.md` ... `08_platform-bff-auth.md`: 8 plans, 41 tasks, every import valid
-- `prompt-post-follow-up-loop.md`: loop prompt for esp-ralph, 10 iterations
+- `prompt-post-follow-up-loop.md`: loop prompt for agentic-forge's ralph loop, 10 iterations
 
 **Questions**: 3 rounds, 14 answered. **Review**: 9 findings, 6 fixed, 2 answered, 1 rejected (already covered by 03 T4)
 **Open questions**: none
@@ -153,7 +152,7 @@ A short report: the folder, the milestones, the decisions, what is left open, an
 Next:
 
 1. Review the folder, then merge it to `main`: the loop starts from the index on `main`
-2. Start the loop with the command in the prompt's header: the esp-ralph skill with `--prompt` (or `af run ralph-loop` with `--runner af`)
+2. Start the loop with the `af run ralph-loop` command in the prompt's header, from the repository root
 ```
 
 For an update, list the milestones changed, added and left untouched instead of the full list, and the decisions added. In a non-interactive session, list each assumed decision under the open questions.

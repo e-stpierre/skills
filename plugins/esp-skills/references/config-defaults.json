@@ -145,8 +145,7 @@
   },
   "ralph": {
     "max_iterations": 25,
-    "no_progress_limit": 2,
-    "allow_subagents": false
+    "no_progress_limit": 2
   },
   "codex": { "model": null, "sandbox": "read-only", "timeout_minutes": 30 },
   "recap": {

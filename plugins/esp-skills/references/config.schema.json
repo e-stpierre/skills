@@ -526,7 +526,7 @@
       }
     },
     "ralph": {
-      "description": "esp-ralph: defaults passed to the esp-ralph-loop workflow. The --max-iterations and --allow-subagents arguments override them for one launch.",
+      "description": "esp-ralph: defaults passed to the esp-ralph-loop workflow. The --max-iterations argument overrides max_iterations for one launch.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -539,10 +539,6 @@
           "description": "Consecutive iterations with no new commit and no progress note before the loop stops.",
           "type": "integer",
           "minimum": 1
-        },
-        "allow_subagents": {
-          "description": "Run iterations as general-purpose agents, which may spawn subagents, instead of esp-iterator agents, which cannot.",
-          "type": "boolean"
         }
       }
     },

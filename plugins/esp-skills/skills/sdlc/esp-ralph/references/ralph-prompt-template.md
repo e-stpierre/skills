@@ -11,6 +11,8 @@ FILLING RULES:
   agents/esp-iterator.md) and the iteration status (the workflow schema) live elsewhere: the
   prompt carries neither, so no loop signal such as a completion block or promise
 - Write paths as absolute paths. Keep each section short: a sentence or a few bullets
+- Size each unit for one agent in one context: an iteration is a subagent of the workflow and
+  cannot spawn subagents, so a skill it runs that delegates to subagents runs inline
 - Some slot comments end with a "Default:": the value to use when nothing else answers the slot
 -->
 
@@ -24,7 +26,8 @@ FILLING RULES:
 
 <!--
 The document the loop works from, as an absolute path, with one line on what it is
-(e.g. "The esp-plan plan of the feature", "The findings document of the audit").
+(e.g. "The improvements backlog", "The findings document of the audit", "The esp-plan plan
+of the feature").
 For a free-text task: "None: the task is described below", then the task in a few sentences.
 -->
 
@@ -46,8 +49,8 @@ in progress when a note says `Started: <unit>`".
 {{unit}}
 
 <!--
-What one iteration takes on (e.g. "One milestone", "One finding", "One item of the task list
-below"). For a free-text task, list the units here as a short numbered list.
+What one iteration takes on (e.g. "One item of the Progress Tracking checklist", "One
+finding", "One milestone"). For a free-text task, list the units here as a short numbered list.
 -->
 
 ## Pick Rule
@@ -55,7 +58,8 @@ below"). For a free-text task, list the units here as a short numbered list.
 {{pick_rule}}
 
 <!--
-How the next unit is chosen, e.g. "The first unchecked milestone whose Depends are all checked".
+How the next unit is chosen, e.g. "The first unchecked item of the checklist, in document
+order", or "The first unchecked milestone whose Depends are all checked".
 Name any filter (e.g. "only findings with `Decision: fix`; skip `wontfix` and `defer`").
 -->
 
@@ -94,8 +98,8 @@ leave to the finish step (e.g. the full suite, format and lint).
 {{commit}}
 
 <!--
-The commit convention, e.g. "One commit per milestone with esp-commit, no plan label in the
-title; push the branch after each commit". Name the commit skill and when to push.
+The commit convention, e.g. "One commit per item with esp-commit, titled with its subject, not
+its ID; push the branch after each commit". Name the commit skill and when to push.
 -->
 
 ## Conventions
@@ -123,8 +127,8 @@ decide everything else alone and log it as a decision". Default: that sentence.
 {{completion}}
 
 <!--
-When the loop is done, as a checkable condition, e.g. "Every milestone has a `Done: M<n>`
-note and a run note records the pull request URL".
+When the loop is done, as a checkable condition, e.g. "Every item of the checklist is checked
+and the pull request is open".
 -->
 
 ## Finish
