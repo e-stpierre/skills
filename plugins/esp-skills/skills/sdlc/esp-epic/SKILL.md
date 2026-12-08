@@ -8,7 +8,7 @@ argument-hint: "[-s|--skip-review] [-e|--epic <path>] [-o|--output <dir>] [conte
 
 ## Overview
 
-Plan a body of work too large for one pull request as an epic: an index with the owner decisions, the order and the rules every milestone follows, one plan document per milestone (one pull request each, with a task list esp-ship imports as is), and the loop prompt that ships the milestones one per iteration through the esp-ship skill, run by agentic-forge's ralph loop. Each iteration of that loop is a top-level `claude -p` session, so esp-ship can spawn its builder and verifier subagents; an iteration of the esp-ralph skill's loop is itself a subagent and cannot, so esp-ralph is not a runner for an epic. This session orchestrates: explorer subagents gather the context, question rounds align the plan with the user, this session writes every document, and a reviewer subagent checks the result before a last round of questions.
+Plan a body of work too large for one pull request as an epic: an index with the owner decisions, the order and the rules every milestone follows, one plan document per milestone (one pull request each, with a task list esp-ship imports as is), and the loop prompt that ships the milestones one per iteration through the esp-ship skill, run by agentic-forge's ralph loop, whose iterations are top-level sessions that can spawn esp-ship's subagents (see [loop-prompt.md](references/loop-prompt.md)). Explorer subagents gather the context, question rounds align the plan with the user, and a reviewer subagent checks the written documents before a last round of questions.
 
 `inputs -> explore -> question rounds -> outline -> write index, plans, prompt -> validate -> [review -> question rounds] -> report`
 
