@@ -26,10 +26,10 @@ The first unchecked item of the checklist, in document order. An item whose deta
 
 ## Procedure
 
-1. Work on the current branch `feature/improvements`. When it does not exist, create it from an up-to-date `main` with `esp-branch`. Otherwise check it out and pull.
+1. Work on the branch of the latest `Branch: <name>` run note, else `feature/improvements`. When it does not exist, create it from an up-to-date `main` with `esp-branch`. Otherwise check it out and pull.
 2. Set the item's `**Status**` to `In Progress`, then fix it at its root cause, with a regression test when the code is testable. When the item names a hypothesis, confirm or disprove it first, and write the confirmed root cause and the files changed into the item's section.
 3. Check every acceptance criterion the change meets (`- [x]`), then check the item's box and set its `**Status**` to `Completed`.
-4. A `PR:` item: run the finish checks, open the pull request with `esp-pr`, then create the next branch from the current one with `esp-branch`, as the item says, and check its box on the new branch.
+4. A `PR:` item: check its box and commit, run the finish checks, open the pull request with `esp-pr`, then create the next branch from the current one with `esp-branch`, as the item says, and record it in a `Branch: <name>` run note so the next iterations work there.
 
 ## Verify
 
