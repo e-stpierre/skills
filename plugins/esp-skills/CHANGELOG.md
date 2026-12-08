@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.16.0
+## 0.15.1
 
 - esp-ralph targets task lists, one task per iteration (an improvement backlog, a findings document, a small plan): a workflow iteration is a subagent and cannot spawn subagents, so each unit is work one agent does alone. The tracker example is an improvement backlog
 - Breaking: esp-ralph's `ship` preset is removed; an epic (one esp-ship pull request per milestone) is refused with a pointer to esp-epic and agentic-forge's ralph loop. `--allow-subagents`, `ralph.allow_subagents` and the workflow's `allow_subagents` arg are removed: they only switched iterations to `general-purpose` agents, which cannot spawn subagents either
