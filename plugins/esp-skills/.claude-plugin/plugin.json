@@ -17,6 +17,7 @@
     "./skills/github/esp-merge",
     "./skills/review/esp-review",
     "./skills/sdlc/esp-plan",
+    "./skills/sdlc/esp-prd",
     "./skills/sdlc/esp-epic",
     "./skills/sdlc/esp-ship",
     "./skills/sdlc/esp-orchestrate",
