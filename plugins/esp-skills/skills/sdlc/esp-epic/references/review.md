@@ -18,10 +18,11 @@ Read every file in full, then the code each plan cites. Look for:
 - Design: an architecture choice without its rationale or its rejected options, a decision that contradicts a PRD
   requirement or decision, a PRD requirement the design neither covers nor defers, a technical question of the
   questions document the design treats as settled, an answered question left in the questions document
-- Inconsistencies: a decision the plans contradict, a plan citing a decision ID that does not exist, a dependency missing or circular, the checklist out of step with
-  the documents, two milestones editing the same files without a dependency, a branch name reused
-- Gaps: a requirement (`R<n>`) or finding of the sources no task covers, a task without a checkable acceptance criterion or
-  a scoped validation command, a plan whose required reading misses what its tasks need
+- Inconsistencies: a decision the plans contradict, a plan citing a decision ID that does not exist, a dependency
+  missing or circular, the checklist out of step with the documents, two milestones editing the same files without
+  a dependency, a branch name reused
+- Gaps: a requirement (`R<n>`) or finding of the sources no task covers, a task without a checkable acceptance
+  criterion or a scoped validation command, a plan whose required reading misses what its tasks need
 - Wrong premises: a plan that cites code that does not exist or already does what the task asks
 - Sizing: a milestone too large for one esp-ship run (more tasks than the budget, several unrelated areas), or so
   small it should merge into its neighbor
@@ -34,7 +35,7 @@ classified A-Fix (the fix is clear and changes no decision), B-Decide (two reaso
 changes the scope, a decision, or the order). End with "Findings: <n>" and nothing after it.
 ```
 
-With `--design-only`, the files are the design, the questions document and the PRD: skip the checks of the plans and the loop.
+With `--design-only`, the brief's `Files` line holds the design and the questions document, and its list keeps only the Design check: there is no plan or loop prompt to review.
 
 ## Acting on the Findings
 

@@ -80,6 +80,6 @@ The technical design esp-epic writes before it splits the work: the architecture
 - **D1 <Title>** (<YYYY-MM-DD>, answers Q3): <the decision>. Rejected: <option> (<reason>)
 ```
 
-- **Status**: `draft` until the owner approves it, then `approved`. A `--design-only` run ends at `draft` or `review`
+- **Status**: `draft` until the owner approves it, then `approved`: the skill writes `approved` only when the owner says so
 - **Links**: drop the PRD line when the epic has none, and the Plan line until the index exists
 - **Repository conventions**: when the repository's task documents carry frontmatter, the header lines move into it, with the type the repository uses for design documents

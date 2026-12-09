@@ -1,6 +1,6 @@
 ---
 name: esp-epic
-description: Technical design and epic plan for an agentic-forge ralph loop that ships one pull request per iteration with esp-ship. Use to design and plan work that spans several pull requests, from a PRD or any request, or to update an existing epic.
+description: Technical design and epic plan for an agentic-forge ralph loop that ships one pull request per iteration with esp-ship. Use to design and plan work that spans several pull requests, from a PRD or a request, or to update an existing epic.
 argument-hint: "[-s|--skip-review] [-D|--design-only] [-e|--epic <path>] [-o|--output <dir>] [context]"
 ---
 
@@ -44,7 +44,7 @@ If the line above holds no arguments or an unreplaced placeholder, read them fro
 
 - This session orchestrates and writes: explorers and the reviewer return reports, and only this session edits the epic documents
 - The design holds the technical calls; the index holds the order and the rules of the loop. A decision lives in one document (see Decisions in requirement-docs.md), and the index and the plans cite it by ID
-- A PRD's product decisions are settled: build on them, and ask again only when the code contradicts one
+- A PRD's product decisions are settled: build on them, and ask again only when the code contradicts one or makes it far more costly (see Conflicts in Question Rounds)
 - Every milestone plan is self-contained: an agent that reads only the index and that plan, with the files it cites, can ship it. Each task carries its evidence (paths, findings, decisions) and its acceptance criteria
 - One milestone is one pull request, shipped by one esp-ship run: its tasks fit esp-ship's milestone budget, and its task list passes `plan.mjs import` as written
 - The owner decides scope and direction: ask what only the owner can settle, decide the rest with the recommended option. Open questions never block: the documents state what stays undecided, and the questions document holds every open question
@@ -84,12 +84,12 @@ If a command exits with code 1 (invalid config), report its error and stop. If i
 
 ### Question Rounds
 
-Run them as [question-rounds.md](../../../references/question-rounds.md) says, for a technical reader. Ask the B-Scope and B-Decide points only:
+Run them as [question-rounds.md](../../../references/question-rounds.md) says, for a technical reader. Cover what the inputs and the explorer reports leave open:
 
 - **Technical calls**: the architecture, the data model, the external services and libraries, the migration and the rollout, each with the options the explorers found, their pros and cons, and the recommended one
 - **The PRD's questions for engineering**: every open question of the questions document with `**For**: engineering`
 - **Conflicts**: a PRD requirement or decision the code contradicts or makes far more costly, asked as B-Scope. A product answer becomes a `P<n>` decision appended to the PRD
-- **The plan**: the split and order of milestones, the output folder (see Output Folder), the loop settings (see Loop Settings), problems the explorers found, and improvements worth proposing
+- **The plan**: the output folder (see Output Folder), problems the explorers found, improvements worth proposing, and, unless `--design-only`, the split and order of milestones and the loop settings (see Loop Settings)
 
 An open question that a milestone depends on is settled before the loop starts when it can be. When it cannot, pick one with the owner: order the milestone last and let the loop stop there, add a spike milestone that answers it, or build on an assumed decision that a question in the questions document asks the owner to confirm.
 
@@ -133,7 +133,7 @@ Update the loop prompt when a setting changed, and its `max_iterations` for the 
 4. **Gather context**: pick the focuses (see [explore.md](references/explore.md)) and delegate each to a read-only explorer subagent with a fresh context window, briefed as explore.md shows, with the model and effort of the `explorer` role, in parallel when the harness supports it, otherwise one after another. A PRD's Context section and decisions go into each brief as already known. Without subagents, cover the same focuses in this session.
    - In Claude Code, use the built-in `Explore` agent type with the `explorer` model.
    - Done when every focus has reported, and each fact the plans need has a path or a source.
-5. **Align with the user**: run question rounds (see Question Rounds) on the technical calls, the PRD's questions for engineering, the open points of the inputs and the explorer reports, the output folder (see Output Folder) and the loop settings (see Loop Settings). With a design given as `[context]`, its decisions are settled like a PRD's. Done when no open point would change the design or a plan, or every one is in the questions document, or recorded as assumed in a non-interactive session.
+5. **Align with the user**: run question rounds (see Question Rounds). With a design given as `[context]`, its decisions are settled like a PRD's. Done when no open point would change the design or a plan, or every one is in the questions document, or recorded as assumed in a non-interactive session.
 6. **Write the design**: read [design-template.md](references/design-template.md) and write `design-<slug>.md`, or update the design given as `[context]` or found in the folder. Remove every question the rounds answered from `questions-<slug>.md`, and add the ones left open (create the document when the folder has none). Done when every technical answer of the question rounds is in the design, every PRD requirement is covered, deferred or decided against in its Requirement Coverage, and every open point is in the questions document. With `--design-only`, validate the design as step 10 does for the design, review it (step 11, design only), and report (step 12).
 7. **Outline**: split the work into milestones: one pull request each, in one area of the code, with at most `max_milestones` tasks (about eight is the target), ordered so each one leaves the project working, with real dependencies only. Put shared groundwork in an early milestone, and a milestone that waits on an open question last or behind its spike. Present the outline (number, title, branch, dependencies, task count, the requirements each covers) and ask the user to approve or adjust it, unless the request already fixed the split. Done when the outline is approved or fixed by the request.
 8. **Write the index and the plans**: read [loop-plan.md](../../../references/loop-plan.md) and its two examples, and the earlier epics of the repository when the conventions explorer found any. Write the index (goal and sources with links to the PRD and the design, how the folder is organized, working a milestone with the loop settings, branches and pull requests, the milestones checklist with the order rules and a dependency graph when it branches, the decisions that bind every milestone each citing its `D<n>` or `P<n>`, deferred items, verified facts with their date, open questions as a link to the questions document, references), then one plan per milestone (branch, end state, required reading with the design, technical decisions citing their `D<n>`, the task checklist, one section per task with every field loop-plan.md lists, and the `R<n>` each task delivers). Each `**Validation**` line follows the test scope. Done when every milestone of the outline has its plan, and every requirement of the PRD and every finding of the sources is covered by a task, deferred in the index, or decided against.

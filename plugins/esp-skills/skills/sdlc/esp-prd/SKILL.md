@@ -1,6 +1,6 @@
 ---
 name: esp-prd
-description: Product requirement document (PRD) for a bug, chore, story, epic or product, from code, web and document context and question rounds. Use to define what to build and why before planning it, or to refine an existing PRD.
+description: Product requirement document (PRD) for a bug, chore, story, epic or product. Use to define what to build and why before planning it, or to refine an existing PRD.
 argument-hint: "[-s|--skip-review] [-e|--edit <path>] [-t|--type <type>] [-c|--code <path>...] [-o|--output <dir>] [context]"
 ---
 
@@ -43,7 +43,7 @@ If the line above holds no arguments or an unreplaced placeholder, read them fro
 
 - The PRD answers the product questions: the problem, the users, the outcome, the scope, the behavior and its acceptance. It uses the code for context and for feasibility, and leaves the architecture to the design: a technical choice enters the PRD only when it changes what users get, what it costs or when it ships
 - Write for a reader who may not be technical: plain words, every technical term explained the first time, the consequence of a technical fact stated in product terms (cost, delay, risk, what users see)
-- **Critical: ask only what changes the PRD.** A question exists to settle a point the inputs leave open. When the inputs are clear and complete (a full document with every detail), ask nothing and go to the understanding check: zero questions is a valid outcome. Never ask a question to confirm what the inputs already state, or to reach a number of rounds
+- **Critical: ask only what changes the PRD.** Each question settles a point the inputs leave open; what the inputs state is taken as stated. When the inputs are clear and complete (a full document with every detail), go straight to the understanding check: zero questions is a valid outcome
 - Challenge the request: surface conflicts with the code, gaps, risks and cheaper alternatives, and propose improvements, each as a question with a recommended option, when one is worth the reader's time
 - Open questions never block: the PRD states what stays undecided, and the questions document holds every open question
 - This session orchestrates and writes: explorers and the reviewer return reports, and only this session edits the documents
@@ -96,7 +96,7 @@ Run them as [question-rounds.md](../../../references/question-rounds.md) says. C
 5. **Feasibility**: the technical questions that change the product: which external service, how it is consumed, what it costs, what the code makes easy or hard, the data that does not exist yet. Explain each one, recommend an option, and always offer to defer it to engineering: a deferred question goes to the questions document with `**For**: engineering`
 6. **Alternatives and improvements**: a cheaper or simpler way to reach the outcome, a risk the request misses, an improvement worth proposing
 
-Skip every category the inputs already settle: the rounds hold only real open points, and may hold none (see Core Principles). Done when no open point would change the PRD, or every remaining one is in the questions document.
+Skip every category the inputs already settle. Done when no open point would change the PRD, or every remaining one is in the questions document.
 
 ### Understanding Check
 
@@ -128,11 +128,10 @@ A new PRD gets a folder of its own (see Folder in requirement-docs.md): `--outpu
 
 ### Refining a PRD
 
-With `--edit`, read the PRD, its questions document and the other documents of its folder (a design, an epic index) before anything else:
+With `--edit`, or a PRD given as `[context]` (see Recognizing a Document in requirement-docs.md), read the PRD, its questions document and the other documents of its folder (a design, an epic index) before anything else. Any other document in `[context]` is a source: write a new PRD from it, keeping its content and its decisions.
 
 - **The change**: `[context]` (new findings, a new scope, feedback from a stakeholder, a source document) is applied, and the questions it raises are asked
 - **No change given**: work through the open questions of the questions document first, then the gaps the checks of step 9 find
-- **A source that is not a PRD**: a document from another tool or a free-form spec, passed as `[context]` without `--edit`, is a source: write a new PRD from it, keeping its content and its decisions
 - **IDs and decisions**: keep every ID (see IDs in requirement-docs.md); a new requirement takes the next number, and a replaced decision is superseded, never rewritten
 - **Downstream**: when the folder holds a design or an epic plan, the report names the requirements and decisions that changed, and recommends the esp-epic skill with `--epic` to realign the plan
 
@@ -147,14 +146,14 @@ With `--edit`, read the PRD, its questions document and the other documents of i
    - Done when every focus has reported, and each fact the PRD needs has a path or a source.
 6. **Align with the user**: run question rounds (see Question Rounds) on the points the inputs leave open, or none when they leave none. Done when no open point would change the PRD, or every one is in the questions document, or recorded as assumed in a non-interactive session.
 7. **Confirm the understanding**: show the understanding check (see Understanding Check) and apply the user's adjustments. Done when the user confirmed it, with every adjustment applied, or the session is non-interactive.
-8. **Write the documents**: read [prd-template.md](references/prd-template.md) and write `prd-<slug>.md` with the sections of the size, then `questions-<slug>.md` with every open question (see Questions Document in requirement-docs.md). Each requirement gets an `R<n>` ID and checkable acceptance criteria; each decision with a real impact gets a `P<n>` entry with its rejected options; the Alternatives Considered section holds the options that shaped the solution with their pros and cons. Done when every answer of the question rounds and every adjustment of the understanding check is in the PRD, as text or as a decision, and every open point is in the questions document.
+8. **Write the documents**: read [prd-template.md](references/prd-template.md) and write `prd-<slug>.md` with the sections of the size, then `questions-<slug>.md` with every open question (see Questions Document in requirement-docs.md), following the Writing Rules of prd-template.md. Done when every answer of the question rounds and every adjustment of the understanding check is in the PRD, as text or as a decision, and every open point is in the questions document.
 9. **Check**: read both documents as a reader who saw none of the questions, and fix each gap:
    - Every requirement has an ID and at least one checkable acceptance criterion
-   - Every decision has its ID and date, and every answered question left the questions document
+   - Every decision has its ID and date
    - The questions document holds only open questions, each with what it blocks, and its `**Next ID**` is above every ID used
    - No placeholder or `{{` is left, and every relative link resolves
    - Done when every check passes on both documents.
-10. **Review** (unless `--skip-review`): read [review.md](references/review.md) and delegate the review to one subagent with a fresh context window and the session model (pass no model), briefed as review.md shows. Without subagents, run the brief in this session. Act on its findings as review.md says, with question rounds for the B points, then check again (step 9).
+10. **Review** (unless `--skip-review`): read [review.md](references/review.md) and delegate the review to one subagent with a fresh context window and the session model (pass no model), briefed as review.md shows, with `<plugin-root>` this skill's `../../..` resolved to an absolute path. Without subagents, run the brief in this session. Act on its findings as review.md says, with question rounds for the B points, then check again (step 9).
     - In Claude Code, use the `general-purpose` agent type.
     - Done when every finding is applied, answered or rejected with a reason, and step 9 passes again.
 11. **Report** (see Output Guidance). Done when the report names every written file and the next step.
