@@ -24,7 +24,7 @@ Each spawn site names a role. The role selects a key under `defaults.models` in 
 | Role         | Spawned by                                                | Agent                    | Default tier             |
 | ------------ | --------------------------------------------------------- | ------------------------ | ------------------------ |
 | `planner`    | `esp-plan`, `esp-ship`                                    | none (plan phase)        | `high`                   |
-| `explorer`   | `esp-plan`                                                | a read-only explorer     | `low`                    |
+| `explorer`   | `esp-plan`, `esp-prd`, `esp-epic`                         | a read-only explorer     | `low`                    |
 | `builder`    | `esp-ship` (milestone loop)                               | `agents/esp-builder.md`  | per milestone complexity |
 | `verifier`   | `esp-ship` (milestone loop)                               | `agents/esp-verifier.md` | `low`                    |
 | `reviewer`   | `esp-review`, `esp-ship`                                  | `agents/esp-reviewer.md` | `high`                   |
