@@ -349,13 +349,12 @@ export function nextStep(state, { parallel = false } = {}) {
   if (remaining.length === 0)
     return { ...base, action: "done", milestone: null, batch: [] };
 
-  const allowed = 1 + state.max_retries;
   const current = order.find((id) =>
     ["in-progress", "failed"].includes(ms[id].status)
   );
   if (current) {
     const m = ms[current];
-    if (m.attempts >= allowed)
+    if (m.attempts >= attemptsAllowed(state, m))
       return {
         ...base,
         action: "halt",
@@ -457,6 +456,46 @@ const openCarried = (state) =>
 // start / finish: one attempt of one milestone
 // ---------------------------------------------------------------------------
 
+/**
+ * Attempts milestone `m` may use: the first one, the configured retries, and
+ * the attempts a resume granted (`extra_attempts`).
+ */
+export function attemptsAllowed(state, m) {
+  return 1 + state.max_retries + (m.extra_attempts ?? 0);
+}
+
+/**
+ * On a resume, give the milestone that blocked the build one more attempt: a
+ * halted milestone, or a failed one with no attempt left, becomes `failed`
+ * with one attempt left, so `next` retries it with its last failures.
+ * Returns the milestones changed, `[]` when none was blocked or the run has
+ * no state.json (inline track, or a build that never started).
+ */
+export function grantRetry(dir, env = process.env) {
+  if (!existsSync(statePath(dir))) return [];
+  return updateState(
+    dir,
+    (state) => {
+      const granted = [];
+      for (const id of state.order) {
+        const m = state.milestones[id];
+        const exhausted =
+          m.status === "failed" && m.attempts >= attemptsAllowed(state, m);
+        if (m.status !== "halted" && !exhausted) continue;
+        const from = m.status;
+        m.status = "failed";
+        m.extra_attempts = Math.max(
+          m.extra_attempts ?? 0,
+          m.attempts + 1 - (1 + state.max_retries)
+        );
+        granted.push({ milestone: id, from, attempt: m.attempts + 1 });
+      }
+      return granted;
+    },
+    env
+  );
+}
+
 function milestoneOf(state, id) {
   if (!id) throw new ShipError("A milestone ID is required", 2);
   const m = state.milestones[id];
@@ -469,7 +508,7 @@ function assertStartable(state, id) {
   const m = milestoneOf(state, id);
   if (m.status === "done" || m.status === "halted")
     throw new ShipError(`${id} is ${m.status}; it cannot start again`);
-  if (m.attempts >= 1 + state.max_retries)
+  if (m.attempts >= attemptsAllowed(state, m))
     throw new ShipError(`${id} has no attempts left (${m.attempts})`);
   return m;
 }
@@ -610,7 +649,7 @@ export function cmdFinish(id, options, env = process.env) {
         status,
         attempt: m.attempts,
         commit: m.commit,
-        attempts_left: Math.max(0, 1 + state.max_retries - m.attempts),
+        attempts_left: Math.max(0, attemptsAllowed(state, m) - m.attempts),
         carried_failures: openCarried(state)
       };
     },

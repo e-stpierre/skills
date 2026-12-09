@@ -83,9 +83,9 @@ When every row has a merged pull request, the epic is complete (see [Loop Signal
 
 ## Resume the Milestone
 
-An earlier iteration started esp-ship and was cut, or esp-ship paused. Run the `esp-skills:esp-ship` skill with `--resume --run-dir <run directory>` and no other argument: it returns to the branch it recorded. Go to [After esp-ship](#after-esp-ship).
+An earlier iteration started esp-ship and was cut, esp-ship paused, or the owner resolved a blocked milestone. Run the `esp-skills:esp-ship` skill with `--resume --run-dir <run directory>` and no other argument: it returns to the branch it recorded and retries what stopped the run (a halted or failed milestone gets one more attempt, and the wall-time budget restarts). Go to [After esp-ship](#after-esp-ship).
 
-First read the run's `ship.json`. Follow [Milestone Blocked](#milestone-blocked) instead of resuming when its `halt` is set, when its `stop.status` is `failed`, or when it is `awaiting-human` and no resolved `Merge blocked` entry on the branch names the milestone (a resolved one means the owner answered: resume). Before resuming on a resolved entry, remove it from {{queue}} in a commit on the plan's branch, made with the `esp-skills:esp-commit` skill: the queue holds only open entries.
+First read the run's `ship.json`. Follow [Milestone Blocked](#milestone-blocked) instead of resuming when its `halt` is set or its `stop.status` is `failed` or `awaiting-human`, and no resolved `Merge blocked` entry on the branch names the milestone (a resolved one means the owner fixed the cause or answered: resume). Before resuming on a resolved entry, remove it from {{queue}} in a commit on the plan's branch, made with the `esp-skills:esp-commit` skill: the queue holds only open entries.
 
 ## Adopt the Pull Request
 
@@ -103,7 +103,7 @@ Read the `Status:` line of the esp-ship reply and the outcome in its report.
 
 A blocked milestone stops the loop: the next milestone never starts before this one is merged.
 
-1. On the plan's branch, add an entry to {{queue}}, titled `Merge blocked: <PR URL or plan title>`. State the milestone by title, the esp-ship status and its reason, the run directory, the pull request if one exists, and what the owner must do: fix the cause (answer an `awaiting-human` question; for a `halted` or `failed` run, delete its run directory so the next iteration adopts the pull request or starts over), mark this entry resolved on the branch, then relaunch the loop.
+1. On the plan's branch, add an entry to {{queue}}, titled `Merge blocked: <PR URL or plan title>`. State the milestone by title, the esp-ship status and its reason, the run directory, the pull request if one exists, and what the owner must do: fix the cause (answer an `awaiting-human` question; for a `halted` or `failed` run, fix what failed on the branch), mark this entry resolved on the branch, then relaunch the loop: the next iteration resumes the run, which retries the blocked step.
 2. Commit it with `esp-skills:esp-commit` and push it to the plan's branch with `git push -u origin <branch>`.
 3. End the loop (see [Loop Signals](#loop-signals)).
 

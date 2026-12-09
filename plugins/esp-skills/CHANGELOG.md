@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.1
+
+- `esp-ship --resume` retries what blocked the run: it lifts any stop (`failed` included) or halt and restores the phases it skipped, gives the halted milestone, or the one that exhausted its attempts, one more attempt with its last failures, gives exhausted inline gates and final-gates fixer rounds one more try, and restarts the wall-time budget. Each change is logged as an operator decision, and the output lists what was lifted (`lifted`) and retried (`retried`)
+- A halt records the phases it skipped (`halt.unfinished`), so a resume restores them
+- The esp-epic loop prompt resumes a halted or failed milestone once its `Merge blocked` entry is resolved, instead of asking the owner to delete the run directory
+
 ## 0.16.0
 
 - New `esp-prd` skill: a product requirement document for a bug, chore, story, epic or product, written for a product owner who may not be technical. It sizes the request, explores the code, the web and the sources with zero to five explorers, runs question rounds in plain language only on what the inputs leave open (feasibility questions can be deferred to engineering), confirms a short summary of its understanding with the user, and writes a PRD with requirement IDs, product decisions and the alternatives considered. `--edit` refines an existing PRD or works through its open questions
