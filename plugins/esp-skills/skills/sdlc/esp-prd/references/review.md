@@ -39,4 +39,4 @@ changes the scope, a decision, or the product behavior). End with "Findings: <n>
 - Check each finding against the files before acting: drop the ones the PRD already answers
 - Apply every A-Fix directly
 - Ask the user about each B-Decide and B-Scope finding in question rounds (see Question Rounds in SKILL.md), with the reviewer's fix as the recommended option when it holds
-- Apply the answers, then run the checks of step 8 again
+- Apply the answers, then run the checks of step 9 again
