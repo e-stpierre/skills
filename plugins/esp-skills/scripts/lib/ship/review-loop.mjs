@@ -8,17 +8,23 @@ import { FINISHED, stepsByRound } from "./state.mjs";
  * and fix-review-<N> (esp-fix-review --internal). A round reviews, then fixes
  * the findings. A clean review ends the loop; so does the last round, and a
  * fix round that fixed nothing. Critical findings left after the last fix halt
- * when critical-security is in halt_on.
+ * when critical-security is in halt_on; once a resume lifts that halt, the
+ * loop reviews the branch again instead of halting on the old findings.
  */
 /**
  * True when an unfinished step was recorded before the run was resumed: the
  * resume answered it, so the round runs again instead of stopping again.
  */
 function beforeResume(state, entry) {
-  const resumed = Date.parse(state.resumed_at ?? "");
+  return afterRecord(state.resumed_at, entry);
+}
+
+/** True when `time` is later than the step record `entry`. */
+function afterRecord(time, entry) {
+  const later = Date.parse(time ?? "");
   const at = Date.parse(entry?.at ?? "");
-  if (!Number.isFinite(resumed) || !Number.isFinite(at)) return false;
-  return at < resumed;
+  if (!Number.isFinite(later) || !Number.isFinite(at)) return false;
+  return at < later;
 }
 
 export function reviewLoop(dir, state, steps = readStepResults(dir)) {
@@ -89,7 +95,10 @@ export function reviewLoop(dir, state, steps = readStepResults(dir)) {
     critical > 0 &&
     remaining > 0 &&
     state.halt_on.includes("critical-security")
-  )
+  ) {
+    // The owner fixed the halt's cause and resumed: review the new code.
+    if (afterRecord(state.review_rerun_at, fixes.get(round)))
+      return next(round + 1);
     return {
       action: "halt",
       key: "critical-security",
@@ -98,6 +107,7 @@ export function reviewLoop(dir, state, steps = readStepResults(dir)) {
       remaining,
       reason: `${critical} critical finding(s) in review-${round}, ${remaining} item(s) left after the fix`
     };
+  }
   const why =
     fixed === 0
       ? "the fix round fixed nothing"

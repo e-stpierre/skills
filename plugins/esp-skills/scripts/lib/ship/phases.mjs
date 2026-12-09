@@ -2,7 +2,7 @@
 // run next (with the role model of the phase subagent), the facts each phase
 // records, the budgets and the stop.
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expandHome } from "../../config.mjs";
 import { readPlan } from "../../plan.mjs";
@@ -15,7 +15,7 @@ import {
 } from "../../runs.mjs";
 import { recordSessionUsage } from "./budget.mjs";
 import { finalGatesState, gatesFor } from "./gates.mjs";
-import { readMilestoneState } from "./milestones.mjs";
+import { grantRetry, readMilestoneState } from "./milestones.mjs";
 import {
   modeOf,
   PLAN_MODES,
@@ -444,89 +444,176 @@ function lastActivity(dir, shipState) {
   return times.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a));
 }
 
-/** Stops that --resume lifts: a human answered, or a fresh session took over. */
-export const RESUMABLE_STOPS = ["awaiting-human", "paused"];
+/**
+ * IDs of the Halt decisions no operator decision has lifted yet (listed in
+ * its refs): the merge guard (merge-ready.mjs haltSignals) blocks on each.
+ */
+function openHaltDecisions(dir) {
+  const path = join(dir, "decisions.jsonl");
+  if (!existsSync(path)) return [];
+  const decisions = readFileSync(path, "utf8")
+    .split(/\r?\n/)
+    .filter((line) => line.trim() !== "")
+    .map((line) => JSON.parse(line));
+  const lifted = new Set(
+    decisions
+      .filter((d) => d.source === "operator")
+      .flatMap((d) => d.refs ?? [])
+  );
+  return decisions
+    .filter((d) => d["x-esp-class"] === "Halt" && d.id && !lifted.has(d.id))
+    .map((d) => d.id);
+}
 
 /**
- * Resume a run. An awaiting-human or paused stop is lifted and the phases it
- * left unfinished are restored, keeping the completed work. Halted and failed
- * runs stay stopped. A run with no stop lost its session without recording one
- * (a usage limit, a crash, a closed terminal): the time since its last state
- * update (ship.json or state.json) counts as paused, so the wall-time budget does not charge the idle
- * gap. --model, --parallel and --reviewers, when given, replace the ones
- * recorded at init.
+ * Restore the phases a stop or a halt skipped. A halt recorded before halts
+ * kept their unfinished phases restores every phase of the track that is
+ * skipped without a recorded reason (skipped_phases), as pending.
+ */
+function restoreUnfinished(s, record) {
+  if (record.unfinished) {
+    for (const [p, status] of Object.entries(record.unfinished))
+      if (s.phase_status[p] === "skipped") s.phase_status[p] = status;
+    return;
+  }
+  for (const p of s.phases)
+    if (s.phase_status[p] === "skipped" && !(p in (s.skipped_phases ?? {})))
+      s.phase_status[p] = "pending";
+}
+
+/**
+ * Give the gates that halted the run one more try: the inline gate failures
+ * and the final-gates fixer rounds get one more when they are spent. The
+ * milestone retries live in state.json (see grantRetry).
+ */
+function grantGateRetries(s) {
+  const granted = [];
+  if (s.gate_failures >= s.gate_failure_limit) {
+    s.gate_failure_limit = s.gate_failures + 1;
+    granted.push("inline gates");
+  }
+  const fg = s.final_gates;
+  if (fg && fg.fix_rounds >= fg.max_fix_rounds) {
+    fg.max_fix_rounds = fg.fix_rounds + 1;
+    granted.push("final gates");
+  }
+  return granted;
+}
+
+/**
+ * Resume a run, retrying what blocked it. Any stop (awaiting-human, paused,
+ * failed, halted) and any halt is lifted, and the phases it left unfinished
+ * are restored, keeping the completed work. What exhausted its retries gets
+ * one more: the halted or failed milestone, the inline gates, the final-gates
+ * fixer round. The wall-time budget restarts at the resume. A run with no stop
+ * lost its session without recording one (a usage limit, a crash, a closed
+ * terminal): its idle gap is reported as `interrupted`. --model, --parallel
+ * and --reviewers, when given, replace the ones recorded at init.
  */
 export function resumeRun(dir, env = process.env, options = {}) {
   const model = modelOption(options.model);
   const reviewers = stringOption(options.reviewers);
   const path = statePath(dir);
-  let resumed = null;
+  const at = now(env).toISOString();
+  const lifted = [];
   let interrupted = null;
-  // Time spent stopped does not count against the wall-time budget.
-  const addPause = (s, since) => {
-    const gap = (now(env).getTime() - Date.parse(since ?? "")) / 60000;
-    if (!Number.isFinite(gap) || gap <= 0) return 0;
-    s.paused_minutes = (s.paused_minutes ?? 0) + gap;
-    return gap;
-  };
+  let gateRetries = [];
+  let budget = null;
   const state = updateState(
     dir,
     (s) => {
       if (model) s.builder_model = model;
       if (reviewers) s.reviewers = reviewers;
       if (options.parallel === true) s.flags = { ...s.flags, parallel: true };
-      if (s.halt) return;
-      if (!s.stop) {
+      if (!s.stop && !s.halt) {
         // updateState stamps updated_at after this callback, so it still
         // holds the last activity of the lost session here.
         const since = lastActivity(dir, s);
-        const gap = addPause(s, since);
-        if (gap > 0) {
+        const gap = (Date.parse(at) - Date.parse(since ?? "")) / 60000;
+        if (Number.isFinite(gap) && gap > 0)
           interrupted = { since, idle_minutes: Math.round(gap * 10) / 10 };
-          s.resumed_at = now(env).toISOString();
-        }
-        return;
       }
-      if (!RESUMABLE_STOPS.includes(s.stop.status)) return;
-      resumed = s.stop;
-      addPause(s, s.stop.at);
-      s.resumed_at = now(env).toISOString();
-      for (const [p, status] of Object.entries(s.stop.unfinished ?? {}))
-        if (s.phase_status[p] === "skipped") s.phase_status[p] = status;
+      for (const record of [s.stop, s.halt].filter(Boolean)) {
+        restoreUnfinished(s, record);
+        lifted.push(
+          record === s.halt
+            ? { status: "halted", key: record.key, reason: record.reason }
+            : { status: record.status, reason: record.reason }
+        );
+      }
+      // A lifted critical-security halt reviews the branch again: the owner
+      // fixed it, so the internal review loop schedules a fresh round.
+      if (s.halt?.key === "critical-security") s.review_rerun_at = at;
       s.stop = null;
+      s.halt = null;
+      gateRetries = grantGateRetries(s);
+      budget = budgetCheck(s, new Date(at));
+      s.budget_started_at = at;
+      delete s.paused_minutes;
+      s.resumed_at = at;
     },
     env
   );
-  if (interrupted)
-    appendDecision(
-      dir,
-      {
-        phase: "ship",
-        source: "policy",
-        risk: "low",
-        decision: `Count ${interrupted.idle_minutes} min since the last state update (${interrupted.since}) as paused`,
-        rationale:
-          "--resume found no stop: the previous session ended without recording one (usage limit, crash or closed terminal), so the idle gap does not count against the wall-time budget"
-      },
-      env
-    );
-  if (reviewers)
+  const milestoneRetries = grantRetry(dir, env);
+  // The resumed run is running again: the merge guard reads run.json's status.
+  if (existsSync(join(dir, "run.json")))
+    cmdUpdate({ "run-dir": dir, status: "running" }, env);
+  const log = (decision, rationale, refs) =>
     appendDecision(
       dir,
       {
         phase: "ship",
         source: "operator",
         risk: "low",
-        decision: `Replace the reviewers of the resumed run: ${reviewers}`,
-        rationale: "--reviewers given with --resume replaces the recorded ones"
+        decision,
+        rationale,
+        ...(refs?.length ? { refs } : {})
       },
       env
+    );
+  // Every Halt decision still open is lifted by the resume, so the merge
+  // guard no longer blocks on it.
+  const halts = openHaltDecisions(dir);
+  for (const l of lifted)
+    log(
+      l.key
+        ? `Lift the halt (${l.key}) and resume`
+        : `Lift the ${l.status} stop and resume`,
+      `--resume retries what stopped the run: ${l.reason}`,
+      l.key ? halts : undefined
+    );
+  if (halts.length > 0 && !lifted.some((l) => l.key))
+    log(
+      `Lift the recorded halt (${halts.join(", ")}) and resume`,
+      "--resume retries what stopped the run",
+      halts
+    );
+  for (const r of milestoneRetries)
+    log(
+      `Grant ${r.milestone} one more attempt (attempt ${r.attempt})`,
+      `--resume retries the ${r.from} milestone that blocked the build`
+    );
+  for (const g of gateRetries)
+    log(
+      `Grant the ${g} one more try`,
+      "--resume retries the gates that exhausted their tries"
+    );
+  log(
+    `Restart the wall-time budget (${budget.elapsed_minutes} min used before the resume)`,
+    "--resume gives the resumed run its full wall-time budget"
+  );
+  if (reviewers)
+    log(
+      `Replace the reviewers of the resumed run: ${reviewers}`,
+      "--reviewers given with --resume replaces the recorded ones"
     );
   return {
     state_path: path,
     created: false,
-    resumed: Boolean(resumed),
+    resumed: lifted.length > 0,
+    lifted,
     interrupted,
+    retried: [...milestoneRetries.map((r) => r.milestone), ...gateRetries],
     ...state
   };
 }
@@ -557,11 +644,12 @@ export function nextPhase(state) {
   );
 }
 
+/** Wall time since the budget started: at init, or at the last resume. */
 export function budgetCheck(state, at) {
   const elapsed = Math.max(
     0,
-    (at.getTime() - Date.parse(state.created_at)) / 60000 -
-      (state.paused_minutes ?? 0)
+    (at.getTime() - Date.parse(state.budget_started_at ?? state.created_at)) /
+      60000
   );
   const max = state.max_wall_minutes;
   const exceeded = max !== null && max !== undefined && elapsed > max;

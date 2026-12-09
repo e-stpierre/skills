@@ -1030,6 +1030,40 @@ describe("loops", () => {
     );
   });
 
+  test("reviewLoop reviews again after a resume lifts a critical-security halt", () => {
+    const critical = {
+      ...step("review-1", done({ findings: 1, by_severity: { critical: 1 } })),
+      at: "2026-11-10T09:00:00.000Z"
+    };
+    const fix = {
+      ...step("fix-review-1", done({ fixed: 0, remaining: 1 })),
+      at: "2026-11-10T09:30:00.000Z"
+    };
+    const one = { ...base, internal_review_rounds: 1 };
+    assert.equal(reviewLoop(null, one, [critical, fix]).action, "halt");
+    const lifted = { ...one, review_rerun_at: "2026-11-10T10:00:00.000Z" };
+    const rerun = reviewLoop(null, lifted, [critical, fix]);
+    assert.equal(rerun.action, "review");
+    assert.equal(rerun.step, "review-2");
+    // The fresh round halts again when critical findings remain.
+    const again = reviewLoop(null, lifted, [
+      critical,
+      fix,
+      {
+        ...step(
+          "review-2",
+          done({ findings: 1, by_severity: { critical: 1 } })
+        ),
+        at: "2026-11-10T10:10:00.000Z"
+      },
+      {
+        ...step("fix-review-2", done({ fixed: 0, remaining: 1 })),
+        at: "2026-11-10T10:20:00.000Z"
+      }
+    ]);
+    assert.equal(again.action, "halt");
+  });
+
   test("reviewLoop halts on critical findings left, and stops on a failed step", () => {
     const critical = step(
       "review-1",
@@ -1270,9 +1304,10 @@ describe("helpers", () => {
       budgetCheck({ ...s, halt_on: [] }, at).action,
       "continue-over-budget"
     );
-    // Time spent stopped (awaiting-human, takeover) is not counted.
+    // A resume restarts the budget.
     assert.equal(
-      budgetCheck({ ...s, paused_minutes: 45 }, at).action,
+      budgetCheck({ ...s, budget_started_at: "2026-11-08T10:45:00.000Z" }, at)
+        .action,
       "continue"
     );
     assert.equal(
@@ -1572,19 +1607,80 @@ describe("stop, halt and resume", () => {
     assert.equal(state().reviewers, "codex");
   });
 
-  test("a resume leaves a failed stop and a halt in place", () => {
+  test("a resume lifts a failed stop and restores its unfinished phases", () => {
     init();
+    ship("phase", "plan", "--status", "done", "--plan", examplePlan());
+    ship("phase", "branch", "--status", "started");
     ship("stop", "--status", "failed", "--reason", "broken");
-    const out = JSON.parse(ship("init", "--resume").stdout);
-    assert.equal(out.resumed, false);
-    assert.equal(out.stop.status, "failed");
-    rmSync(join(runDir, "ship.json"));
-    initInline();
-    ship("halt", "--key", "budget", "--reason", "60 minutes exceeded");
-    assert.equal(JSON.parse(ship("init", "--resume").stdout).resumed, false);
+    const out = ship("init", "--resume").json();
+    assert.equal(out.resumed, true);
+    assert.deepEqual(out.lifted, [{ status: "failed", reason: "broken" }]);
+    assert.equal(out.stop, null);
+    assert.equal(out.phase_status.branch, "started");
+    assert.equal(ship("next").json().phase, "branch");
+    assert.ok(
+      jsonl("decisions.jsonl").some(
+        (d) => d.decision === "Lift the failed stop and resume"
+      )
+    );
   });
 
-  test("a resume after a session lost without a stop does not charge the idle gap", () => {
+  test("a resume lifts a halt and restores the phases it skipped", () => {
+    init();
+    ship("phase", "plan", "--status", "done", "--plan", examplePlan());
+    ship("phase", "branch", "--status", "started");
+    ship("halt", "--key", "gates-exhausted", "--reason", "M2 still fails");
+    assert.deepEqual(state().halt.unfinished, {
+      branch: "started",
+      build: "pending",
+      "final-gates": "pending",
+      review: "pending",
+      pr: "pending",
+      "fix-review": "pending",
+      merge: "pending"
+    });
+    assert.equal(ship("next").json().action, "finish");
+    const out = ship("init", "--resume").json();
+    assert.equal(out.resumed, true);
+    assert.deepEqual(out.lifted, [
+      { status: "halted", key: "gates-exhausted", reason: "M2 still fails" }
+    ]);
+    assert.equal(out.halt, null);
+    assert.equal(out.phase_status.branch, "started");
+    assert.equal(out.phase_status.merge, "pending");
+    const next = ship("next").json();
+    assert.equal(next.action, "run");
+    assert.equal(next.phase, "branch");
+    const outcome = ship("outcome").json();
+    assert.notEqual(outcome.status, "halted");
+  });
+
+  test("a resume of a critical-security halt schedules a fresh review", () => {
+    init();
+    ship("halt", "--key", "critical-security", "--reason", "1 critical left");
+    assert.equal(state().review_rerun_at, undefined);
+    const out = ship("init", "--resume").json();
+    assert.equal(out.review_rerun_at, NOW);
+  });
+
+  test("a resume restores a halt recorded without its unfinished phases", () => {
+    init();
+    ship("phase", "plan", "--status", "done", "--plan", examplePlan());
+    ship("halt", "--key", "budget", "--reason", "over");
+    // A halt written before halts kept their unfinished phases.
+    const s = state();
+    delete s.halt.unfinished;
+    s.skipped_phases = { review: "review mode pr" };
+    s.phase_status.review = "skipped";
+    writeFileSync(join(runDir, "ship.json"), JSON.stringify(s));
+    const out = ship("init", "--resume").json();
+    assert.equal(out.phase_status.plan, "done");
+    assert.equal(out.phase_status.branch, "pending");
+    assert.equal(out.phase_status.review, "skipped");
+    assert.equal(out.phase_status.merge, "pending");
+  });
+
+  test("a resume restarts the wall-time budget", () => {
     init();
     ship("phase", "plan", "--status", "done", "--plan", examplePlan());
     // The session died (a usage limit) and the run resumes 9 hours later.
@@ -1593,21 +1689,44 @@ describe("stop, halt and resume", () => {
     const resumed = run("init", "--resume").json();
     assert.equal(resumed.resumed, false);
     assert.deepEqual(resumed.interrupted, { since: NOW, idle_minutes: 540 });
-    assert.equal(state().paused_minutes, 540);
+    assert.equal(state().budget_started_at, "2026-11-08T21:00:00.000Z");
     const next = run("next").json();
     assert.equal(next.action, "run");
     assert.equal(next.budget.elapsed_minutes, 0);
-    assert.match(
+    assert.equal(
       jsonl("decisions.jsonl").at(-1).decision,
-      /^Count 540 min since the last state update/
+      "Restart the wall-time budget (540 min used before the resume)"
     );
-    // A halted run stays halted and gains no paused time.
+    // A budget halt resumes with the full budget again.
     run("halt", "--key", "budget", "--reason", "over");
-    const halted = cli(SCRIPT, ["init", "--resume", "--run-dir", runDir], {
-      ESP_RUNS_NOW: "2026-11-09T09:00:00.000Z"
-    }).json();
+    const at = "2026-11-09T09:00:00.000Z";
+    const env = { ESP_RUNS_NOW: at };
+    const halted = cli(
+      SCRIPT,
+      ["init", "--resume", "--run-dir", runDir],
+      env
+    ).json();
+    assert.equal(halted.resumed, true);
     assert.equal(halted.interrupted, null);
-    assert.equal(state().paused_minutes, 540);
+    assert.equal(halted.budget_started_at, at);
+    const after = cli(SCRIPT, ["next", "--run-dir", runDir], env).json();
+    assert.equal(after.action, "run");
+    assert.equal(after.budget.elapsed_minutes, 0);
+  });
+
+  test("a resume gives exhausted inline gates one more try", () => {
+    initInline();
+    ship("gate-failure", "--reason", "test failed");
+    ship("gate-failure", "--reason", "test failed");
+    ship("halt", "--key", "gates-exhausted", "--reason", "tests fail");
+    const out = ship("init", "--resume").json();
+    assert.deepEqual(out.retried, ["inline gates"]);
+    assert.equal(out.gate_failure_limit, 3);
+    // The extra try halts again when it fails.
+    assert.equal(
+      ship("gate-failure", "--reason", "test failed").json().action,
+      "escalate"
+    );
   });
 
   test("the idle gap starts at the later milestone activity in state.json", () => {
@@ -2262,6 +2381,54 @@ describe("milestone loop", () => {
         .code,
       1
     );
+  });
+
+  test("a resume gives the halted milestone one more attempt", () => {
+    init();
+    ship("milestone", "start", "M1");
+    ship("milestone", "finish", "M1", "--status", "done", "--commit", SHA1);
+    for (let i = 0; i < 3; i++) {
+      ship("milestone", "start", "M3");
+      ship(
+        "milestone",
+        "finish",
+        "M3",
+        "--status",
+        "failed",
+        "--reason",
+        "e2e fails",
+        "--failures",
+        JSON.stringify([{ gate: "e2e", error: "timeout" }])
+      );
+    }
+    assert.equal(ship("milestone", "next").json().action, "halt");
+    ship("milestone", "finish", "M3", "--status", "halted", "--reason", "x");
+    ship("halt", "--key", "gates-exhausted", "--reason", "M3 still fails");
+    const out = ship("init", "--resume").json();
+    assert.deepEqual(out.retried, ["M3"]);
+    const m3 = milestones().milestones.M3;
+    assert.equal(m3.status, "failed");
+    assert.equal(m3.extra_attempts, 1);
+    const next = ship("milestone", "next").json();
+    assert.equal(next.action, "retry");
+    assert.equal(next.milestone, "M3");
+    assert.equal(next.attempt, 4);
+    assert.deepEqual(next.failures, [{ gate: "e2e", error: "timeout" }]);
+    assert.ok(
+      jsonl("decisions.jsonl").some(
+        (d) => d.decision === "Grant M3 one more attempt (attempt 4)"
+      )
+    );
+    // The granted attempt is the last one: failing it halts again.
+    assert.equal(ship("milestone", "start", "M3").json().attempt, 4);
+    const done = ship("milestone", "finish", "M3", "--status", "failed").json();
+    assert.equal(done.attempts_left, 0);
+    assert.equal(ship("milestone", "next").json().action, "halt");
+    // A milestone that is not blocked gets no extra attempt.
+    ship("milestone", "finish", "M3", "--status", "halted", "--reason", "x");
+    ship("init", "--resume");
+    assert.equal(milestones().milestones.M3.extra_attempts, 2);
+    assert.equal(milestones().milestones.M2.extra_attempts, undefined);
   });
 
   test("an interrupted attempt is resumed as a retry", () => {

@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { haltSignals } from "../merge-ready.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, "..", "ship.mjs");
@@ -247,6 +248,24 @@ describe("base-sync --record", () => {
     );
     assert.ok(halt);
     assert.equal(halt.phase, "base-sync");
+    // The session records the halted run status, which blocks the merge.
+    assert.equal(
+      cli(RUNS, ["update", "--status", "halted", "--run-dir", runDir]).code,
+      0
+    );
+    assert.equal(haltSignals(runDir).reasons.length, 2);
+    // A resume retries the failed gates instead of going on to the PR, and
+    // lifts the halt for the merge guard too.
+    const resumed = ship("init", "--resume");
+    assert.equal(resumed.code, 0, resumed.stderr);
+    const lift = jsonl("decisions.jsonl").find(
+      (d) => d.decision === "Lift the halt (gates-exhausted) and resume"
+    );
+    assert.deepEqual(lift.refs, [halt.id]);
+    assert.deepEqual(haltSignals(runDir).reasons, []);
+    const retry = baseSync();
+    assert.equal(retry.action, "gates");
+    assert.match(retry.reason, /gates failed/);
   });
 
   test("fail stops failed when gates-exhausted is not in halt_on", () => {

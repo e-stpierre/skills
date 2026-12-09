@@ -281,13 +281,15 @@ export function cmdHalt(options, env = process.env) {
   const state = updateState(
     dir,
     (s) => {
+      // Keep the unfinished phases, so a resume restores them.
+      const unfinished = skipUnfinished(s);
       s.halt = {
         key,
         reason: String(options.reason),
         decision: decision.id,
-        at: now(env).toISOString()
+        at: now(env).toISOString(),
+        unfinished
       };
-      skipUnfinished(s);
     },
     env
   );
