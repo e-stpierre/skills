@@ -83,7 +83,7 @@ Halt the build (log a Halt decision with `phase: build` and the milestone ID in 
 - A builder returns `halted`: finish the milestone as `halted`. A builder returns `needs-decision` with a `Question:` line: finish the milestone as `failed` with the question as `--reason`, so `--resume` retries it with the answer, and ask it in the main session (see the decision policy)
 - `next` returns `blocked`: the plan has a dependency that cannot be satisfied
 
-In `all` mode, ask before halting on exhausted retries: the user can grant one more attempt (log it as an operator decision and run `milestone init` again with a higher `ship.max_retries_per_milestone` in a project config), or stop. A halted run is retried later with `--resume`: it gives the halted milestone one more attempt (`extra_attempts` in `state.json`), and its builder gets the last failures.
+In `all` mode, ask before halting on exhausted retries: grant one more attempt, or stop. Halt either way (below); on a grant, run `ship.mjs init --resume --run-dir <run-dir>` and continue the loop: the resume gives the halted milestone one more attempt with its last failures and logs the grant.
 
 Then `ship.mjs halt --key gates-exhausted --reason <reason>` for exhausted retries or a broken combination, or `ship.mjs stop --status awaiting-human|halted --reason <reason>` for a builder that stopped.
 

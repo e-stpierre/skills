@@ -83,9 +83,11 @@ When every row has a merged pull request, the epic is complete (see [Loop Signal
 
 ## Resume the Milestone
 
-An earlier iteration started esp-ship and was cut, esp-ship paused, or the owner resolved a blocked milestone. Run the `esp-skills:esp-ship` skill with `--resume --run-dir <run directory>` and no other argument: it returns to the branch it recorded and retries what stopped the run (a halted or failed milestone gets one more attempt, and the wall-time budget restarts). Go to [After esp-ship](#after-esp-ship).
+An earlier iteration started esp-ship and was cut, esp-ship paused, or the owner resolved a blocked milestone.
 
-First read the run's `ship.json`. Follow [Milestone Blocked](#milestone-blocked) instead of resuming when its `halt` is set or its `stop.status` is `failed` or `awaiting-human`, and no resolved `Merge blocked` entry on the branch names the milestone (a resolved one means the owner fixed the cause or answered: resume). Before resuming on a resolved entry, remove it from {{queue}} in a commit on the plan's branch, made with the `esp-skills:esp-commit` skill: the queue holds only open entries.
+1. Read the run's `ship.json`. When its `halt` is set or its `stop.status` is `failed` or `awaiting-human`, the run resumes only on a resolved `Merge blocked` entry on the branch that names the milestone (the owner fixed the cause or answered). With no such entry, follow [Milestone Blocked](#milestone-blocked) instead. With one, remove it from {{queue}} in a commit on the plan's branch, made with the `esp-skills:esp-commit` skill: the queue holds only open entries.
+2. Run the `esp-skills:esp-ship` skill with `--resume --run-dir <run directory>` and no other argument: it returns to the branch it recorded and retries what stopped the run.
+3. Go to [After esp-ship](#after-esp-ship).
 
 ## Adopt the Pull Request
 
