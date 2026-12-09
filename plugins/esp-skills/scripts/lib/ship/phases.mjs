@@ -2,7 +2,7 @@
 // run next (with the role model of the phase subagent), the facts each phase
 // records, the budgets and the stop.
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expandHome } from "../../config.mjs";
 import { readPlan } from "../../plan.mjs";
@@ -445,6 +445,27 @@ function lastActivity(dir, shipState) {
 }
 
 /**
+ * IDs of the Halt decisions no operator decision has lifted yet (listed in
+ * its refs): the merge guard (merge-ready.mjs haltSignals) blocks on each.
+ */
+function openHaltDecisions(dir) {
+  const path = join(dir, "decisions.jsonl");
+  if (!existsSync(path)) return [];
+  const decisions = readFileSync(path, "utf8")
+    .split(/\r?\n/)
+    .filter((line) => line.trim() !== "")
+    .map((line) => JSON.parse(line));
+  const lifted = new Set(
+    decisions
+      .filter((d) => d.source === "operator")
+      .flatMap((d) => d.refs ?? [])
+  );
+  return decisions
+    .filter((d) => d["x-esp-class"] === "Halt" && d.id && !lifted.has(d.id))
+    .map((d) => d.id);
+}
+
+/**
  * Restore the phases a stop or a halt skipped. A halt recorded before halts
  * kept their unfinished phases restores every phase of the track that is
  * skipped without a recorded reason (skipped_phases), as pending.
@@ -520,6 +541,9 @@ export function resumeRun(dir, env = process.env, options = {}) {
             : { status: record.status, reason: record.reason }
         );
       }
+      // A lifted critical-security halt reviews the branch again: the owner
+      // fixed it, so the internal review loop schedules a fresh round.
+      if (s.halt?.key === "critical-security") s.review_rerun_at = at;
       s.stop = null;
       s.halt = null;
       gateRetries = grantGateRetries(s);
@@ -531,18 +555,38 @@ export function resumeRun(dir, env = process.env, options = {}) {
     env
   );
   const milestoneRetries = grantRetry(dir, env);
-  const log = (decision, rationale) =>
+  // The resumed run is running again: the merge guard reads run.json's status.
+  if (existsSync(join(dir, "run.json")))
+    cmdUpdate({ "run-dir": dir, status: "running" }, env);
+  const log = (decision, rationale, refs) =>
     appendDecision(
       dir,
-      { phase: "ship", source: "operator", risk: "low", decision, rationale },
+      {
+        phase: "ship",
+        source: "operator",
+        risk: "low",
+        decision,
+        rationale,
+        ...(refs?.length ? { refs } : {})
+      },
       env
     );
+  // Every Halt decision still open is lifted by the resume, so the merge
+  // guard no longer blocks on it.
+  const halts = openHaltDecisions(dir);
   for (const l of lifted)
     log(
       l.key
         ? `Lift the halt (${l.key}) and resume`
         : `Lift the ${l.status} stop and resume`,
-      `--resume retries what stopped the run: ${l.reason}`
+      `--resume retries what stopped the run: ${l.reason}`,
+      l.key ? halts : undefined
+    );
+  if (halts.length > 0 && !lifted.some((l) => l.key))
+    log(
+      `Lift the recorded halt (${halts.join(", ")}) and resume`,
+      "--resume retries what stopped the run",
+      halts
     );
   for (const r of milestoneRetries)
     log(

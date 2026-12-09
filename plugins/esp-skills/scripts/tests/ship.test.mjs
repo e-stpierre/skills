@@ -1030,6 +1030,40 @@ describe("loops", () => {
     );
   });
 
+  test("reviewLoop reviews again after a resume lifts a critical-security halt", () => {
+    const critical = {
+      ...step("review-1", done({ findings: 1, by_severity: { critical: 1 } })),
+      at: "2026-11-10T09:00:00.000Z"
+    };
+    const fix = {
+      ...step("fix-review-1", done({ fixed: 0, remaining: 1 })),
+      at: "2026-11-10T09:30:00.000Z"
+    };
+    const one = { ...base, internal_review_rounds: 1 };
+    assert.equal(reviewLoop(null, one, [critical, fix]).action, "halt");
+    const lifted = { ...one, review_rerun_at: "2026-11-10T10:00:00.000Z" };
+    const rerun = reviewLoop(null, lifted, [critical, fix]);
+    assert.equal(rerun.action, "review");
+    assert.equal(rerun.step, "review-2");
+    // The fresh round halts again when critical findings remain.
+    const again = reviewLoop(null, lifted, [
+      critical,
+      fix,
+      {
+        ...step(
+          "review-2",
+          done({ findings: 1, by_severity: { critical: 1 } })
+        ),
+        at: "2026-11-10T10:10:00.000Z"
+      },
+      {
+        ...step("fix-review-2", done({ fixed: 0, remaining: 1 })),
+        at: "2026-11-10T10:20:00.000Z"
+      }
+    ]);
+    assert.equal(again.action, "halt");
+  });
+
   test("reviewLoop halts on critical findings left, and stops on a failed step", () => {
     const critical = step(
       "review-1",
@@ -1619,6 +1653,14 @@ describe("stop, halt and resume", () => {
     assert.equal(next.phase, "branch");
     const outcome = ship("outcome").json();
     assert.notEqual(outcome.status, "halted");
+  });
+
+  test("a resume of a critical-security halt schedules a fresh review", () => {
+    init();
+    ship("halt", "--key", "critical-security", "--reason", "1 critical left");
+    assert.equal(state().review_rerun_at, undefined);
+    const out = ship("init", "--resume").json();
+    assert.equal(out.review_rerun_at, NOW);
   });
 
   test("a resume restores a halt recorded without its unfinished phases", () => {
