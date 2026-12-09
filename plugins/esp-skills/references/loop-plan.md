@@ -17,10 +17,10 @@ A loop plan is an index, with its milestones either in the index or in one sub-p
 - **Working a milestone**: the numbered steps every iteration follows, from the branch to the merge, naming the delivery skill (esp-ship in an epic), the full gates and the review round
 - **Branches and pull requests** (when units are pull requests): one branch per milestone, the order rule (the previous one merged first), and what never happens (a merge with a failing check)
 - **Milestones**: the tracker, a checklist in order with the dependencies of each item, linking each sub-plan
-- **Decisions**: the choices that bind every milestone, which agents never edit
+- **Decisions**: the choices that bind every milestone, which agents never edit. In an epic with a design (see [requirement-docs.md](requirement-docs.md)), each one cites the `D<n>` or `P<n>` decision it comes from, and the design holds its rationale
 - **Build rules**: test scope (what a task runs, what it never runs), purity or layering rules, the evidence bar for a criterion, and the bar for asking the user
 - **Verified facts** (optional): library versions and APIs checked, with the date
-- **Open questions**: where a blocked agent writes a question for the user
+- **Open questions**: where a blocked agent writes a question for the user: a section of the index, or a link to the epic's questions document
 
 See [loop-plan-index.md](examples/loop-plan-index.md).
 

@@ -36,7 +36,7 @@ Take any task (a one-line fix, a feature prompt, a GitHub issue, a plan from `es
 - **`[-c|--checks <mode>]`** (optional): `required` or `none-expected`. `none-expected` is for a pull request that runs no checks (for example one opened with `GITHUB_TOKEN`): the review wait and the merge do not wait for checks to register, while checks that do exist still block. Logged as a policy decision. Defaults to `required`.
 - **`[-T|--parent-run <path>]`** (optional): Run directory of a parent run (an orchestrating run that ships several units). Links both `run.json` files, and freezes the config from the parent `config.snapshot.json` with this repository's project config over it.
 - **`[-C|--project-dir <path>]`** (optional): Repository to ship in, when it is not the current one (for example a unit in a sibling repository). The preflight, the config, the run and every phase use it. Defaults to the git root of the current directory.
-- **`[context]`** (required unless resuming, adopting with `--pr`, or unless `--run-dir` names a run that already holds a plan): The task: a description, a GitHub issue URL or `#<number>`, or a path to a file that describes it (a plan, a task list, a design document). Without it, a run started by `esp-plan` ships its plan.
+- **`[context]`** (required unless resuming, adopting with `--pr`, or unless `--run-dir` names a run that already holds a plan): The task: a description, a GitHub issue URL or `#<number>`, or a path to a file that describes it (a plan, a task list, a PRD, a design document). Without it, a run started by `esp-plan` ships its plan.
 
 ### Values
 

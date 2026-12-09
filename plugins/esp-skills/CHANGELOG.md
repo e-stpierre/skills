@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.16.0
+
+- New `esp-prd` skill: a product requirement document for a bug, chore, story, epic or product, written for a product owner who may not be technical. It sizes the request, explores the code, the web and the sources with zero to five explorers, runs question rounds in plain language only on what the inputs leave open (feasibility questions can be deferred to engineering), confirms a short summary of its understanding with the user, and writes a PRD with requirement IDs, product decisions and the alternatives considered. `--edit` refines an existing PRD or works through its open questions
+- esp-epic writes a technical design (`design-<slug>.md`: architecture, technical decisions, rejected alternatives) before it splits the work, and `--design-only` stops after the design for an approval. A PRD is settled input: its questions for engineering are answered and every requirement is covered, deferred or decided against
+- One questions document per request (`questions-<slug>.md`) holds only open questions: an answer becomes a decision in the PRD or the design, by its nature. The epic loop records blocked milestones there when the repository has no ask-human document
+- Shared references: `requirement-docs.md` (folder, IDs, decision entries, questions document) and `question-rounds.md` (how a planning skill asks and records answers)
+
 ## 0.15.1
 
 - esp-ralph targets task lists, one task per iteration (an improvement backlog, a findings document, a small plan): a workflow iteration is a subagent and cannot spawn subagents, so each unit is work one agent does alone. The tracker example is an improvement backlog

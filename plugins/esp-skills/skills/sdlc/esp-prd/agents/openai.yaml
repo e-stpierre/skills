@@ -1,0 +1,5 @@
+interface:
+  display_name: "ESP PRD"
+  short_description: "Define a product requirement as a PRD"
+policy:
+  allow_implicit_invocation: true

@@ -28,7 +28,7 @@ The prompt runs on agentic-forge's `ralph-loop` workflow (`af run ralph-loop`), 
 - **`{{base}}`**: the branch every milestone starts from and merges into (`pr.base`, else the default branch)
 - **`{{ship_flags}}`**: the esp-ship options settled in the question rounds (see Loop Settings in SKILL.md), long names, without `--branch` and `--run-dir`
 - **`{{gates}}`**: the push gate esp-ship runs (the repository's `.esp-skills/config.json` or the gates esp-ship finds), and what CI runs on the pull request
-- **`{{queue}}`**: where a blocked milestone is recorded: the repository's existing ask-human document when it has one, else the index's `## Open Questions` section
+- **`{{queue}}`**: where a blocked milestone is recorded: the repository's existing ask-human document when it has one, else the epic's questions document (`questions-<slug>.md`, see requirement-docs.md)
 - **`{{conventions}}`**: the rules of the repository's `AGENTS.md` or `CLAUDE.md` that bind the orchestrating agent itself (a docs skill before a document edit, the markdown skill), one bullet each
 - **`{{other_repositories}}`**: only when a milestone works in another checkout: its path, its own branch and pull request, and what blocks on it. Delete the section otherwise
 
@@ -55,6 +55,8 @@ Read only what you need to orchestrate; the esp-ship builders read the plan, its
 
 1. **The index**: its `## Milestones` checklist (the order and the dependencies), its working rules, and its build rules.
 2. **The plan's header**: its title and the branch it names.
+
+The design and the questions document beside the index are for esp-ship's builders and for the owner: read them only to record or resolve a blocked milestone.
 
 ## Find the Milestone
 
@@ -83,7 +85,7 @@ When every row has a merged pull request, the epic is complete (see [Loop Signal
 
 An earlier iteration started esp-ship and was cut, or esp-ship paused. Run the `esp-skills:esp-ship` skill with `--resume --run-dir <run directory>` and no other argument: it returns to the branch it recorded. Go to [After esp-ship](#after-esp-ship).
 
-First read the run's `ship.json`. Follow [Milestone Blocked](#milestone-blocked) instead of resuming when its `halt` is set, when its `stop.status` is `failed`, or when it is `awaiting-human` and no resolved `Merge blocked` entry on the branch names the milestone (a resolved one means the owner answered: resume).
+First read the run's `ship.json`. Follow [Milestone Blocked](#milestone-blocked) instead of resuming when its `halt` is set, when its `stop.status` is `failed`, or when it is `awaiting-human` and no resolved `Merge blocked` entry on the branch names the milestone (a resolved one means the owner answered: resume). Before resuming on a resolved entry, remove it from {{queue}} in a commit on the plan's branch, made with the `esp-skills:esp-commit` skill: the queue holds only open entries.
 
 ## Adopt the Pull Request
 
