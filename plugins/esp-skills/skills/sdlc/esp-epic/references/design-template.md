@@ -21,7 +21,7 @@ The technical design esp-epic writes before it splits the work: the architecture
 **Status**: draft
 **Updated**: <YYYY-MM-DD>
 **PRD**: [prd-<slug>.md](prd-<slug>.md)
-**Plan**: [00_<slug>.md](00_<slug>.md)
+**Plan**: [Index](00_<slug>.md)
 **Open questions**: [questions-<slug>.md](questions-<slug>.md)
 
 ## Summary

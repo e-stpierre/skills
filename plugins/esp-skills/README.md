@@ -15,6 +15,8 @@ Arguments work like a standard CLI: discrete values are named options with a sho
 - `/esp-skills:esp-fix-review --internal --run-dir <run>` - Apply the findings of the last `esp-review` of a run, without a PR
 - `/esp-skills:esp-merge --pr 42` - Merge PR 42 once its checks, threads, reviews and branch protection allow it, with the method the repo allows
 - `/esp-skills:esp-review --target "PR 123"` - Review a pull request across correctness, security, tests and conventions, with classified findings
+- `/esp-skills:esp-prd Let users save a search and get notified of new results` - Define a product requirement (a bug, a story, an epic or a product) as a PRD, with question rounds in plain language, its decisions and a questions document
+- `/esp-skills:esp-epic docs/tasks/2026-12-08_saved-searches/prd-saved-searches.md` - Design and plan a multi-PR epic from a PRD: the technical design, one plan per pull request and the loop prompt that ships them
 - `/esp-skills:esp-plan --type feature Add OAuth login` - Plan a feature as parseable milestones in a run directory
 - `/esp-skills:esp-ship Fix the off-by-one in the pager` - Ship a small prompt to a merged PR in one session (the inline track), moving to milestones when it is not small
 - `/esp-skills:esp-ship https://github.com/o/r/issues/31` - Ship an issue: triage picks the inline track or a generated plan from its size
@@ -151,10 +153,11 @@ Subagents spawned by the workflow skills. Each ends with a short markdown reply 
 
 | Skill                         | Description                                                                               |
 | ----------------------------- | ----------------------------------------------------------------------------------------- |
+| `/esp-skills:esp-prd`         | **Beta** - Define or refine a product requirement as a PRD, with its open questions       |
 | `/esp-skills:esp-plan`        | **Beta** - Create or amend a machine-readable implementation plan                         |
 | `/esp-skills:esp-ship`        | **Beta** - Any task to merged PR: inline, or as verified milestones                       |
 | `/esp-skills:esp-orchestrate` | **Beta** - A change across several PRs or repositories, as a task graph of esp-ship units |
-| `/esp-skills:esp-epic`        | **Beta** - Plan a multi-PR epic: index, one plan per PR and the loop prompt that ships it |
+| `/esp-skills:esp-epic`        | **Beta** - Design and plan a multi-PR epic: design, one plan per PR and the loop prompt   |
 | `/esp-skills:esp-ralph`       | **Beta** - Run a task list as a ralph loop workflow, one task per iteration               |
 | `/esp-skills:esp-recap`       | **Beta** - Recap runs, report their risks, or answer with sources                         |
 | `/esp-skills:esp-retro`       | **Beta** - Retro of runs and sessions: context budget, tokens, durations, errors          |
@@ -558,12 +561,31 @@ Each iteration returns a structured status (`continue`, `complete` or `blocked`,
 - **Durability**: a workflow pauses at a usage limit and continues on its own in an interactive terminal or the Desktop Code tab, not in a background session. For long loops away from the terminal, use `claude --bg` and agent view to keep sessions alive, Remote Control to steer from another device, and `PushNotification` to be told when the loop ends or blocks
 - **Cost**: `/usage` breaks usage down by skill, subagent and workflow; a workflow `budget` (for example `+500k` in the prompt) is a hard token ceiling, and `--max-budget-usd` bounds a headless session. See [Cost and Tokens](../../docs/cost-and-tokens.md)
 
+### Product Requirements
+
+A request goes from the product question to merged code through three documents, each written alone from any source (a prompt, notes, an issue, the previous document) and refined later: `esp-prd -> esp-epic -> loop` for work that spans several pull requests, `esp-prd -> esp-ship` for a bug, a chore or a story. They share one dated folder, `<YYYY-MM-DD>_<slug>/` (see `references/requirement-docs.md`):
+
+- `prd-<slug>.md` (esp-prd): what is built, for whom, why now, and how at the product level: requirements `R<n>` with acceptance criteria, product decisions `P<n>`, the alternatives considered with their pros and cons
+- `design-<slug>.md` (esp-epic): the architecture, the technical decisions `D<n>` and the alternatives they rejected
+- `questions-<slug>.md` (both): only the open questions `Q<n>`. An answered question becomes a decision in the PRD or the design, by its nature, and leaves this document; a question that no longer matters is removed. An open question never blocks a document
+
+`esp-prd` serves a product owner, technical or not: `inputs -> size -> explore -> [question rounds] -> confirm understanding -> write PRD and questions -> check -> [review -> question rounds] -> report`.
+
+- **Size**: `bug`, `chore`, `story`, `epic` or `product`, inferred and confirmed (`--type` to set it). It sets the explorers (zero or one for a bug, up to five for a product, more toward the top for many long sources) and the sections of the PRD
+- **Context**: explorer subagents on the `explorer` model, over the code (`--code` for each repository; the skill asks for a checkout it cannot find), the web (external services, their pricing and limits, comparable products) and the source documents
+- **Alignment**: question rounds with a recommended option first, in plain language, as many as the request leaves open: the intent, the scope, the behavior, the feasibility, the alternatives and improvements. A technical question explains its product consequence and can be deferred to engineering, which esp-epic answers. Clear and complete inputs get no question at all
+- **Understanding check**: before writing, a short summary of what is built, why, the most impactful decisions and the open questions, for the user to adjust or confirm
+- **Refinement**: `--edit` updates a PRD with a change, or works through its open questions; a document from another tool passed as context becomes a new PRD
+- **Review**: one reviewer subagent reads the PRD as a stakeholder and an engineer would (`--skip-review` skips it)
+
 ### Epics
 
-`esp-epic` plans work that spans several pull requests for an outer ralph loop that ships one pull request per iteration with esp-ship: `inputs -> explore -> question rounds -> outline -> write index, plans, prompt -> validate -> [review -> question rounds] -> report`. It starts from a request, source documents (a review report, a design document) or an existing epic (`--epic`, to update or realign it).
+`esp-epic` designs and plans work that spans several pull requests for an outer ralph loop that ships one pull request per iteration with esp-ship: `inputs -> explore -> question rounds -> design -> outline -> write index, plans, prompt -> validate -> [review -> question rounds] -> report`. It starts from a PRD, a design, a request, source documents (a review report, an analysis) or an existing epic (`--epic`, to update or realign it).
+
+- **Design**: `design-<slug>.md` holds the technical calls; the index and the plans cite its decisions by ID. A PRD's product decisions are settled, its questions for engineering are asked, and every requirement is covered, deferred or decided against. `--design-only` stops after the design and its review, so it can be approved before the plan is written
 
 - **Context**: explorer subagents, one per focus (each area the epic touches, the repository conventions and gates, a long source document, the state of an existing epic, the web when versions matter), on the `explorer` model
-- **Alignment**: question rounds with a recommended option first, as many as the request leaves open: none for a clear request, twenty or more for an unclear one. The answers become dated owner decisions in the index, and the outline of milestones is approved before the documents are written
+- **Alignment**: question rounds with a recommended option first, as many as the request leaves open: none for a clear request, twenty or more for an unclear one. The answers become dated decisions in the design (or the PRD for a product decision), the open questions go to the questions document, and the outline of milestones is approved before the documents are written
 - **Documents**: in a dated folder beside the repository's task folders, `00_<slug>.md` (the index, per the shared loop plan structure), `<NN>_<milestone>.md` (one plan per pull request, whose task list esp-ship imports as is) and `prompt-<slug>-loop.md` (the loop prompt, which finds the next milestone from GitHub and fixed esp-ship run directories, so a cut iteration resumes). The milestone plans hold no loop or git instructions: the prompt owns the flow. Every plan passes `plan.mjs import` before the skill ends
 - **Review**: one reviewer subagent on the session model reads the documents as an iteration would and reports inconsistencies, gaps, wrong premises, sizing and loop risks; the A-Fix findings are applied and the others asked (`--skip-review` skips it)
 
@@ -631,6 +653,8 @@ Workflow skills and agents share these references at the plugin root. A skill na
 - `references/summary-template.md`: frontmatter and sections of a run `summary.md`
 - `references/plan-format.md`: plan format 1, the milestone block, parsed JSON, amendments and plan-lint
 - `references/model-selection.md`: roles and the model and effort precedence
+- `references/requirement-docs.md`: the PRD, design and questions documents of one request: the folder, the IDs, the decision entries and the questions document
+- `references/question-rounds.md`: how a planning skill asks, leaves a question open and records the answers
 - `references/loop-plan.md`: the loop plan structure (an index and one document per pull request), its checks and how to adapt a plan, with an example index and milestone document under `references/examples/`
 
 ## Complete Examples
@@ -1037,18 +1061,62 @@ node scripts/codex.mjs doctor
 /esp-skills:esp-orchestrate -u -d ~/.esp-skills/runs/2026-11-24-shared-presets
 ```
 
+### /esp-skills:esp-prd
+
+**Arguments:**
+
+- `[-s|--skip-review]` - Skip the reviewer subagent and its question rounds
+- `[-e|--edit <path>]` - An existing PRD (or its folder) to refine: the context is the change, or empty to work through its open questions
+- `[-t|--type <type>]` - `bug`, `chore`, `story`, `epic` or `product` (default: inferred, confirmed first)
+- `[-c|--code <path>...]` - A repository checkout to explore, repeatable (default: the current repository and the ones the request names)
+- `[-o|--output <dir>]` - Folder of a new PRD (default: a dated folder beside the repository's task folders, confirmed first)
+- `[context]` - The request: free text, document paths, an issue, a URL, or a mix
+
+**Examples:**
+
+```bash
+# Define a story from a prompt, with question rounds and a review
+/esp-skills:esp-prd Let users save a search and get notified of new results
+
+# A bug, sized up front, without the review step
+/esp-skills:esp-prd --type bug --skip-review The invoice total ignores the discount when the cart has a gift card
+/esp-skills:esp-prd -t bug -s The invoice total ignores the discount when the cart has a gift card
+
+# A product across two repositories, from meeting notes, into a given folder
+/esp-skills:esp-prd --type product --code ../api --code ../web --output docs/tasks/2026-12-08_marketplace notes/marketplace-kickoff.md
+/esp-skills:esp-prd -t product -c ../api -c ../web -o docs/tasks/2026-12-08_marketplace notes/marketplace-kickoff.md
+
+# Work through the open questions of an existing PRD
+/esp-skills:esp-prd --edit docs/tasks/2026-12-08_saved-searches/prd-saved-searches.md
+
+# Refine a PRD with a stakeholder's feedback
+/esp-skills:esp-prd -e docs/tasks/2026-12-08_saved-searches Support has asked for a daily digest instead of one email per result
+
+# Ship a story PRD
+/esp-skills:esp-ship docs/tasks/2026-12-08_saved-searches/prd-saved-searches.md
+```
+
 ### /esp-skills:esp-epic
 
 **Arguments:**
 
 - `[-s|--skip-review]` - Skip the reviewer subagent and its question rounds
+- `[-D|--design-only]` - Write and review the design and its questions document, then stop before the plan
 - `[-e|--epic <path>]` - An existing epic index to update or realign; done milestones stay unchanged
-- `[-o|--output <dir>]` - Folder of a new epic (default: a dated folder beside the repository's task folders, confirmed first)
-- `[context]` - The request: free text, document paths, an issue, or a mix
+- `[-o|--output <dir>]` - Folder of a new epic (default: the folder of the PRD or design, else a dated folder beside the repository's task folders, confirmed first)
+- `[context]` - The request: a PRD, a design, free text, document paths, an issue, or a mix
 
 **Examples:**
 
 ```bash
+# Design and plan an epic from a PRD, in the PRD's folder
+/esp-skills:esp-epic docs/tasks/2026-12-08_marketplace/prd-marketplace.md
+
+# Write the design only, for a review before planning, then plan from the approved design
+/esp-skills:esp-epic --design-only docs/tasks/2026-12-08_marketplace/prd-marketplace.md
+/esp-skills:esp-epic -D docs/tasks/2026-12-08_marketplace/prd-marketplace.md
+/esp-skills:esp-epic docs/tasks/2026-12-08_marketplace/design-marketplace.md
+
 # Plan an epic from a review report, with question rounds and a review of the written plans
 /esp-skills:esp-epic Close every finding of _docs/reviews/2026-12-06_validation.md, one PR per area
 
