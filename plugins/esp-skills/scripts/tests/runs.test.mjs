@@ -783,6 +783,12 @@ ${ATTRIBUTION}
       "## Test plan\n\n```md\n## Summary\n```\n\n## Follow-ups"
     );
     assert.deepEqual(check({ body: extra }), []);
+    const example = BODY.replace(
+      "can queue the same stage.\n",
+      "can queue the same stage.\n\n```md\n### Low\n```\n"
+    );
+    assert.notEqual(example, BODY);
+    assert.deepEqual(check({ body: example }), []);
   });
 
   test("pr-check rejects a wrong format", () => {

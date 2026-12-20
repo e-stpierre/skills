@@ -134,11 +134,16 @@ export function prMaterial(runDir) {
 function outline(body) {
   const sections = [];
   let fence = null;
+  // Text belongs to the last sub-header of the section, else to the section.
+  const add = (line) => {
+    const section = sections.at(-1);
+    if (section) (section.groups.at(-1) ?? section).lines.push(line);
+  };
   for (const line of body.split(/\r?\n/)) {
     const mark = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
     if (mark && (!fence || mark.startsWith(fence))) {
       fence = fence ? null : mark;
-      sections.at(-1)?.lines.push("(code)");
+      add("(code)");
       continue;
     }
     if (fence) continue;
@@ -147,11 +152,8 @@ function outline(body) {
       sections.push({ title: heading[2], lines: [], groups: [] });
       continue;
     }
-    const section = sections.at(-1);
-    if (!section) continue;
-    if (heading) section.groups.push({ title: heading[2], lines: [] });
-    else if (line.trim() && line.trim() !== ATTRIBUTION)
-      (section.groups.at(-1) ?? section).lines.push(line);
+    if (heading) sections.at(-1)?.groups.push({ title: heading[2], lines: [] });
+    else if (line.trim() && line.trim() !== ATTRIBUTION) add(line);
   }
   return sections;
 }
