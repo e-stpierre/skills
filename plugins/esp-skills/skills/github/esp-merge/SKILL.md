@@ -118,7 +118,7 @@ In `all` mode, standalone and in an interactive session: before the merge, show 
 
 After `outputs.merged` is `true`:
 
-- `outputs.cleanup.worktree.remove` is `true`: leave the worktree (`cd` to `outputs.cleanup.worktree.main`), then `git worktree remove <path>`, without `--force`: a dirty worktree is kept and reported.
+- `outputs.cleanup.worktree.remove` is `true`: leave the worktree (`cd` to `outputs.cleanup.worktree.main`), then `node "../../../scripts/worktree-setup.mjs" --remove --worktree <path> --project-dir <main>`, without `--force`: it removes the links and the lock of the worktree setup, then runs `git worktree remove`. A worktree that is dirty or that the user locked is kept with its links (exit code 1) and reported with the `error` of the output.
 - Then, when `merge.delete_branch` is on and the merged head branch exists locally, delete it with `git branch -D <branch>` (the merge on GitHub is confirmed, so a squash or rebase merge does not lose work). When it is the current branch, `git switch <base>` and `git pull --ff-only` first. A branch checked out in another worktree (`git worktree list`) is kept and reported.
 
 ## Instructions

@@ -17,10 +17,13 @@
 // reuses the current branch (it may already carry an open pull request), and
 // replaces a recorded workspace that only reused it.
 
+import { spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expandHome } from "../../config.mjs";
 import { appendDecision, cmdUpdate } from "../../runs.mjs";
+import { removeCommand } from "../../worktree-setup.mjs";
 import {
   configOf,
   git,
@@ -304,6 +307,100 @@ function cleanupOf(config) {
   return config.worktrees?.cleanup ?? null;
 }
 
+const SETUP_SCRIPT = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "..",
+  "worktree-setup.mjs"
+);
+
+/** At most `max` characters of a message, for ship.json. */
+const clip = (text, max = 500) =>
+  text.length > max ? `${text.slice(0, max - 3)}...` : text;
+
+/**
+ * The same for an error with command output: its first line (what failed) and
+ * its end (the cause).
+ */
+function clipError(text, max = 500) {
+  if (text.length <= max) return text;
+  const head = clip(text.split(/\r?\n/, 1)[0], max / 2);
+  return `${head}\n...${text.slice(head.length + 4 - max)}`;
+}
+
+/**
+ * Set up the task worktree (worktree-setup.mjs, with the frozen config of the
+ * run) and record a small result in ship.json (`workspace.setup`). The branch
+ * and the worktree are recorded before this runs, so a failure leaves them in
+ * place and the next call runs the setup again, where it stopped. A failure
+ * throws a ShipError with the error of the setup.
+ */
+function setupTaskWorktree(dir, state, env) {
+  const res = spawnSync(
+    process.execPath,
+    [
+      SETUP_SCRIPT,
+      "--worktree",
+      state.worktree,
+      "--project-dir",
+      state.repo_dir,
+      "--run-dir",
+      dir
+    ],
+    { encoding: "utf8", env, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }
+  );
+  let out = null;
+  try {
+    out = JSON.parse(res.stdout);
+  } catch {
+    // No JSON: a usage error or a crash; stderr tells.
+  }
+  const ok = res.status === 0 && out?.status === "done";
+  const record = ok
+    ? {
+        status: "done",
+        copied: out.copied?.length ?? 0,
+        linked: out.linked ?? [],
+        commands: out.commands?.length ?? 0,
+        warnings: (out.warnings ?? []).slice(0, 10).map((w) => clip(w, 200))
+      }
+    : {
+        status: "failed",
+        step: out?.error?.step ?? null,
+        log: out?.error?.log ?? null,
+        error: clipError(
+          out?.error?.message ??
+            (res.error?.message ||
+              res.stderr.trim() ||
+              `worktree-setup exited with ${res.status}`)
+        )
+      };
+  updateState(
+    dir,
+    (s) => {
+      if (s.workspace) s.workspace.setup = record;
+    },
+    env
+  );
+  if (!ok)
+    throw new ShipError(
+      [
+        `Worktree setup failed${record.step ? ` at ${record.step}` : ""}: ${record.error}`,
+        ...(record.log ? [`Full output: ${record.log}`] : []),
+        `The worktree ${state.worktree} is kept: fix the cause and run the branch phase again to continue the setup. The run reads worktrees.setup from its frozen config, so correct a wrong command or path in ${state.config_snapshot ?? "config.snapshot.json of the run"} (and in the project configuration, for later runs)`,
+        `To drop the worktree instead: ${removeCommand(state.worktree, state.repo_dir)}`
+      ].join("\n"),
+      1
+    );
+  return record;
+}
+
+/** Run the setup of a recorded worktree again, unless it is done. */
+function ensureSetup(dir, state, env) {
+  if (state.workspace?.setup?.status === "done") return state.workspace.setup;
+  return setupTaskWorktree(dir, state, env);
+}
+
 /**
  * `ship.mjs workspace [--branch <name>]`: decide the workspace and, with a
  * branch, apply it. The workspace and its decision are recorded once in
@@ -325,13 +422,20 @@ export function cmdWorkspace(options, env = process.env) {
     stringOption(options.branch) ?? (redecide ? null : state.branch);
   checkRefName(repoDir, branchOption, "--branch");
   checkRefName(repoDir, state.base, "the base");
-  if (state.branch && state.workspace?.branch && !redecide)
+  if (state.branch && state.workspace?.branch && !redecide) {
+    // A setup that failed or never ran continues here, on a resume too.
+    const setup =
+      state.workspace.kind === "worktree" && state.worktree
+        ? ensureSetup(dir, state, env)
+        : state.workspace.setup;
     return {
       ...state.workspace,
+      ...(setup ? { setup } : {}),
       action: "use",
       cwd: state.worktree ?? state.project_dir,
       created: false
     };
+  }
   const dirtyTree = String(config.ship?.dirty_tree ?? "worktree");
   const facts = workspaceFacts(repoDir, {
     base: state.base,
@@ -447,6 +551,8 @@ export function cmdWorkspace(options, env = process.env) {
     env
   );
   recordBranch(dir, updated, env);
+  // Recorded first (above): a failed setup keeps the branch and the worktree.
+  if (worktree) workspace.setup = setupTaskWorktree(dir, updated, env);
   return {
     ...workspace,
     action: choice.action,
@@ -469,8 +575,15 @@ export function cmdWorktree(options, env = process.env) {
   if (!branch) throw new ShipError("worktree needs --branch <name>", 2);
   checkRefName(state.repo_dir, branch, "--branch");
   checkRefName(state.repo_dir, state.base, "the base");
-  if (state.worktree)
-    return { path: state.worktree, branch: state.branch, created: false };
+  if (state.worktree) {
+    const setup = ensureSetup(dir, state, env);
+    return {
+      path: state.worktree,
+      branch: state.branch,
+      setup,
+      created: false
+    };
+  }
   const config = configOf(state.config_snapshot);
   const path = join(worktreeRoot(config), runJson(dir).id);
   const from =
@@ -500,8 +613,10 @@ export function cmdWorktree(options, env = process.env) {
     env
   );
   recordBranch(dir, updated, env);
+  const setup = setupTaskWorktree(dir, updated, env);
   return {
     path,
+    setup,
     branch: updated.branch,
     base_sha: updated.base_sha,
     created: true,

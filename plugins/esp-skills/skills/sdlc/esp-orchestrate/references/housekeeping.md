@@ -63,7 +63,7 @@ The steps, each guarded so that nothing unmerged or foreign is lost:
 
 1. **Dirty checkout**: `git status --porcelain` lists changes. Nothing changes: `status: skipped`, `reason: dirty`, with the files. The summary names the checkout
 2. **Base**: `git fetch origin <base>`, switch to `<base>`, `git merge --ff-only origin/<base>`. A base with local commits is reported (`diverged`), never forced
-3. **Worktrees**: each `--worktree` is removed with `git worktree remove` (no `--force`), only when it is a linked worktree of this repository under `worktrees.root`. A dirty or foreign worktree is kept and reported
+3. **Worktrees**: each `--worktree` is removed through the shared removal of `worktree-setup.mjs` (its links and the lock of the worktree setup first, then `git worktree remove`, no `--force`), only when it is a linked worktree of this repository under `worktrees.root`. A dirty or foreign worktree, or one that the user locked, is kept and reported
 4. **Branch**: the local task branch is deleted with `git branch -D` only when `gh pr view` reports its pull request `MERGED` with that head branch, its local tip is the pull request head commit or an ancestor of it (local commits that never reached the pull request keep the branch), and the branch is not checked out in another worktree. Never `git branch --merged`, which misses squash merges
 5. **Rebase**: each `--rebase` branch is rebased with `git rebase origin/<base> <branch>`. A conflict is aborted (`conflict`) and reported. esp-ship reruns that unit's gates when its pull request opens (base sync)
 

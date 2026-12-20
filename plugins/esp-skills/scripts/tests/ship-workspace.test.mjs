@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -369,5 +370,135 @@ describe("ship.mjs workspace", () => {
     assert.equal(r.code, 2);
     assert.match(r.stderr, /not a valid branch name/);
     assert.equal(state().branch, null);
+  });
+});
+
+describe("worktree setup", () => {
+  const projectConfig = (setup) => {
+    mkdirSync(join(repo, ".esp-skills"), { recursive: true });
+    writeFileSync(
+      join(repo, ".esp-skills", "config.json"),
+      JSON.stringify({ worktrees: { setup } })
+    );
+  };
+  const withAssets = (setup) => {
+    mkdirSync(join(repo, "assets"));
+    writeFileSync(join(repo, "assets", "a.bin"), "shared\n");
+    writeFileSync(
+      join(repo, ".git", "info", "exclude"),
+      ".esp-skills/\nassets/\n"
+    );
+    projectConfig(setup);
+  };
+  /** A command that succeeds only once `marker` exists. */
+  const needs = (marker) => {
+    const file = join(tmp, "needs.cjs");
+    writeFileSync(
+      file,
+      `process.exit(require("node:fs").existsSync(${JSON.stringify(marker)}) ? 0 : 1);`
+    );
+    return `node "${file}"`;
+  };
+
+  test("a new worktree is set up before the builder starts", () => {
+    withAssets({ link: ["assets"] });
+    init("--worktree");
+    // The run keeps the config it froze at init.
+    projectConfig({ link: [] });
+    const out = workspace("--branch", "feature/oauth");
+    assert.equal(out.action, "worktree");
+    assert.equal(out.setup.status, "done");
+    assert.deepEqual(out.setup.linked, ["assets"]);
+    assert.ok(lstatSync(join(out.worktree, "assets")).isSymbolicLink());
+    assert.equal(
+      readFileSync(join(out.worktree, "assets", "a.bin"), "utf8"),
+      "shared\n"
+    );
+    assert.equal(state().workspace.setup.status, "done");
+    const again = workspace();
+    assert.equal(again.action, "use");
+    assert.equal(again.setup.status, "done");
+  });
+
+  test("a failed setup fails the branch phase and the next call continues", () => {
+    const marker = join(tmp, "ready");
+    withAssets({ link: ["assets"], run: [needs(marker)] });
+    init("--worktree");
+    const failed = ship("workspace", "--branch", "feature/oauth");
+    assert.equal(failed.code, 1);
+    assert.match(failed.stderr, /Worktree setup failed at .*needs\.cjs/);
+    const s = state();
+    assert.equal(s.branch, "feature/oauth");
+    assert.ok(existsSync(s.worktree));
+    assert.equal(s.workspace.setup.status, "failed");
+    assert.ok(s.workspace.setup.error.length > 0);
+
+    assert.equal(ship("workspace").code, 1, "still failing");
+    writeFileSync(marker, "");
+    const out = workspace();
+    assert.equal(out.action, "use");
+    assert.equal(out.setup.status, "done");
+    assert.equal(state().workspace.setup.status, "done");
+    assert.equal(
+      readFileSync(join(s.worktree, "assets", "a.bin"), "utf8"),
+      "shared\n"
+    );
+  });
+
+  test("the error keeps the end of the output, and names the files", () => {
+    const file = join(tmp, "long.cjs");
+    writeFileSync(
+      file,
+      `for (let i = 0; i < 300; i++) console.log("progress line " + i);
+console.log("THE REAL ERROR");
+process.exit(3);`
+    );
+    withAssets({ link: ["assets"], run: [`node "${file}"`] });
+    init("--worktree");
+    const failed = ship("workspace", "--branch", "feature/oauth");
+    assert.equal(failed.code, 1);
+    const { error, log } = state().workspace.setup;
+    assert.ok(error.length <= 500);
+    for (const text of [failed.stderr, error]) {
+      assert.match(text, /long\.cjs"` failed \(exit code 3\)/);
+      assert.match(text, /THE REAL ERROR/);
+      assert.ok(!text.includes("progress line 98\n"));
+    }
+    assert.match(readFileSync(log, "utf8"), /progress line 98\r?\n/);
+    assert.ok(failed.stderr.includes(log));
+    // The setup reads the frozen config, and git alone must not remove it.
+    assert.ok(failed.stderr.includes(state().config_snapshot));
+    assert.match(failed.stderr, /worktree-setup\.mjs" --remove/);
+  });
+
+  test("a repository without a setup behaves as before", () => {
+    init("--worktree");
+    const out = workspace("--branch", "feature/oauth");
+    assert.equal(out.setup.status, "done");
+    assert.deepEqual(out.setup.linked, []);
+    assert.equal(out.setup.commands, 0);
+  });
+
+  test("the explicit worktree command sets up too, and retries", () => {
+    const marker = join(tmp, "ready");
+    withAssets({ link: ["assets"], run: [needs(marker)] });
+    init();
+    const failed = ship("worktree", "--branch", "feature/x");
+    assert.equal(failed.code, 1);
+    assert.match(failed.stderr, /Worktree setup failed/);
+    writeFileSync(marker, "");
+    const out = ship("worktree", "--branch", "feature/x");
+    assert.equal(out.code, 0, out.stderr);
+    assert.equal(out.json().setup.status, "done");
+    assert.equal(out.json().created, false);
+  });
+
+  test("checkout and existing-branch workspaces get no setup", () => {
+    withAssets({ link: ["assets"] });
+    init();
+    const out = workspace("--branch", "feature/plain");
+    assert.equal(out.kind, "checkout");
+    assert.equal(out.setup, undefined);
+    assert.equal(state().workspace.setup, undefined);
   });
 });

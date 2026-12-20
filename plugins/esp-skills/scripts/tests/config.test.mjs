@@ -671,6 +671,76 @@ describe("invalid config", () => {
     );
   });
 
+  test("worktrees.setup defaults are empty and a project setup is merged over them", () => {
+    const defaults = readJson(DEFAULTS_PATH);
+    assert.deepEqual(defaults.worktrees.setup, {
+      link: [],
+      run: [],
+      timeout_minutes: 15
+    });
+    writeJson(join(project, ".esp-skills", "config.json"), {
+      worktrees: { setup: { link: ["node_modules", ".env"], run: ["pnpm i"] } }
+    });
+    const result = cli("get", "worktrees.setup");
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(result.json(), {
+      link: ["node_modules", ".env"],
+      run: ["pnpm i"],
+      timeout_minutes: 15
+    });
+  });
+
+  test("worktrees.setup.link refuses absolute and escaping paths with the key and reason", () => {
+    const bad = [
+      "../other",
+      "a/../../b",
+      "a/..",
+      "..",
+      "/etc",
+      "C:/x",
+      "c:\\x",
+      "\\\\srv\\share",
+      "a\\b"
+    ];
+    for (const path of bad) {
+      writeJson(join(home, "config.json"), {
+        worktrees: { setup: { link: [path] } }
+      });
+      const result = cli("validate");
+      assert.equal(result.code, 1, path);
+      assert.match(
+        result.stderr,
+        /worktrees\.setup\.link\[0\]: expected a path relative/,
+        path
+      );
+      assert.match(result.stderr, /stays inside it/, path);
+    }
+    for (const path of [
+      "node_modules",
+      ".env",
+      "a/b/c",
+      "..foo",
+      "a/..b/c",
+      "./x"
+    ]) {
+      writeJson(join(home, "config.json"), {
+        worktrees: { setup: { link: [path] } }
+      });
+      const result = cli("validate");
+      assert.equal(result.code, 0, `${path}: ${result.stderr}`);
+    }
+  });
+
+  test("worktrees.setup rejects a bad timeout and unknown keys", () => {
+    writeJson(join(home, "config.json"), {
+      worktrees: { setup: { timeout_minutes: 0, cmd: [] } }
+    });
+    const result = cli("validate");
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /worktrees\.setup\.timeout_minutes/);
+    assert.match(result.stderr, /worktrees\.setup\.cmd: is not a known key/);
+  });
+
   test("malformed JSON fails loudly", () => {
     mkdirSync(home, { recursive: true });
     writeFileSync(join(home, "config.json"), "{ not json");

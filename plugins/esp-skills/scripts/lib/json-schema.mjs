@@ -150,7 +150,7 @@ function validateNode(schema, value, path, root, errors, ctx) {
     if (schema.pattern && !new RegExp(schema.pattern, "u").test(value)) {
       errors.push({
         path,
-        message: `expected a string matching ${schema.pattern}, got ${describeValue(value)}`
+        message: `${schema["x-reason"] ?? `expected a string matching ${schema.pattern}`}, got ${describeValue(value)}`
       });
     }
     if (
