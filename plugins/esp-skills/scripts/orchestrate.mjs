@@ -13,17 +13,33 @@
 // interrupted run rebuilds what to do from disk.
 //
 // The logic lives in lib/orchestrate/: state (orchestrate.json, graph.json,
-// init, show), graph (validation, order, repositories, intake), next (the
-// single next action, its payload and the outcome) and units (the unit, wait,
-// approval, housekeeping and resume transitions).
+// init, show), graph (validation, order, repositories, intake), epic (the
+// graph of an epic index and the state of its milestones), schedule (which
+// units may run together, and the workers they need), next (the single next
+// action, its payload and the outcome), units (the unit, wait, approval,
+// housekeeping and resume transitions), queue (what the units raise outside
+// their own work, in queue.jsonl and ask-orchestrator.md), decide (the
+// autonomy level, and where an answer of the owner goes) and recover (what a
+// child that ended means for its unit, and the next step).
 //
 // Every command prints JSON to stdout. Exit codes: 0 ok, 1 failure or invalid
 // state, 2 usage.
 
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { requireKnownOption } from "./lib/cli-options.mjs";
+import { cmdBrief, cmdOutcome } from "./lib/orchestrate/brief.mjs";
+import { cmdAnswer, cmdDecide } from "./lib/orchestrate/decide.mjs";
+import { cmdIntakeEpic } from "./lib/orchestrate/epic.mjs";
 import { cmdIntake } from "./lib/orchestrate/graph.mjs";
 import { cmdNext } from "./lib/orchestrate/next.mjs";
+import { cmdQueue } from "./lib/orchestrate/queue.mjs";
+import {
+  cmdRecord,
+  cmdUnitGraph,
+  GRAPH_COMMANDS
+} from "./lib/orchestrate/recover.mjs";
+import { cmdPool, cmdSchedule } from "./lib/orchestrate/schedule.mjs";
 import {
   cmdInit,
   cmdShow,
@@ -32,7 +48,6 @@ import {
 import {
   cmdApprove,
   cmdHousekeep,
-  cmdOutcome,
   cmdResume,
   cmdUnit,
   cmdWait
@@ -55,8 +70,30 @@ Commands:
                        whose origin matches): { units, order, unresolved, decisions }. --record
                        writes graph.json, sets every unit pending, moves the run to approve (run
                        with -i off) and logs one decision per sizing choice and per non-auto
-                       merge policy. An invalid graph exits 1 with every error and writes nothing
+                       merge policy. An invalid graph exits 1 with every error and writes nothing.
+                       With --epic <index> instead, build the graph from the milestones checklist
+                       of an epic, with no model: one ship unit per row with a plan, one gate per
+                       row without, the dependencies of (needs ...), the branch and files of each
+                       plan, the mode and exclusive resources of ## Parallel Work, and the state of
+                       each unit from GitHub and its run directory (<runs.root>/<epic>-<NN>):
+                       merged, open-pr, resumable or not-started, and opened or closed for a gate.
+                       Prints { mode, units, order, next, warnings }. Needs no run directory, and
+                       writes only with --record. An unreadable row exits 1 with its line
   approve              Record the approval of the graph and the master plan: phase run
+  schedule             What may start now and why the rest waits, for the units an orchestrator
+                       session runs. Reads only: { start, running, held, waiting, gates,
+                       stopped }, in checklist order, with the ready fix and investigate units
+                       first. A held unit has every dependency landed and a reason: decision
+                       (an ask-and-wait item of the queue blocks it), files (a shared file, or
+                       a missing **Files** list), resource, sequential, limit (max_parallel
+                       children) or usage-limit. A waiting unit names what it needs. gates:
+                       closed, waiting for the owner
+  pool                 The workers a graph needs: min(max_parallel, peak) + pool_spare, where
+                       the peak is the most ship units that may run together. Prints the units
+                       behind the peak, why it is below max_parallel (reason), the units a
+                       missing **Files** list keeps from overlapping (missing_files) and the
+                       independent pairs that share a file or a resource (apart). Reads the
+                       graph of --run-dir, or of --epic <index> before any run. Writes nothing
   next                 What to run now, exactly one action, read from the files only:
                        intake (no graph), checkpoint (approve-plan with -i plan or all,
                        before-unit with -i all, unresolved-repo), housekeep (a merged unit
@@ -73,10 +110,25 @@ Commands:
                        last unit left, else as a subagent
   unit <cmd> <id>      Unit transitions: start [--mode subagent|inline] (pending and ready,
                        or resumable, -> running), done --status merged|done [--pr <url>]
-                       [--merge-commit <sha>] (running -> merged or done), failed --reason
+                       [--merge-commit <sha>] (running -> merged or done; refused in a graph of
+                       session units, which record lands), failed --reason
                        <text> [--status failed|halted] and blocked --reason <text>
                        [--question <text>] (-> awaiting-human). A stopped unit blocks its
-                       dependents
+                       dependents. For the units of an orchestrator session: add --kind
+                       fix|investigate --brief <text> [--title <text>] [--blocks <id>]
+                       [--files <path>] [--branch <name>] [--repo <owner/name>] puts a unit in
+                       the running graph (the blocked units wait for it, and the stopped ones go
+                       again after it; a fix gets their files by default), and retry [--by owner]
+                       sends a stopped unit again once its cause is gone
+  record               What the child of a running unit came to (--unit <id>), from its report
+                       (reports/<id>.json) and the ship.json of its run. A merged unit is checked
+                       with gh pr view, and refused while its pull request is open. Otherwise
+                       names the case and its first response: { case, status, response,
+                       recoveries, dependents }, with response.action resume, fix, investigate,
+                       decide, ask-owner, wait or critical-stop. --case names what the files do
+                       not show, or corrects it. Past orchestrate.max_recoveries the case is
+                       repeated-failure, and the unit waits for the owner, or is stuck when the
+                       autonomy level asks nobody
   wait <cmd> <id>      Wait of a check or await-pr unit: start (pending and ready -> waiting,
                        prints the wait-for.mjs arguments) or record --result <json|file>
                        (the wait-for.mjs output: a check ends done, an await-pr keeps the
@@ -85,15 +137,45 @@ Commands:
   housekeep            Record the housekeep.mjs result of a merged unit (--unit <id>
                        --result <json|file>): the unit is housekept, the dirty checkout and
                        the rebased branches are recorded
+  queue <cmd> [<id>]   What the units raise outside their own work, in queue.jsonl, with
+                       ask-orchestrator.md regenerated on each change: add (--unit <id> --kind
+                       <kind> --title <text>: a new AO-<n>, or an update when the unit raised the
+                       same title before; a resolved one opens again), list [--status <status>]
+                       [--unit <id>] (waiting for the owner, then open, deferred and resolved),
+                       resolve <id> --by <who> --option <letter> and/or --answer <text>, and
+                       defer <id> --reason <text> [--by <who>]
+  decide               What to do with the choice of a queue item (--item <id> --importance
+                       <kind> [--default <letter>]), from orchestrate.autonomy and ask_on: apply
+                       (the item is resolved with the default), ask-and-apply (the default is
+                       applied and the item waits for the owner) or ask-and-wait (nothing is
+                       applied before the answer). An item of a gate unit is an owner-gate.
+                       Logs a decision
+  answer               Record the owner's answer (--item <id> --option <letter> and/or --answer
+                       <text>) and where to apply it: { where, units }, with note (a unit that is
+                       not running), message (running) or correction (already landed) for each
+                       unit the item touches, and none when the work already follows it. where
+                       is the one that needs the most work. Logs a decision
+  brief                The whole run in a short text (under 6,000 characters), for a session
+                       with no memory: settings, progress (finished units counted, not
+                       listed), running children, held and stopped units with their reasons,
+                       events not handled, questions waiting for the owner, open queue
+                       items, and the next allowed actions from the scheduler, the
+                       queue and the recoveries. Each list is cut at a limit and says
+                       how many were left out
   resume               Make running units resumable (--resume, same unit run directory),
                        restart the started waits with their state file, and send the units
-                       awaiting a human again; their blocked dependents become pending
-  outcome              Outcome of the run: merged, partial, awaiting-human, halted or failed
+                       awaiting a human again; their blocked dependents become pending. In
+                       a graph of session units only the waits restart, and check lists the
+                       running units: record --case died continues one whose child is gone
+  outcome              For a graph of session units: what landed, what did not and why, the
+                       decisions by risk, and the deferred and open items. Else the outcome of
+                       the run: merged, partial, awaiting-human, halted or failed
                        (running until every unit is terminal), one entry per unit, the dirty
                        checkouts, and the command that resumes the run
 
 Options:
-  --run-dir <path>          Run directory (required)
+  --run-dir <path>          Run directory (required, except by intake --epic without --record
+                            and pool --epic)
   --project-dir <path>      init: the repository the request starts from (default: the git root);
                             sibling directories are searched for the unit repositories
   --request <text>          init: the request
@@ -108,17 +190,59 @@ Options:
   --no-housekeeping         init: skip the git housekeeping after each merge
   --no-write-back           init: skip the write-back unit
   --graph <file>            intake: the task graph (JSON)
+  --epic <index>            The index of an epic (markdown), in place of --graph (intake) or of
+                            --run-dir (pool);
+                            --project-dir names its checkout (default: the repository of the index)
   --record                  intake: write graph.json and the decisions
   --mode <mode>             unit start: subagent or inline (default: the mode next resolved)
-  --status <status>         unit done: merged or done; unit failed: failed or halted
+  --status <status>         unit done: merged or done; unit failed: failed or halted; queue list:
+                            waiting, open, deferred or resolved
   --pr <url>                unit done: the pull request of the unit
   --merge-commit <sha>      unit done: the merge commit
-  --reason <text>           unit failed, unit blocked: why the unit stopped
+  --reason <text>           unit failed, unit blocked: why the unit stopped; queue defer: why
+                            the item can wait
   --question <text>         unit blocked: what the human has to answer
   --result <json|file>      wait record, housekeep: the JSON output of wait-for.mjs or
                             housekeep.mjs, inline or as a file (its last JSON line)
-  --unit <id>               housekeep: the merged unit
-  --help                    Show this help`;
+  --unit <id>               housekeep: the merged unit; queue add: the unit that raises the item,
+                            or orchestrator; queue list: only its items; record: the unit
+  --case <case>             record: paused, time-budget, conflict, verification, ci (fails on
+                            something the branch did not touch), decision, died, quiet,
+                            permission, usage-limit, critical (billing, an expired login, a missing
+                            secret) or failure
+  --until <time>            record: when the usage limit resets. Recording the same unit again
+                            replaces it
+  --kind <kind>             queue add: question, bug, conflict, failure, risk, research or idea;
+                            unit add: fix or investigate
+  --brief <text>            unit add: what the unit has to do or find out
+  --files <path>            unit add: a file it may change (repeatable, or comma-separated)
+  --branch <name>           unit add: the existing branch it works on
+  --repo <owner/name>       unit add: its repository (default: the one of the units it blocks)
+  --title <text>            queue add: the problem in one line; the same title is the same problem;
+                            unit add: the title of the unit
+  --detail <text>           queue add: what the title leaves out, in a few sentences
+  --blocks <id>             queue add, unit add: a unit that cannot continue without it
+                            (repeatable, or comma-separated). schedule holds the units of an
+                            item whose decision waits for the owner (ask-and-wait)
+  --evidence <path|url>     queue add: a file or a link that shows it (repeatable)
+  --choice <text>           queue add: an option to decide between (repeatable): a, b, c in order
+  --recommended <letter>    queue add: the recommended choice (required with --choice)
+  --default <letter>        queue add: the choice already applied while nobody answered; decide:
+                            the choice to apply (default: the recommended one)
+  --item <id>               decide, answer: the queue item (AO-<n>)
+  --importance <kind>       decide: routine; scope, product, irreversible or repeated-failure; or a
+                            case never decided on a default: owner-gate, critical-security,
+                            force-push (outside a task branch), branch-rule (a bypass) or
+                            owner-only (only the owner can do it)
+  --option <letter>         queue resolve, answer: the choice taken
+  --answer <text>           queue resolve, answer: the answer in words
+  --by <who>                queue resolve, queue defer: owner, orchestrator or a unit ID
+                            (queue defer default: orchestrator); unit retry: owner, required for
+                            a unit that used up its recoveries
+  --help                    Show this help
+
+Environment:
+  ESP_GH_CMD                JSON array replacing the gh command (tests)`;
 
 const BOOLEAN_FLAGS = new Set([
   "record",
@@ -126,6 +250,48 @@ const BOOLEAN_FLAGS = new Set([
   "no-housekeeping",
   "no-write-back",
   "help"
+]);
+
+/** Options that may be repeated: their value is always a list. */
+const LIST_FLAGS = new Set(["blocks", "choice", "evidence", "files"]);
+
+/** Every option a command or a module of lib/orchestrate/ reads. */
+const KNOWN_OPTIONS = new Set([
+  ...BOOLEAN_FLAGS,
+  ...LIST_FLAGS,
+  "answer",
+  "branch",
+  "brief",
+  "by",
+  "case",
+  "default",
+  "detail",
+  "epic",
+  "graph",
+  "importance",
+  "interactive",
+  "item",
+  "kind",
+  "max-parallel",
+  "max-rounds",
+  "merge-commit",
+  "merge-policy",
+  "mode",
+  "option",
+  "pr",
+  "project-dir",
+  "question",
+  "reason",
+  "recommended",
+  "repo",
+  "request",
+  "result",
+  "run-dir",
+  "status",
+  "title",
+  "unit",
+  "unit-mode",
+  "until"
 ]);
 
 export function parseArgs(argv) {
@@ -137,13 +303,15 @@ export function parseArgs(argv) {
     else if (arg.startsWith("--")) {
       const eq = arg.indexOf("=");
       const key = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
+      requireKnownOption(key, KNOWN_OPTIONS, OrchestrateError);
       if (BOOLEAN_FLAGS.has(key))
         options[key] = eq === -1 ? true : arg.slice(eq + 1) !== "false";
       else {
         const value = eq === -1 ? argv[++i] : arg.slice(eq + 1);
         if (value === undefined)
           throw new OrchestrateError(`--${key} requires a value`, 2);
-        options[key] = value;
+        if (LIST_FLAGS.has(key)) (options[key] ??= []).push(value);
+        else options[key] = value;
       }
     } else positional.push(arg);
   }
@@ -160,17 +328,40 @@ export function run(argv, env = process.env) {
     case "show":
       return { output: cmdShow(options) };
     case "intake":
-      return { output: cmdIntake(options, env) };
+      return {
+        output:
+          options.epic === undefined
+            ? cmdIntake(options, env)
+            : cmdIntakeEpic(options, env)
+      };
     case "approve":
       return { output: cmdApprove(options, env) };
+    case "schedule":
+      return { output: cmdSchedule(options, env) };
+    case "pool":
+      return { output: cmdPool(options, env) };
     case "next":
       return { output: cmdNext(options, env) };
     case "unit":
-      return { output: cmdUnit(args, options, env) };
+      return {
+        output: GRAPH_COMMANDS.includes(args[0])
+          ? cmdUnitGraph(args, options, env)
+          : cmdUnit(args, options, env)
+      };
+    case "record":
+      return { output: cmdRecord(options, env) };
     case "wait":
       return { output: cmdWait(args, options, env) };
     case "housekeep":
       return { output: cmdHousekeep(options, env) };
+    case "queue":
+      return { output: cmdQueue(args, options, env) };
+    case "decide":
+      return { output: cmdDecide(options, env) };
+    case "answer":
+      return { output: cmdAnswer(options, env) };
+    case "brief":
+      return { output: cmdBrief(options, env) };
     case "resume":
       return { output: cmdResume(options, env) };
     case "outcome":

@@ -4,8 +4,15 @@
 // A unit is one node of the graph: `build` (a change shipped as a new pull
 // request), `adopt` (an open pull request taken over), `await-pr` (a pull
 // request waited for, then adopted) or `check` (a command polled until it
-// succeeds). validateGraph returns every error at once, so intake can report
-// them together and write nothing.
+// succeeds). An orchestrator session also runs `ship` (one esp-ship run: a
+// milestone of an epic, or a request that fits one pull request), `plan` (an
+// esp-epic run), `fix` and `investigate` units, and waits on a `gate` only
+// the owner opens. validateGraph returns every error at once, so intake can
+// report them together and write nothing.
+//
+// The graph of an epic (see epic.mjs) also holds `epic` (its index) and
+// `mode`: `sequential` runs one unit at a time in graph order, `auto` lets
+// independent units overlap. A graph without a mode is `auto`.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
@@ -29,9 +36,16 @@ import {
   writeGraph
 } from "./state.mjs";
 
-export const UNIT_KINDS = ["build", "adopt", "await-pr", "check"];
-/** Kinds that run through esp-ship and so need a repository. */
+/** Kinds the `next`, `unit` and `wait` commands run. */
+export const ENGINE_KINDS = ["build", "adopt", "await-pr", "check"];
+/** Kinds only an orchestrator session runs. */
+export const SESSION_KINDS = ["ship", "plan", "fix", "investigate", "gate"];
+export const UNIT_KINDS = [...ENGINE_KINDS, ...SESSION_KINDS];
+/** Engine kinds that run through esp-ship and so need a repository. */
 export const PR_KINDS = ["build", "adopt", "await-pr"];
+/** Every kind that can merge a pull request and so needs a repository. */
+export const REPO_KINDS = [...PR_KINDS, "ship", "plan", "fix"];
+export const GRAPH_MODES = ["sequential", "auto"];
 export const UNIT_ROLES = ["code", "write-back"];
 export const PLAN_SOURCES = ["master", "self"];
 export const SETTING_KEYS = [
@@ -143,7 +157,33 @@ function checkKindFields(unit, where, fail) {
       if (unit.cwd !== undefined && unit.cwd !== null && !isText(unit.cwd))
         fail(`${where}.cwd: expected a directory or null`);
       break;
+    case "ship":
+      if (!isText(unit.brief) && !isText(unit.plan_path))
+        fail(`${where}: a ship unit needs a brief or a plan_path`);
+      break;
+    case "plan":
+    case "fix":
+    case "investigate":
+      if (!isText(unit.brief))
+        fail(`${where}: a unit of kind ${unit.kind} needs a brief`);
+      break;
   }
+  if (!SESSION_KINDS.includes(unit.kind)) return;
+  for (const key of ["files", "resources"]) {
+    const list = unit[key];
+    if (
+      list !== undefined &&
+      list !== null &&
+      !(Array.isArray(list) && list.every(isText))
+    )
+      fail(`${where}.${key}: expected a list of strings`);
+  }
+  if (
+    unit.run_dir !== undefined &&
+    unit.run_dir !== null &&
+    !isText(unit.run_dir)
+  )
+    fail(`${where}.run_dir: expected a path or null`);
 }
 
 /** Every cycle of the dependency edges, each as a list of IDs (first repeated last). */
@@ -187,6 +227,10 @@ export function validateGraph(graph) {
   if (!isObject(graph)) return ["graph: expected an object with a units list"];
   if (graph.graph_format !== undefined && graph.graph_format !== 1)
     fail(`graph_format: expected 1, got ${show(graph.graph_format)}`);
+  if (graph.mode !== undefined && !GRAPH_MODES.includes(graph.mode))
+    fail(
+      `mode: expected one of ${GRAPH_MODES.join(", ")}, got ${show(graph.mode)}`
+    );
   if (!Array.isArray(graph.units) || graph.units.length === 0)
     return [...errors, "units: expected a non-empty list"];
   const ids = new Set();
@@ -211,7 +255,7 @@ export function validateGraph(graph) {
       fail(
         `${where}.kind: expected one of ${UNIT_KINDS.join(", ")}, got ${show(unit.kind)}`
       );
-    const needsRepo = PR_KINDS.includes(unit.kind);
+    const needsRepo = REPO_KINDS.includes(unit.kind);
     if (unit.repo === undefined || unit.repo === null) {
       if (needsRepo) fail(`${where}.repo: required (owner/name)`);
     } else if (typeof unit.repo !== "string" || !REPO_PATTERN.test(unit.repo))
@@ -296,13 +340,33 @@ export function topoOrder(graph) {
   return order;
 }
 
+/**
+ * The unit the run comes to next, or null when every unit landed. `landed`
+ * says whether a unit ID is merged, done or an opened gate. In sequential
+ * mode it is the first unit left, a closed gate included; in auto mode, the
+ * first unit with every dependency landed, and a closed gate only when nothing
+ * else is ready.
+ */
+export function nextUnit(graph, landed) {
+  const byId = new Map(graph.units.map((u) => [u.id, u]));
+  const left = topoOrder(graph)
+    .filter((id) => !landed(id))
+    .map((id) => byId.get(id));
+  if (graph.mode === "sequential") return left[0] ?? null;
+  const ready = left.filter((u) => (u.depends_on ?? []).every(landed));
+  return ready.find((u) => u.kind !== "gate") ?? ready[0] ?? null;
+}
+
 // ---------------------------------------------------------------------------
 // Defaults
 // ---------------------------------------------------------------------------
 
 /**
  * The canonical form of a valid unit, in the graph.json field order, with
- * the run defaults (merge policy, max rounds) filling its settings.
+ * the run defaults (merge policy, max rounds) filling its settings. A session
+ * unit also gets `files` (null: unknown, so it overlaps with nothing),
+ * `files_missing` (the tasks of its plan with no file list), `resources` (the
+ * exclusive ones it uses) and `run_dir` (its fixed run directory, or null).
  */
 export function normalizeUnit(unit, { runDir, mergePolicy, maxRounds }) {
   const build = unit.kind === "build";
@@ -335,7 +399,15 @@ export function normalizeUnit(unit, { runDir, mergePolicy, maxRounds }) {
     pr: unit.pr ?? null,
     match: unit.match ?? null,
     command: unit.command ?? null,
-    cwd: unit.cwd ?? null
+    cwd: unit.cwd ?? null,
+    ...(SESSION_KINDS.includes(unit.kind)
+      ? {
+          files: unit.files ?? null,
+          files_missing: unit.files_missing ?? [],
+          resources: unit.resources ?? [],
+          run_dir: unit.run_dir ?? null
+        }
+      : {})
   };
 }
 
@@ -352,7 +424,7 @@ export function repoOfRemote(url) {
   return m ? m[1] : null;
 }
 
-function originOf(dir) {
+export function originOf(dir) {
   const r = spawnSync("git", ["-C", dir, "remote", "get-url", "origin"], {
     encoding: "utf8",
     windowsHide: true
@@ -480,7 +552,7 @@ function intakeDecisions(units) {
         refs: [unit.id]
       });
     }
-    if (unit.settings.merge !== "auto" && PR_KINDS.includes(unit.kind))
+    if (unit.settings.merge !== "auto" && REPO_KINDS.includes(unit.kind))
       out.push({
         phase: "intake",
         source: "agent",
@@ -492,6 +564,40 @@ function intakeDecisions(units) {
       });
   }
   return out;
+}
+
+/** Refuse to record a graph over units this run started. */
+function requireUnstarted(state) {
+  const started = Object.entries(state.units)
+    .filter(([, u]) => u.status !== "pending" && !u.at_intake)
+    .map(([id]) => id);
+  if (started.length > 0)
+    throw new OrchestrateError(
+      `The graph is already running (units ${started.join(", ")}): intake records a graph only before any unit starts`
+    );
+}
+
+/**
+ * Write graph.json and one entry per unit (`entries`: the fields of a unit
+ * that is not a fresh pending one), and move the run to approve, or run with
+ * -i off. Returns { graph_path, phase }.
+ */
+export function recordGraph(dir, graph, { entries = {}, env } = {}) {
+  requireUnstarted(readState(dir));
+  const path = writeGraph(dir, graph);
+  const { phase } = updateState(
+    dir,
+    (s) => {
+      s.units = Object.fromEntries(
+        graph.units.map((u) => [u.id, { ...newUnitEntry(), ...entries[u.id] }])
+      );
+      s.graph_path = path;
+      s.phase = s.interactive === "off" ? "run" : "approve";
+      s.approved = false;
+    },
+    env
+  );
+  return { graph_path: path, phase };
 }
 
 /**
@@ -513,13 +619,7 @@ export function cmdIntake(options, env = process.env) {
     throw new OrchestrateError(
       `Invalid graph ${file} (${errors.length} error${errors.length === 1 ? "" : "s"}):\n  ${errors.join("\n  ")}`
     );
-  const started = Object.entries(state.units)
-    .filter(([, u]) => u.status !== "pending")
-    .map(([id]) => id);
-  if (options.record && started.length > 0)
-    throw new OrchestrateError(
-      `The graph is already running (units ${started.join(", ")}): intake records a graph only before any unit starts`
-    );
+  if (options.record) requireUnstarted(state);
   const normalized = input.units.map((unit) =>
     normalizeUnit(unit, {
       runDir: dir,
@@ -534,7 +634,6 @@ export function cmdIntake(options, env = process.env) {
   );
   const units = resolved.units.map(({ repo_source, ...unit }) => unit);
   const order = topoOrder({ units });
-  const phase = state.interactive === "off" ? "run" : "approve";
   const summary = resolved.units.map((u) => ({
     id: u.id,
     kind: u.kind,
@@ -543,7 +642,7 @@ export function cmdIntake(options, env = process.env) {
     repo_source: u.repo_source,
     depends_on: u.depends_on,
     plan: u.plan,
-    merge: PR_KINDS.includes(u.kind) ? u.settings.merge : null
+    merge: REPO_KINDS.includes(u.kind) ? u.settings.merge : null
   }));
   const decisions = intakeDecisions(units);
   if (!options.record)
@@ -554,22 +653,15 @@ export function cmdIntake(options, env = process.env) {
       unresolved: resolved.unresolved,
       decisions: decisions.map((d) => d.decision)
     };
-  const path = writeGraph(dir, { units });
-  updateState(
+  const recorded = recordGraph(
     dir,
-    (s) => {
-      s.units = Object.fromEntries(units.map((u) => [u.id, newUnitEntry()]));
-      s.graph_path = path;
-      s.phase = phase;
-      s.approved = false;
-    },
-    env
+    input.mode ? { mode: input.mode, units } : { units },
+    { env }
   );
   const logged = decisions.map((d) => appendDecision(dir, d, env));
   return {
     recorded: true,
-    graph_path: path,
-    phase,
+    ...recorded,
     units: summary,
     order,
     unresolved: resolved.unresolved,

@@ -223,7 +223,7 @@ describe("parsePlan", () => {
     ],
     [
       "bad complexity",
-      (t) => t.replace("**Complexity**: low", "**Complexity**: trivial"),
+      (t) => t.replace("**Complexity**: low", "**Complexity**: extreme"),
       /complexity must be one of/
     ],
     [
@@ -651,6 +651,36 @@ Rebuild the stats.
       ]
     );
     assert.match(draft.markdown, /## Source Document\n\n`\/r\/01_stats\.md`/);
+  });
+
+  test("an XS task imports as trivial and the tier validates", () => {
+    const text = `# Backlog
+
+- [ ] T1: Rename the flag
+- [ ] T2: Add the table
+
+#### T1: Rename the flag
+
+**Effort**: XS
+
+**Requirements**:
+
+- Rename it
+
+#### T2: Add the table
+
+**Complexity**: trivial
+
+**Requirements**:
+
+- Add it
+`;
+    const draft = importTaskList(text, { source: "/r/b.md" });
+    const { plan } = parsePlan(draft.markdown);
+    assert.deepEqual(
+      plan.milestones.map((m) => m.complexity),
+      ["trivial", "trivial"]
+    );
   });
 
   test("Tasks and Requirements of one package are combined", () => {

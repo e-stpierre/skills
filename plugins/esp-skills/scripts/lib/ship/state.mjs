@@ -9,7 +9,7 @@
 // (see milestones.mjs).
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   ConfigError,
@@ -18,6 +18,7 @@ import {
   loadConfig
 } from "../../config.mjs";
 import { withLock } from "../lock.mjs";
+import { replaceFile } from "../replace-file.mjs";
 import { now } from "../../runs.mjs";
 
 export class ShipError extends Error {
@@ -84,7 +85,7 @@ export const INTERACTIVE_MODES = ["off", "plan", "all"];
 /** Claude Code model aliases of --model. */
 export const MODEL_ALIASES = new Set(["opus", "sonnet", "haiku", "fable"]);
 /** Model tiers of --model, resolved through defaults.models.builder.<tier>. */
-export const MODEL_TIERS = new Set(["low", "medium", "high"]);
+export const MODEL_TIERS = new Set(["trivial", "low", "medium", "high"]);
 /**
  * A harness model name (a Codex model id such as gpt-5.5-codex, or a full
  * Claude model id): letters, digits, `.`, `-`, `_`, `/` and `:`, starting with
@@ -138,9 +139,7 @@ export function readJson(path) {
 }
 
 export function writeJson(path, data) {
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, "utf8");
-  renameSync(tmp, path);
+  replaceFile(path, `${JSON.stringify(data, null, 2)}\n`);
 }
 
 export function runDirOf(options) {
@@ -235,7 +234,6 @@ export function freezeConfig(
  */
 export function shipSettings(config, track = "orchestrated") {
   const ship = config?.ship ?? {};
-  const inline = track === "inline";
   return {
     phases: ship.phases ?? TRACK_PHASES[track],
     internal_review_rounds: ship.internal_review_rounds ?? 2,
@@ -243,8 +241,8 @@ export function shipSettings(config, track = "orchestrated") {
     halt_on: ship.halt_on ?? HALT_KEYS,
     max_files_changed: ship.inline?.max_files_changed ?? 10,
     escalate: ship.inline?.escalate ?? true,
-    max_wall_minutes:
-      ship.budgets?.[track]?.max_wall_minutes ?? (inline ? 60 : 240),
+    // null sets no wall time limit.
+    max_wall_minutes: ship.budgets?.[track]?.max_wall_minutes ?? null,
     max_milestones: ship.budgets?.orchestrated?.max_milestones ?? 12,
     max_retries_per_milestone: ship.max_retries_per_milestone ?? 2,
     // auto|on|off: `milestone init` resolves auto from the plan batches.

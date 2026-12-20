@@ -34,6 +34,7 @@ import {
   loadConfig
 } from "./config.mjs";
 import { classifyChecks, fetchChecks } from "./lib/checks.mjs";
+import { requireKnownOption } from "./lib/cli-options.mjs";
 import { appendDecision } from "./runs.mjs";
 import { prArgument, repoFromUrl } from "./wait-for-review.mjs";
 
@@ -1219,6 +1220,18 @@ Environment:
 
 const BOOLEAN_OPTIONS = new Set(["wait", "dry-run", "help"]);
 
+/** Every option a command reads. */
+const KNOWN_OPTIONS = new Set([
+  ...BOOLEAN_OPTIONS,
+  "checks",
+  "halt",
+  "method",
+  "poll-seconds",
+  "project-dir",
+  "run-dir",
+  "wait-minutes"
+]);
+
 export function parseArgs(argv) {
   const options = {};
   const positional = [];
@@ -1228,6 +1241,7 @@ export function parseArgs(argv) {
     else if (arg.startsWith("--")) {
       const eq = arg.indexOf("=");
       const key = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
+      requireKnownOption(key, KNOWN_OPTIONS, MergeError);
       if (BOOLEAN_OPTIONS.has(key) && eq === -1) {
         options[key] = true;
         continue;

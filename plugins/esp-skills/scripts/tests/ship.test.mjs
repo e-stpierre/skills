@@ -397,7 +397,7 @@ describe("init", () => {
     assert.equal(s.internal_review_rounds, 2);
     assert.deepEqual(s.pr_rounds, { max: 3, done: 0, commits: 0 });
     assert.equal(s.max_milestones, 12);
-    assert.equal(s.max_wall_minutes, 240);
+    assert.equal(s.max_wall_minutes, null);
     assert.equal(s.interactive, "off");
     assert.equal(s.use_worktree, false);
     assert.equal(s.config_snapshot, join(runDir, "config.snapshot.json"));
@@ -420,7 +420,7 @@ describe("init", () => {
     assert.equal(s.track, "inline");
     assert.equal(s.max_files_changed, 10);
     assert.equal(s.escalate, true);
-    assert.equal(s.max_wall_minutes, 60);
+    assert.equal(s.max_wall_minutes, null);
     assert.deepEqual(s.phases, [
       "context",
       "branch",
@@ -1321,8 +1321,8 @@ describe("helpers", () => {
   });
 
   test("shipSettings reads ship.*, then defaults", () => {
-    assert.equal(shipSettings({}, "inline").max_wall_minutes, 60);
-    assert.equal(shipSettings({}).max_wall_minutes, 240);
+    assert.equal(shipSettings({}, "inline").max_wall_minutes, null);
+    assert.equal(shipSettings({}).max_wall_minutes, null);
     assert.equal(shipSettings({}).parallel, "auto");
     assert.equal(shipSettings({}).max_parallel, 3);
     const config = {
@@ -1341,7 +1341,7 @@ describe("helpers", () => {
     assert.equal(settings.max_files_changed, 6);
     assert.equal(settings.escalate, false);
     assert.equal(shipSettings(config, "inline").max_wall_minutes, 30);
-    assert.equal(settings.max_wall_minutes, 240);
+    assert.equal(settings.max_wall_minutes, null);
     assert.equal(settings.max_retries_per_milestone, 1);
     assert.equal(settings.parallel, "on");
     assert.deepEqual(settings.gates, { lint: "x" });
@@ -1427,7 +1427,7 @@ describe("switch-track", () => {
     assert.equal(s.phase_status.branch, "done");
     assert.equal(s.phase_status.plan, "pending");
     assert.equal(s.phase_status.implement, undefined);
-    assert.equal(s.max_wall_minutes, 240);
+    assert.equal(s.max_wall_minutes, null);
     assert.equal(s.escalated_from.trigger, "files");
     assert.equal(s.track_history[0].phase_status.implement, "started");
     // The uncommitted work stays in the tree, with no stash.
@@ -2847,15 +2847,15 @@ describe("builder reuse", () => {
     finish("M1");
     const medium = reuse("M2", "--agent-id", "a1");
     assert.equal(medium.decision, "fresh");
-    assert.match(medium.reason, /needs opus, the builder runs sonnet/);
+    assert.match(medium.reason, /needs opus:medium, the builder runs sonnet/);
     run("M2", "a2");
     finish("M2");
     const high = reuse("M3", "--agent-id", "a2");
     assert.equal(high.decision, "fresh");
-    assert.match(high.reason, /needs opus:high, the builder runs opus$/);
+    assert.match(high.reason, /needs opus:high, the builder runs opus:medium$/);
     // --model pins every builder, so the models match again.
     assert.equal(
-      reuse("M3", "--agent-id", "a2", "--model", "opus").decision,
+      reuse("M3", "--agent-id", "a2", "--model", "medium").decision,
       "reuse"
     );
   });
@@ -3024,7 +3024,22 @@ describe("milestone models", () => {
       projectDir: undefined,
       env: { ESP_SKILLS_HOME: "/nonexistent-esp" }
     });
+    assert.deepEqual(resolveModels(config, "trivial").builder, {
+      model: "haiku"
+    });
     assert.deepEqual(resolveModels(config, "low").builder, { model: "sonnet" });
+    assert.deepEqual(resolveModels(config, "medium").builder, {
+      model: "opus",
+      effort: "medium"
+    });
+    // A frozen config without the trivial entry falls back to medium.
+    assert.deepEqual(
+      resolveModels(
+        { defaults: { models: { builder: { medium: { model: "opus" } } } } },
+        "trivial"
+      ).builder,
+      { model: "opus" }
+    );
     assert.deepEqual(resolveModels(config, "high").builder, {
       model: "opus",
       effort: "high"
