@@ -67,11 +67,19 @@ export function shipReport(shipDir) {
     status = ship.phase_status.merge === "done" ? "merged" : "done";
     summary = "The esp-ship run ended";
   }
-  return { status, summary: summary || `ship.json: ${status}`, pr: ship.pr ?? null };
+  return {
+    status,
+    summary: summary || `ship.json: ${status}`,
+    pr: ship.pr ?? null
+  };
 }
 
 function shipDirOf(runDir, unit, state) {
-  return state?.units?.[unit.id]?.run_dir ?? unit.run_dir ?? unitRunDir(runDir, unit.id);
+  return (
+    state?.units?.[unit.id]?.run_dir ??
+    unit.run_dir ??
+    unitRunDir(runDir, unit.id)
+  );
 }
 
 /**

@@ -67,12 +67,14 @@ function setup(units) {
   });
   writeGraph(dir, { units });
 }
-const report = (...args) =>
-  run(["report", "--run-dir", dir, ...args]).output;
+const report = (...args) => run(["report", "--run-dir", dir, ...args]).output;
 const file = (id) =>
   JSON.parse(readFileSync(join(dir, "reports", `${id}.json`), "utf8"));
 const brief = (id, attempt) =>
-  write(join(dir, "briefs", `${id}.md`), `# Brief: ${id}\n\nKind ship, attempt ${attempt}. Work.\n`);
+  write(
+    join(dir, "briefs", `${id}.md`),
+    `# Brief: ${id}\n\nKind ship, attempt ${attempt}. Work.\n`
+  );
 const ship = (id, data) => write(join(dir, "units", id, "ship.json"), data);
 
 beforeEach(() => {
@@ -86,7 +88,18 @@ describe("report", () => {
   test("writes the report of a child with its pull request", () => {
     setup([unit("01")]);
     brief("01", 1);
-    const out = report("--unit", "01", "--attempt", "1", "--status", "merged", "--summary", "All done", "--pr", PR);
+    const out = report(
+      "--unit",
+      "01",
+      "--attempt",
+      "1",
+      "--status",
+      "merged",
+      "--summary",
+      "All done",
+      "--pr",
+      PR
+    );
     assert.equal(out.recorded, true);
     const r = file("01");
     assert.deepEqual(
@@ -99,12 +112,41 @@ describe("report", () => {
     setup([unit("01")]);
     brief("01", 2);
     assert.throws(
-      () => report("--unit", "01", "--attempt", "1", "--status", "failed", "--summary", "old"),
+      () =>
+        report(
+          "--unit",
+          "01",
+          "--attempt",
+          "1",
+          "--status",
+          "failed",
+          "--summary",
+          "old"
+        ),
       /attempt 1 .*attempt 2 is the current/
     );
-    report("--unit", "01", "--attempt", "2", "--status", "paused", "--summary", "new");
+    report(
+      "--unit",
+      "01",
+      "--attempt",
+      "2",
+      "--status",
+      "paused",
+      "--summary",
+      "new"
+    );
     assert.throws(
-      () => report("--unit", "01", "--attempt", "1", "--status", "done", "--summary", "late"),
+      () =>
+        report(
+          "--unit",
+          "01",
+          "--attempt",
+          "1",
+          "--status",
+          "done",
+          "--summary",
+          "late"
+        ),
       /Refused/
     );
     assert.equal(file("01").status, "paused");
@@ -112,24 +154,72 @@ describe("report", () => {
 
   test("rejects a status the kind does not report, and a bad pull request", () => {
     setup([unit("01"), unit("02", "investigate")]);
-    assert.throws(() => report("--unit", "02", "--status", "merged", "--summary", "x"), /investigate unit reports/);
-    assert.throws(() => report("--unit", "01", "--status", "done", "--summary", "x", "--pr", "nope"), /Not a pull request/);
-    assert.throws(() => report("--unit", "01", "--status", "done"), /--summary/);
+    assert.throws(
+      () => report("--unit", "02", "--status", "merged", "--summary", "x"),
+      /investigate unit reports/
+    );
+    assert.throws(
+      () =>
+        report(
+          "--unit",
+          "01",
+          "--status",
+          "done",
+          "--summary",
+          "x",
+          "--pr",
+          "nope"
+        ),
+      /Not a pull request/
+    );
+    assert.throws(
+      () => report("--unit", "01", "--status", "done"),
+      /--summary/
+    );
   });
 
   test("an investigation reports the path of an existing result.md", () => {
     setup([unit("02", "investigate")]);
-    assert.throws(() => report("--unit", "02", "--status", "done", "--summary", "found"), /--result/);
+    assert.throws(
+      () => report("--unit", "02", "--status", "done", "--summary", "found"),
+      /--result/
+    );
     const result = join(dir, "units", "02", "result.md");
-    assert.throws(() => report("--unit", "02", "--status", "done", "--summary", "found", "--result", result), /does not exist/);
+    assert.throws(
+      () =>
+        report(
+          "--unit",
+          "02",
+          "--status",
+          "done",
+          "--summary",
+          "found",
+          "--result",
+          result
+        ),
+      /does not exist/
+    );
     write(result, "# Answer");
-    report("--unit", "02", "--status", "done", "--summary", "found", "--result", result);
+    report(
+      "--unit",
+      "02",
+      "--status",
+      "done",
+      "--summary",
+      "found",
+      "--result",
+      result
+    );
     assert.equal(file("02").result, result);
   });
 });
 
 describe("ship.json as the report", () => {
-  const ended = { phases: ["build", "merge"], phase_status: { build: "done", merge: "done" }, pr: PR };
+  const ended = {
+    phases: ["build", "merge"],
+    phase_status: { build: "done", merge: "done" },
+    pr: PR
+  };
 
   test("a ship run that ended gives the status without a report", () => {
     setup([unit("01")]);
@@ -142,9 +232,23 @@ describe("ship.json as the report", () => {
 
   test("a halted or stopped run gives its status and reason", () => {
     setup([unit("01"), unit("02")]);
-    ship("01", { phases: ["build"], phase_status: { build: "running" }, halt: { key: "budget", reason: "Out of time", at: "2026-01-01T00:00:00Z" } });
-    ship("02", { phases: ["build"], phase_status: {}, stop: { status: "awaiting-human", reason: "Which API?", at: "2026-01-01T00:00:00Z" } });
-    const [a, b] = readGraph(dir).units.map((u) => reportOf(dir, u, readState(dir)));
+    ship("01", {
+      phases: ["build"],
+      phase_status: { build: "running" },
+      halt: { key: "budget", reason: "Out of time", at: "2026-01-01T00:00:00Z" }
+    });
+    ship("02", {
+      phases: ["build"],
+      phase_status: {},
+      stop: {
+        status: "awaiting-human",
+        reason: "Which API?",
+        at: "2026-01-01T00:00:00Z"
+      }
+    });
+    const [a, b] = readGraph(dir).units.map((u) =>
+      reportOf(dir, u, readState(dir))
+    );
     assert.deepEqual([a.status, a.summary], ["halted", "Out of time"]);
     assert.deepEqual([b.status, b.summary], ["awaiting-human", "Which API?"]);
   });

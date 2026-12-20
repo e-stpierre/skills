@@ -121,7 +121,11 @@ export function start(options, env = process.env) {
     );
   const choice = launcherOf(configOf(state.config_snapshot), options);
   if (choice.launcher === "background")
-    return { ...startChild(options, env), launcher: "background", why: choice.why };
+    return {
+      ...startChild(options, env),
+      launcher: "background",
+      why: choice.why
+    };
   // startChild refuses a live background child; the pool must refuse it too,
   // or the unit runs twice.
   if (entry?.child?.launcher === BACKGROUND) {
@@ -133,7 +137,11 @@ export function start(options, env = process.env) {
   }
   const out = assignWorker(options, env);
   if (!out.fallback) return { ...out, why: choice.why };
-  return { ...fallBack(options, out.fallback, env), why: choice.why, lost: out.lost };
+  return {
+    ...fallBack(options, out.fallback, env),
+    why: choice.why,
+    lost: out.lost
+  };
 }
 
 /**
