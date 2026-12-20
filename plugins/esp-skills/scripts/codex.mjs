@@ -47,6 +47,7 @@ import {
   parseVersion,
   runProcess
 } from "./lib/codex.mjs";
+import { requireKnownOption } from "./lib/cli-options.mjs";
 import { CLASSES, DIMENSIONS, SEVERITIES, resolveTarget } from "./review.mjs";
 import { NOTES_MAX_LENGTH, appendDecision, appendNote } from "./runs.mjs";
 
@@ -774,6 +775,17 @@ Options:
 
 const BOOLEAN_FLAGS = new Set(["help", "detach", "no-smoke"]);
 
+/** Every option a command reads; a detached run gets the forwarded ones. */
+const KNOWN_OPTIONS = new Set([
+  ...BOOLEAN_FLAGS,
+  ...FORWARDED,
+  "interval-seconds",
+  "max-minutes",
+  "out",
+  "prompt",
+  "status-path"
+]);
+
 export function parseArgs(argv) {
   const options = {};
   const positional = [];
@@ -784,6 +796,7 @@ export function parseArgs(argv) {
     } else if (arg.startsWith("--")) {
       const eq = arg.indexOf("=");
       const key = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
+      requireKnownOption(key, KNOWN_OPTIONS, CodexError);
       let value;
       if (BOOLEAN_FLAGS.has(key)) value = true;
       else if (eq !== -1) value = arg.slice(eq + 1);

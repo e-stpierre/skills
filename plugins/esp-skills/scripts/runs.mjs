@@ -25,6 +25,7 @@ import {
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expandHome, loadConfig } from "./config.mjs";
+import { requireKnownOption } from "./lib/cli-options.mjs";
 import { parseFrontmatter } from "./lib/frontmatter.mjs";
 import { withLock } from "./lib/lock.mjs";
 import { RISK_ORDER, maxRisk } from "./lib/risk.mjs";
@@ -833,7 +834,36 @@ Options:
 const BOOLEAN_FLAGS = new Set(["all", "help", "show"]);
 const REPEATABLE = new Set(["root", "model", "budget", "status"]);
 
-export function parseArgs(argv) {
+/** Every option a command reads; the fields of run.json are options too. */
+const KNOWN_OPTIONS = new Set([
+  ...RUN_LAYOUT,
+  "append",
+  "body",
+  "budget",
+  "date",
+  "from",
+  "help",
+  "json",
+  "kind",
+  "last",
+  "limit",
+  "max-risk",
+  "milestone",
+  "model",
+  "project-dir",
+  "risk",
+  "root",
+  "run-dir",
+  "show",
+  "since",
+  "status",
+  "summary",
+  "type",
+  "until"
+]);
+
+/** Parse a command line. `known` is the option list of the calling script. */
+export function parseArgs(argv, known = KNOWN_OPTIONS) {
   const options = {};
   const positional = [];
   for (let i = 0; i < argv.length; i++) {
@@ -843,6 +873,7 @@ export function parseArgs(argv) {
     } else if (arg.startsWith("--")) {
       const eq = arg.indexOf("=");
       const key = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
+      requireKnownOption(key, known, RunsError);
       let value;
       if (BOOLEAN_FLAGS.has(key)) value = true;
       else if (eq !== -1) value = arg.slice(eq + 1);
@@ -861,7 +892,27 @@ export function parseArgs(argv) {
   return { command: positional[0], args: positional.slice(1), options };
 }
 
+const COMMANDS = new Set([
+  "create",
+  "get",
+  "update",
+  "decision",
+  "plan",
+  "notes",
+  "index",
+  "pr-material",
+  "pr-check",
+  "check"
+]);
+
+const unknownCommand = (command) =>
+  new RunsError(`Unknown command: ${command}\n\n${USAGE}`, 2);
+
 export function run(argv, env = process.env) {
+  // A command that does not exist is named before its options are judged.
+  const [first] = argv;
+  if (first && !first.startsWith("-") && !COMMANDS.has(first))
+    throw unknownCommand(first);
   const { command, args, options } = parseArgs(argv);
   if (options.help || !command)
     return { output: USAGE, exitCode: command ? 0 : 2 };
@@ -896,7 +947,7 @@ export function run(argv, env = process.env) {
       return { output: out, exitCode: out.valid ? 0 : 1 };
     }
     default:
-      throw new RunsError(`Unknown command: ${command}\n\n${USAGE}`, 2);
+      throw unknownCommand(command);
   }
 }
 

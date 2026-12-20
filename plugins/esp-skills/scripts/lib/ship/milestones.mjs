@@ -773,7 +773,7 @@ function choice(entry) {
 }
 
 /**
- * The builder choice of a --model flag. A tier (low, medium, high) resolves
+ * The builder choice of a --model flag. A tier (trivial, low, medium, high) resolves
  * through defaults.models.builder.<tier>, with --effort over the tier's effort;
  * an alias or a harness model name is used as given.
  */
@@ -838,7 +838,7 @@ export function cmdModels(id, options) {
 
 export const REUSE_DEFAULTS = {
   limit_tokens: 300000,
-  cost: { low: 90000, medium: 170000, high: 250000 }
+  cost: { trivial: 50000, low: 90000, medium: 170000, high: 250000 }
 };
 
 const reuseSettings = (config) => {

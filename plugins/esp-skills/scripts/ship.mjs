@@ -20,6 +20,7 @@
 
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { requireKnownOption } from "./lib/cli-options.mjs";
 import {
   cmdGateFailure,
   cmdScope,
@@ -172,7 +173,7 @@ Options:
   --no-pr, --no-merge       init: stop before the pull request, or before the merge
   --draft                   init: open the pull request as a draft (default: pr.draft)
   --model <model>           init: builder model of every milestone: a Claude Code alias (opus,
-                            sonnet, haiku, fable), a tier (low, medium, high: the
+                            sonnet, haiku, fable), a tier (trivial, low, medium, high: the
                             defaults.models.builder entry) or a harness model name (gpt-5.5-codex)
   --parallel                init: build milestone batches even when ship.parallel would not
   --resume                  init: resume the run (see init)
@@ -208,6 +209,57 @@ const BOOLEAN_FLAGS = new Set([
   "help"
 ]);
 
+/** Every option a command or a module of lib/ship/ reads. */
+const KNOWN_OPTIONS = new Set([
+  ...BOOLEAN_FLAGS,
+  "after",
+  "agent-id",
+  "base",
+  "base-sha",
+  "branch",
+  "checks",
+  "clear",
+  "command",
+  "commit",
+  "effort",
+  "estimate",
+  "failures",
+  "files",
+  "from",
+  "gates",
+  "interactive",
+  "json",
+  "judged-track",
+  "key",
+  "max-rounds",
+  "merge-policy",
+  "milestone",
+  "model",
+  "parent-run",
+  "phase",
+  "plan",
+  "plan-mode",
+  "plan-source",
+  "pr",
+  "project-dir",
+  "reason",
+  "request",
+  "result",
+  "review-mode",
+  "reviewers",
+  "run-dir",
+  "scope",
+  "session-id",
+  "status",
+  "summary",
+  "text",
+  "to",
+  "tokens",
+  "track",
+  "trigger",
+  "verifier-agent-id"
+]);
+
 export function parseArgs(argv) {
   const options = {};
   const positional = [];
@@ -217,6 +269,7 @@ export function parseArgs(argv) {
     else if (arg.startsWith("--")) {
       const eq = arg.indexOf("=");
       const key = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
+      requireKnownOption(key, KNOWN_OPTIONS, ShipError);
       if (BOOLEAN_FLAGS.has(key))
         options[key] = eq === -1 ? true : arg.slice(eq + 1) !== "false";
       else {

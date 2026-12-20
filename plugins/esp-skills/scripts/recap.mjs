@@ -809,8 +809,27 @@ Options:
   --project-dir <dir>       Project root for config resolution
   --help                    Show this help`;
 
+/** Every option a command reads: the parser of runs.mjs has its own list. */
+const KNOWN_OPTIONS = new Set([
+  "all",
+  "help",
+  "last",
+  "limit",
+  "min-risk",
+  "project-dir",
+  "q",
+  "question",
+  "repo",
+  "risk",
+  "root",
+  "run-dir",
+  "since",
+  "status",
+  "until"
+]);
+
 export function run(argv, env = process.env) {
-  const { command, args, options } = parseArgs(argv);
+  const { command, args, options } = parseArgs(argv, KNOWN_OPTIONS);
   if (options.help || !command)
     return { output: USAGE, exitCode: command ? 0 : 2 };
   if (options.all === true || options.all === "true") options.all = true;

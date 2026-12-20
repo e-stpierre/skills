@@ -8,7 +8,8 @@ import { closeSync, openSync, rmSync, statSync, writeSync } from "node:fs";
 
 const sleeper = new Int32Array(new SharedArrayBuffer(4));
 
-function sleep(ms) {
+/** Block this thread for `ms` milliseconds. */
+export function sleep(ms) {
   Atomics.wait(sleeper, 0, 0, ms);
 }
 

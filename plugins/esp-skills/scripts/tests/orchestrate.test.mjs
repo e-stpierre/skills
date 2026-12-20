@@ -228,7 +228,7 @@ describe("init", () => {
     assert.equal(s.stop, null);
     assert.deepEqual(s.settings, {
       unit_mode: "auto",
-      max_parallel: 2,
+      max_parallel: 3,
       merge_policy: "auto",
       max_rounds: 3,
       housekeeping: true,
@@ -238,7 +238,7 @@ describe("init", () => {
     assert.equal(s.created_at, NOW);
     const snapshot = join(runDir, "config.snapshot.json");
     assert.equal(s.config_snapshot, snapshot);
-    assert.equal(readJson(snapshot).orchestrate.max_parallel, 2);
+    assert.equal(readJson(snapshot).orchestrate.max_parallel, 3);
     assert.deepEqual(checkState(s), []);
   });
 

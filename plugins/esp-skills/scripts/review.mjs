@@ -21,6 +21,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { requireKnownOption } from "./lib/cli-options.mjs";
 
 export class ReviewError extends Error {
   constructor(message, exitCode = 1) {
@@ -911,6 +912,19 @@ Environment:
 
 const BOOLEAN_OPTIONS = new Set(["help"]);
 
+/** Every option a command reads. */
+const KNOWN_OPTIONS = new Set([
+  ...BOOLEAN_OPTIONS,
+  "codex",
+  "md-out",
+  "min-severity",
+  "out",
+  "project-dir",
+  "round",
+  "run-dir",
+  "verified"
+]);
+
 export function parseArgs(argv) {
   const options = {};
   const positional = [];
@@ -920,6 +934,7 @@ export function parseArgs(argv) {
     else if (arg.startsWith("--")) {
       const eq = arg.indexOf("=");
       const key = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
+      requireKnownOption(key, KNOWN_OPTIONS, ReviewError);
       if (BOOLEAN_OPTIONS.has(key) && eq === -1) {
         options[key] = "true";
         continue;

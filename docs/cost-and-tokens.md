@@ -47,4 +47,4 @@ The model of each agent decides most of a run's cost. Keep the large model for p
 - `/usage` breaks plan usage down by skill, subagent, plugin and workflow. Check the coordinating session's share after a long run: if it is large, the run waited or polled in the coordinator
 - A workflow `budget` (for example `+500k` in the prompt) is a hard token ceiling: `agent()` throws past it
 - `--max-budget-usd` bounds a headless session
-- `ship.budgets.*` bound an `esp-ship` run by wall time and milestone count, and `esp-ralph --max-iterations` bounds a loop
+- `ship.budgets.*` bound an `esp-ship` run by milestone count and, when `max_wall_minutes` is set (default `null`, no limit), by wall time, and `esp-ralph --max-iterations` bounds a loop

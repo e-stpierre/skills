@@ -34,6 +34,7 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
+                "trivial": { "$ref": "#/$defs/modelChoice" },
                 "low": { "$ref": "#/$defs/modelChoice" },
                 "medium": { "$ref": "#/$defs/modelChoice" },
                 "high": { "$ref": "#/$defs/modelChoice" }
@@ -438,14 +439,22 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "max_wall_minutes": { "type": "integer", "minimum": 1 }
+                "max_wall_minutes": {
+                  "description": "Wall time limit of a run in minutes; null sets no limit.",
+                  "type": ["integer", "null"],
+                  "minimum": 1
+                }
               }
             },
             "orchestrated": {
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "max_wall_minutes": { "type": "integer", "minimum": 1 },
+                "max_wall_minutes": {
+                  "description": "Wall time limit of a run in minutes; null sets no limit.",
+                  "type": ["integer", "null"],
+                  "minimum": 1
+                },
                 "max_milestones": {
                   "description": "Most milestones in a plan; esp-plan plans within it and esp-ship halts with budget on a larger plan.",
                   "type": "integer",
@@ -504,6 +513,7 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
+                "trivial": { "type": "integer", "minimum": 0 },
                 "low": { "type": "integer", "minimum": 0 },
                 "medium": { "type": "integer", "minimum": 0 },
                 "high": { "type": "integer", "minimum": 0 }
@@ -599,6 +609,51 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 4
+        },
+        "autonomy": {
+          "description": "ask-all: every decision goes to the owner. ask-important: the kinds in ask_on go to the owner, the others are decided and logged. full-auto: nothing is asked.",
+          "enum": ["ask-all", "ask-important", "full-auto"]
+        },
+        "ask_on": {
+          "description": "Decision kinds that go to the owner at the ask-important level.",
+          "type": "array",
+          "items": {
+            "enum": ["scope", "product", "irreversible", "repeated-failure"]
+          },
+          "uniqueItems": true
+        },
+        "pool_spare": {
+          "description": "Spare workers opened on top of the workers the plan needs, for fixes and investigations.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_recoveries": {
+          "description": "Recoveries of one unit before it counts as a repeated failure.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "models": {
+          "description": "Model per child kind of esp-orchestrate.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "ship": { "$ref": "#/$defs/modelChoice" }
+          }
+        },
+        "quiet_minutes": {
+          "description": "Minutes without change in the transcript and the run directory before a child counts as quiet.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "launcher": {
+          "description": "auto: the worker pool when the session tools exist, else background children. desktop and background force one.",
+          "enum": ["auto", "desktop", "background"]
+        },
+        "notify": {
+          "description": "Kinds of event that send a push notification to the owner.",
+          "type": "array",
+          "items": { "enum": ["question", "critical", "finished"] },
+          "uniqueItems": true
         },
         "wait": {
           "description": "Settings of the background waits (check and await-pr units).",
