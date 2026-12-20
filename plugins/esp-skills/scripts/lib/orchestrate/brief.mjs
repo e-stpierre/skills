@@ -7,9 +7,9 @@
 // brief counts the finished units and cuts every list at a limit, saying how
 // many were left out, so it stays under BRIEF_LIMIT characters.
 //
-// events.jsonl holds what happened ({ at, type, unit, text }); no module writes
-// it yet, so it is read when present. An event is handled when it has
-// `handled: true` or is not newer than state.events_handled_at.
+// events.jsonl holds what happened ({ at, type, unit, text }), written by the
+// wait (events.mjs). An event is handled when it has `handled: true` (events
+// done) or is not newer than state.events_handled_at.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -91,7 +91,7 @@ function stoppedAction(id, entry, awaited) {
   if (action === "decide")
     return `queue add --unit ${id} --blocks ${id} and decide, then ${retry}`;
   if (action === "critical-stop")
-    return `push what only the owner can fix, then ${retry}`;
+    return `critical add --units ${id} --action <what the owner must do> [--check <command>], push it, then critical clear once fixed`;
   if (action === "ask-owner" || entry.status === "awaiting-human")
     return `ask the owner, then ${retry}`;
   return `look at ${id} (${entry.status}), then unit add or unit retry`;
@@ -268,7 +268,7 @@ export function renderBrief(brief, cap) {
       "Held",
       brief.held.map(
         (h) =>
-          `${h.id}: ${h.reason}${h.with?.length ? ` with ${h.with.join(", ")}` : ""}${h.items ? ` on ${h.items.join(", ")}` : ""}${h.until ? ` until ${h.until}` : ""}`
+          `${h.id}: ${h.reason}${h.stop ? ` ${h.stop} (${h.cause})` : ""}${h.with?.length ? ` with ${h.with.join(", ")}` : ""}${h.items ? ` on ${h.items.join(", ")}` : ""}${h.until ? ` until ${h.until}` : ""}`
       ),
       cap
     )

@@ -585,11 +585,8 @@ export function cmdHousekeep(options, env = process.env) {
  * state file (keeping the deadline), and units that stopped awaiting a human
  * go again: an esp-ship unit resumes, a wait restarts with a new deadline.
  * Their blocked dependents become pending. A run stopped before its graph
- * was recorded or approved has nothing to resume: `next` picks it up.
- *
- * In the graph of an orchestrator session only the waits restart. Its other
- * units stay as they are, and `check` lists the running ones: `record --case
- * died` continues a unit whose child is gone.
+ * was recorded or approved has nothing to resume: `next` picks it up. The
+ * graph of an orchestrator session resumes in resume.mjs.
  */
 export function cmdResume(options, env = process.env) {
   const dir = runDirOf(options);
@@ -601,7 +598,6 @@ export function cmdResume(options, env = process.env) {
       resumed: [],
       restarted: [],
       unblocked: [],
-      check: [],
       reason: `Nothing to resume in phase ${state.phase}`
     };
   const byId = new Map(graph.units.map((u) => [u.id, u]));
@@ -611,15 +607,11 @@ export function cmdResume(options, env = process.env) {
       const at = now(env).toISOString();
       const resumed = [];
       const restarted = [];
-      const check = [];
-      const session = isSessionGraph(graph);
       for (const id of topoOrder(graph)) {
         const unit = byId.get(id);
         const entry = s.units[id];
         const wait = s.waits[id];
-        if (session && !isWaitUnit(unit, entry)) {
-          if (entry.status === "running") check.push(id);
-        } else if (entry.status === "running") {
+        if (entry.status === "running") {
           entry.resume = true;
           resumed.push(id);
         } else if (entry.status === "waiting" && wait) {
@@ -648,7 +640,7 @@ export function cmdResume(options, env = process.env) {
         (id) => s.units[id].status === "pending"
       );
       if (s.phase === "done") s.phase = "run";
-      return { phase: s.phase, resumed, restarted, unblocked, check };
+      return { phase: s.phase, resumed, restarted, unblocked };
     },
     env
   );

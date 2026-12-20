@@ -19,8 +19,10 @@
 // action, its payload and the outcome), units (the unit, wait, approval,
 // housekeeping and resume transitions), queue (what the units raise outside
 // their own work, in queue.jsonl and ask-orchestrator.md), decide (the
-// autonomy level, and where an answer of the owner goes) and recover (what a
-// child that ended means for its unit, and the next step).
+// autonomy level, and where an answer of the owner goes), recover (what a
+// child that ended means for its unit, and the next step), limits (usage
+// limits and the critical stops only the owner can lift) and resume (a new
+// session continues the run, and the locks of the run and of its epic).
 //
 // Every command prints JSON to stdout. Exit codes: 0 ok, 1 failure or invalid
 // state, 2 usage.
@@ -31,7 +33,14 @@ import { requireKnownOption } from "./lib/cli-options.mjs";
 import { cmdBrief, cmdOutcome } from "./lib/orchestrate/brief.mjs";
 import { cmdAnswer, cmdDecide } from "./lib/orchestrate/decide.mjs";
 import { cmdIntakeEpic } from "./lib/orchestrate/epic.mjs";
+import { cmdEvents } from "./lib/orchestrate/events.mjs";
 import { cmdIntake } from "./lib/orchestrate/graph.mjs";
+import {
+  CHILD_FLAGS,
+  CHILD_OPTIONS,
+  cmdChild
+} from "./lib/orchestrate/launch.mjs";
+import { cmdCritical, cmdLimit } from "./lib/orchestrate/limits.mjs";
 import { cmdNext } from "./lib/orchestrate/next.mjs";
 import { cmdQueue } from "./lib/orchestrate/queue.mjs";
 import {
@@ -39,6 +48,8 @@ import {
   cmdUnitGraph,
   GRAPH_COMMANDS
 } from "./lib/orchestrate/recover.mjs";
+import { cmdReport } from "./lib/orchestrate/report.mjs";
+import { cmdLock, cmdResume } from "./lib/orchestrate/resume.mjs";
 import { cmdPool, cmdSchedule } from "./lib/orchestrate/schedule.mjs";
 import {
   cmdInit,
@@ -48,10 +59,10 @@ import {
 import {
   cmdApprove,
   cmdHousekeep,
-  cmdResume,
   cmdUnit,
   cmdWait
 } from "./lib/orchestrate/units.mjs";
+import { cmdWaitEvents } from "./lib/orchestrate/wait.mjs";
 
 export { OrchestrateError };
 
@@ -129,12 +140,30 @@ Commands:
                        not show, or corrects it. Past orchestrate.max_recoveries the case is
                        repeated-failure, and the unit waits for the owner, or is stuck when the
                        autonomy level asks nobody
+  report               What a child ends with (--unit <id> --attempt <n> --status <status>
+                       --summary <text> [--pr <url>], or --result <path of result.md> for an
+                       investigation): writes reports/<id>.json. A report of an older attempt than
+                       the brief of the unit is refused. With no --status, the ship.json of an ended
+                       esp-ship run is the report of a ship unit
   wait <cmd> <id>      Wait of a check or await-pr unit: start (pending and ready -> waiting,
                        prints the wait-for.mjs arguments) or record --result <json|file>
                        (the wait-for.mjs output: a check ends done, an await-pr keeps the
                        found pull request and is ready to adopt, awaiting-human and failed
                        stop the unit)
-  housekeep            Record the housekeep.mjs result of a merged unit (--unit <id>
+  wait                 With no command: sleep until something happens, then print the events
+                       (saved in events.jsonl first). Exits on a child report, a new queue item,
+                       a child gone or quiet (orchestrate.quiet_minutes), a permission prompt, an
+                       ended check or await-pr wait, a merged or closed pull request of a unit
+                       that waits on GitHub, a child stopped by a usage limit (from its
+                       transcript, with the reset time), a usage limit that reset, and a critical
+                       stop whose check passed. Local files every 5 seconds, sessions every 30,
+                       GitHub and critical checks every 60; events less than 10 seconds
+                       apart come out together, unhandled events at once. A new wait replaces
+                       the previous one. With no event before --timeout-minutes, one heartbeat
+                       line
+  events <cmd> [<id>]  The events of the run: list (the unhandled ones) or done <id>... (handled:
+                       a later wait no longer returns them)
+  housekeep           Record the housekeep.mjs result of a merged unit (--unit <id>
                        --result <json|file>): the unit is housekept, the dirty checkout and
                        the rebased branches are recorded
   queue <cmd> [<id>]   What the units raise outside their own work, in queue.jsonl, with
@@ -164,14 +193,54 @@ Commands:
                        how many were left out
   resume               Make running units resumable (--resume, same unit run directory),
                        restart the started waits with their state file, and send the units
-                       awaiting a human again; their blocked dependents become pending. In
-                       a graph of session units only the waits restart, and check lists the
-                       running units: record --case died continues one whose child is gone
+                       awaiting a human again; their blocked dependents become pending. For a
+                       graph of session units (--session-id <id>): take the locks (lock take),
+                       then compare the state with the live sessions, the run directories and
+                       GitHub. A child alive is kept; a gone one with a report is left to
+                       record; a merged pull request lands its unit; any other unit is pending
+                       again for child start, whose child runs esp-ship --resume (its run
+                       exists), --pr (only its open pull request does) or starts anew, with no
+                       recovery counted. Units awaiting a human go again (resumed), except
+                       those an open critical stop holds. Workers whose session is gone are
+                       lost; waits restart; the usage limit and critical stops stay. Prints
+                       { kept, restart, merged, record, unknown, resumed, restarted_waits,
+                       lost_workers, locks }
+  lock <cmd>           One orchestrator per run and per epic: take --session-id <id> takes the
+                       run lock (orchestrator-lock.json) and, for an epic, the epic lock
+                       (<runs.root>/.locks/epic-<slug>.json), each naming the session. A lock
+                       of another live session is refused, one whose session is gone is taken
+                       over. show; release --session-id <id>
   outcome              For a graph of session units: what landed, what did not and why, the
                        decisions by risk, and the deferred and open items. Else the outcome of
                        the run: merged, partial, awaiting-human, halted or failed
                        (running until every unit is terminal), one entry per unit, the dirty
                        checkouts, and the command that resumes the run
+  child <cmd> [<id>]   The child of a unit, on the launcher of the run (orchestrate.launcher or
+                       --launcher: auto takes the Desktop worker pool with --session-tools, else
+                       background children). start <unit> --permission-mode <mode> [--model]
+                       [--effort] [--name] [--base]: a background child in the unit's worktree,
+                       or the calls that give the unit to a worker (set its model, never above
+                       --orchestrator-model, then send the brief); with no free worker the unit
+                       gets a background child and the reason is logged. state, stop, open
+                       <unit>: working, needs-permission, idle or gone; stop the child; the
+                       command that opens it in Desktop. Pool: workers [--count <n>] (the pool
+                       and the calls that open the missing workers), started <W<n>>
+                       --session-id <id> --worktree <path> (an opened worker is free), release
+                       <unit> (the clear of the worker of a unit recorded as finished), cleared
+                       <unit>, refused <unit> --call model|message|clear --reason <text> (a
+                       refused clear keeps the worker out of the pool; a refused model or
+                       message gives the unit a background child) and archive (the workers with
+                       nothing uncommitted, at the end of the run)
+  critical <cmd> [<id>]  What only the owner can fix (billing, an expired login, a missing secret):
+                       add --units <id> --action <text> [--cause billing|login|secret|other]
+                       [--needs none|ci|github|all] [--check <command>] [--cwd <dir>] records a
+                       stop CS-<n> and prints the push. Besides its units, it holds the units that
+                       need what is missing: ci (billing: units whose pull request runs checks),
+                       github (login: units that push), all or none (default from the cause).
+                       wait runs the check every minute until it passes. list; clear <id> [--by
+                       <who>] lifts it and sends its units again, with no recovery counted
+  limit clear          Lift the usage limit, as after a message of the owner when the limit gave
+                       no reset time. Prints the units that resume
 
 Options:
   --run-dir <path>          Run directory (required, except by intake --epic without --record
@@ -202,14 +271,17 @@ Options:
   --reason <text>           unit failed, unit blocked: why the unit stopped; queue defer: why
                             the item can wait
   --question <text>         unit blocked: what the human has to answer
-  --result <json|file>      wait record, housekeep: the JSON output of wait-for.mjs or
+  --result <json|file>      report: the path of result.md; wait record, housekeep: the JSON output of wait-for.mjs or
                             housekeep.mjs, inline or as a file (its last JSON line)
+  --attempt <n>             report: the attempt number printed in the brief of the child
+  --summary <text>          report: what the child did, in one line
   --unit <id>               housekeep: the merged unit; queue add: the unit that raises the item,
                             or orchestrator; queue list: only its items; record: the unit
   --case <case>             record: paused, time-budget, conflict, verification, ci (fails on
                             something the branch did not touch), decision, died, quiet,
                             permission, usage-limit, critical (billing, an expired login, a missing
                             secret) or failure
+  --timeout-minutes <n>     wait: minutes before the heartbeat (default 110, at most 119)
   --until <time>            record: when the usage limit resets. Recording the same unit again
                             replaces it
   --kind <kind>             queue add: question, bug, conflict, failure, risk, research or idea;
@@ -239,31 +311,59 @@ Options:
   --by <who>                queue resolve, queue defer: owner, orchestrator or a unit ID
                             (queue defer default: orchestrator); unit retry: owner, required for
                             a unit that used up its recoveries
+  --launcher <launcher>     child start: auto, desktop or background (default: orchestrate.launcher)
+  --session-tools           child start: the session has the Desktop session tools (auto -> desktop)
+  --permission-mode <mode>  child start, refused: the permission mode of the orchestrator session
+  --orchestrator-model <m>  child start, workers: the model of the orchestrator, the
+                            highest a worker gets (default: the ship model, else opus)
+  --model, --effort <v>     child start: the model and effort of the child (default: the unit's);
+                            child started: the model of the worker
+  --name <text>             child start: the name of a background child
+  --base <branch>           child start: the base branch (default: the repository's)
+  --session-id <id>         child started: the session of the opened worker; resume, lock: the
+                            session of this orchestrator
+  --worktree <path>         child started: the worktree the app made for the worker
+  --call <call>             child refused: model, message or clear
+  --count <n>               child workers: the pool size (default: what the plan needs)
+  --units <id>              critical add: a unit the stop names (repeatable, or comma-separated)
+  --action <text>           critical add: what the owner must do
+  --cause <cause>           critical add: billing, login, secret or other (default)
+  --needs <needs>           critical add: none, ci, github or all (default: from the cause)
+  --check <command>         critical add: a command that passes once the stop is fixed
+  --cwd <dir>               critical add: where the check runs (default: the project directory)
   --help                    Show this help
 
 Environment:
-  ESP_GH_CMD                JSON array replacing the gh command (tests)`;
+  ESP_GH_CMD                JSON array replacing the gh command (tests)
+  ESP_TIME_ZONE             The time zone of a limit message that names none (default: this machine)`;
 
 const BOOLEAN_FLAGS = new Set([
   "record",
   "resume",
   "no-housekeeping",
   "no-write-back",
-  "help"
+  "help",
+  ...CHILD_FLAGS
 ]);
 
 /** Options that may be repeated: their value is always a list. */
-const LIST_FLAGS = new Set(["blocks", "choice", "evidence", "files"]);
+const LIST_FLAGS = new Set(["blocks", "choice", "evidence", "files", "units"]);
 
 /** Every option a command or a module of lib/orchestrate/ reads. */
 const KNOWN_OPTIONS = new Set([
   ...BOOLEAN_FLAGS,
   ...LIST_FLAGS,
+  ...CHILD_OPTIONS,
+  "action",
   "answer",
+  "attempt",
   "branch",
   "brief",
   "by",
   "case",
+  "cause",
+  "check",
+  "cwd",
   "default",
   "detail",
   "epic",
@@ -277,6 +377,7 @@ const KNOWN_OPTIONS = new Set([
   "merge-commit",
   "merge-policy",
   "mode",
+  "needs",
   "option",
   "pr",
   "project-dir",
@@ -288,6 +389,8 @@ const KNOWN_OPTIONS = new Set([
   "result",
   "run-dir",
   "status",
+  "summary",
+  "timeout-minutes",
   "title",
   "unit",
   "unit-mode",
@@ -350,8 +453,18 @@ export function run(argv, env = process.env) {
       };
     case "record":
       return { output: cmdRecord(options, env) };
+    case "report":
+      return { output: cmdReport(options) };
     case "wait":
-      return { output: cmdWait(args, options, env) };
+      // Bare `wait` sleeps until an event; its output is a promise.
+      return {
+        output:
+          args.length === 0
+            ? cmdWaitEvents(options, env)
+            : cmdWait(args, options, env)
+      };
+    case "events":
+      return { output: cmdEvents(args, options, env) };
     case "housekeep":
       return { output: cmdHousekeep(options, env) };
     case "queue":
@@ -364,8 +477,16 @@ export function run(argv, env = process.env) {
       return { output: cmdBrief(options, env) };
     case "resume":
       return { output: cmdResume(options, env) };
+    case "lock":
+      return { output: cmdLock(args, options, env) };
     case "outcome":
       return { output: cmdOutcome(options, env) };
+    case "child":
+      return { output: cmdChild(args, options, env) };
+    case "critical":
+      return { output: cmdCritical(args, options, env) };
+    case "limit":
+      return { output: cmdLimit(args, options, env) };
     default:
       throw new OrchestrateError(`Unknown command: ${command}\n\n${USAGE}`, 2);
   }
@@ -379,9 +500,11 @@ const KNOWN_ERRORS = new Set([
   "LockTimeoutError"
 ]);
 
-function main() {
+async function main() {
   try {
-    const { output, exitCode = 0 } = run(process.argv.slice(2));
+    const result = run(process.argv.slice(2));
+    const output = await result.output;
+    const exitCode = result.exitCode ?? 0;
     const text =
       typeof output === "string" ? output : JSON.stringify(output, null, 2);
     process.stdout.write(text.endsWith("\n") ? text : `${text}\n`);

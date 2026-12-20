@@ -18,6 +18,7 @@ import { now } from "../../runs.mjs";
 import { configOf, runDirOf, stringOption } from "../ship/state.mjs";
 import { isLanded, parseEpic, readEpic } from "./epic.mjs";
 import { topoOrder } from "./graph.mjs";
+import { criticalHoldOf } from "./limits.mjs";
 import { isWaitUnit, LANDED } from "./next.mjs";
 import { readQueue } from "./queue.mjs";
 import {
@@ -150,7 +151,8 @@ const isRepair = (unit) => ["fix", "investigate"].includes(unit.kind);
  * - running: the units with a child or a wait
  * - held: the units with every dependency landed that cannot start, each with
  *   a reason: decision (an answer of the owner, see `items`), files,
- *   resource, limit, sequential or usage-limit
+ *   resource, limit, sequential, usage-limit or critical (an open critical
+ *   stop of limits.mjs holds it)
  * - waiting: the units with a dependency left (`needs`)
  * - gates: the closed gates that wait only for the owner
  * - stopped: the units that failed, are stuck or wait for a human
@@ -229,14 +231,17 @@ export function scheduleOf(
         ...children.filter((c) => !closure.get(c.id).has(id)),
         ...(isRepair(unit) ? [] : reserved)
       ];
+      const stop = criticalHoldOf(state, unit);
       const hold = limited
         ? { reason: "usage-limit", until: state.usage_limit.until ?? null }
-        : sequential && unit.kind === "ship" && id !== current
-          ? { reason: "sequential", with: [current] }
-          : (conflictOf(unit, busy, sequential) ??
-            (children.length >= max
-              ? { reason: "limit", with: children.map((c) => c.id) }
-              : null));
+        : stop
+          ? { reason: "critical", stop: stop.id, cause: stop.cause }
+          : sequential && unit.kind === "ship" && id !== current
+            ? { reason: "sequential", with: [current] }
+            : (conflictOf(unit, busy, sequential) ??
+              (children.length >= max
+                ? { reason: "limit", with: children.map((c) => c.id) }
+                : null));
       if (hold) {
         out.held.push({ id, ...hold });
         if (unit.kind === "fix" && ["files", "resource"].includes(hold.reason))

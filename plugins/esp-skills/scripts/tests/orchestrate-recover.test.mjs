@@ -805,23 +805,9 @@ describe("the old engine commands on a session graph", () => {
     assert.equal(entry("01").status, "running");
   });
 
-  test("resume changes no child, restarts the waits and lists what to check", () => {
-    setup({
-      units: [ship("01"), ship("02"), ship("03", { kind: "check" })],
-      statuses: { "01": "running", "02": "awaiting-human", "03": "waiting" }
-    });
-    updateState(dir, (s) => {
-      s.waits["03"] = { kind: "command", status: "started", restart: false };
-      s.units["02"].run_dir = join(dir, "units", "02");
-      s.units["02"].reason = "It used up its recoveries";
-      s.units["02"].recovery = { case: "repeated-failure", action: "decide" };
-    });
-    const before = [entry("01"), entry("02")];
-    const out = cli("resume");
-    assert.deepEqual(out.check, ["01"]);
-    assert.deepEqual(out.resumed, []);
-    assert.deepEqual(out.restarted, ["03"]);
-    assert.deepEqual([entry("01"), entry("02")], before);
-    assert.equal(readState(dir).waits["03"].restart, true);
+  test("resume needs the session of the orchestrator (orchestrate-resume.test.mjs)", () => {
+    const before = entry("01");
+    assert.throws(() => cli("resume"), /--session-id/);
+    assert.deepEqual(entry("01"), before);
   });
 });

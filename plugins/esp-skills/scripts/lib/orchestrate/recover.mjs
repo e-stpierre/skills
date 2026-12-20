@@ -77,7 +77,7 @@ const NOTES = {
     "Ask the owner to answer in the session of the child. Never start it again with wider permissions",
   wait: "Start nothing before the reset: the unit then resumes",
   "critical-stop":
-    "Push what only the owner can fix, check until it is fixed, then unit retry"
+    "Record it with critical add (its units, what the owner must do, a check command), push it, then critical clear once it is fixed"
 };
 const CASE_NOTES = {
   ci: "Add an investigate unit. When the base branch is broken, add one fix unit that blocks every unit it stops",
