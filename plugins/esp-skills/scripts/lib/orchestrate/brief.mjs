@@ -71,17 +71,25 @@ function statusesOf(state, graph, opened) {
   return statuses;
 }
 
-/** What the response to a stopped unit asks the session to do. */
-function stoppedAction(id, entry) {
+/**
+ * What the response to a stopped unit asks the session to do. `awaited` holds
+ * the items that must wait for the owner.
+ */
+function stoppedAction(id, entry, awaited) {
   const action = entry.recovery?.action;
   const by = { fix: "fix", investigate: "investigate" }[action];
   if (by)
     return `unit add --kind ${by} --blocks ${id} (${entry.recovery.case}): ${id} goes again after it`;
   // Only the owner sends a unit past its recoveries again.
   const retry = `unit retry ${id}${entry.recovery?.case === REPEATED ? " --by owner" : ""}`;
+  const items = awaited
+    .filter((i) => i.unit === id || i.blocks.includes(id))
+    .map((i) => i.id);
+  if (items.length > 0)
+    return `wait for the answer to ${items.join(", ")}, then ${retry}`;
   if (entry.status === "stuck") return `ask the owner, then ${retry}`;
   if (action === "decide")
-    return `queue add and decide for ${id}, then ${retry}`;
+    return `queue add --unit ${id} --blocks ${id} and decide, then ${retry}`;
   if (action === "critical-stop")
     return `push what only the owner can fix, then ${retry}`;
   if (action === "ask-owner" || entry.status === "awaiting-human")
@@ -185,8 +193,14 @@ export function briefOf(dir, state, graph, env = process.env) {
       action: "triage",
       note: `${brief.open.length} open item(s), from ${brief.open[0].id}: decide, resolve or defer each one`
     });
+  const awaited = brief.questions.filter(
+    (i) => i.decided?.action === "ask-and-wait"
+  );
   for (const s of brief.stopped)
-    next.push({ action: "recover", note: stoppedAction(s.id, s.entry) });
+    next.push({
+      action: "recover",
+      note: stoppedAction(s.id, s.entry, awaited)
+    });
   for (const u of schedule?.start ?? [])
     next.push({
       action: "start",

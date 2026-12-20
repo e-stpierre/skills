@@ -4,8 +4,10 @@
 // Two units may run together only when that is clearly safe: the graph is not
 // sequential, neither depends on the other, both list their files and the
 // lists do not overlap, and they share no exclusive resource. A unit with no
-// file list runs beside no other one. An investigation is read-only, so it
-// conflicts with nothing, but it counts toward max_parallel like every child.
+// file list runs beside no other one. No milestone that conflicts with a fix
+// held for a file or a resource starts before that fix. An investigation is
+// read-only, so it conflicts with nothing, but it counts toward max_parallel
+// like every child.
 // A check, an await-pr still looking for its pull request and a gate have no
 // session: they take no slot and conflict with nothing.
 //
@@ -142,7 +144,8 @@ const isRepair = (unit) => ["fix", "investigate"].includes(unit.kind);
 
 /**
  * What may start now and why the rest waits, in checklist order, except that
- * the ready fixes and investigations get a slot before the other units:
+ * the ready fixes and investigations get a slot before the other units, and a
+ * fix held with files or resource holds the units that conflict with it:
  * - start: the units to start, all of them together
  * - running: the units with a child or a wait
  * - held: the units with every dependency landed that cannot start, each with
@@ -208,6 +211,8 @@ export function scheduleOf(
     }
     ready.push(unit);
   }
+  // The fixes that wait for a file or a resource: they take no slot yet.
+  const reserved = [];
   for (const unit of [
     ...ready.filter(isRepair),
     ...ready.filter((u) => !isRepair(u))
@@ -220,7 +225,10 @@ export function scheduleOf(
     }
     if (!isWaitUnit(unit, entry)) {
       // A running unit that waits for this one does not stand in its way.
-      const busy = children.filter((c) => !closure.get(c.id).has(id));
+      const busy = [
+        ...children.filter((c) => !closure.get(c.id).has(id)),
+        ...(isRepair(unit) ? [] : reserved)
+      ];
       const hold = limited
         ? { reason: "usage-limit", until: state.usage_limit.until ?? null }
         : sequential && unit.kind === "ship" && id !== current
@@ -231,6 +239,8 @@ export function scheduleOf(
               : null));
       if (hold) {
         out.held.push({ id, ...hold });
+        if (unit.kind === "fix" && ["files", "resource"].includes(hold.reason))
+          reserved.push(unit);
         continue;
       }
       children.push(unit);

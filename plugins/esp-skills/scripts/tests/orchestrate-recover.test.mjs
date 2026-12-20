@@ -665,6 +665,39 @@ describe("unit add and unit retry", () => {
     assert.equal(resume.pr, null);
   });
 
+  const noBranch = { settings: { branch: null, merge: "auto" } };
+  for (const [name, unit, run] of [
+    ["a ship unit with no branch in the graph", noBranch, { pr: PR }],
+    ["an adopt unit", { ...noBranch, kind: "adopt", pr: PR }, { pr: PR }],
+    ["an adopt unit not shipped yet", { ...noBranch, kind: "adopt", pr: PR }]
+  ])
+    test(`a dead fix never adopts the pull request of ${name}`, () => {
+      setup({ units: [ship("01", unit)] });
+      if (run) shipRun("01", { branch: "feat/x", ...run });
+      report("01", { status: "failed", summary: "rebase conflict in a menu" });
+      record("01");
+      add("f1", "fix", "--blocks", "01", "--branch", "feat/x");
+      for (const state of ["OPEN", "MERGED"]) {
+        github(state, { headRefName: "feat/x" });
+        restart("f1");
+        const out = record("f1", "--case", "died");
+        assert.equal(out.status, "pending");
+        assert.equal(out.response.resume.how, "start");
+        assert.equal(out.response.resume.pr, null);
+        assert.equal(entry("f1").pr, null);
+      }
+    });
+
+  test("a dead fix with a branch of its own adopts its pull request", () => {
+    report("01", { status: "failed", summary: "rebase conflict in a menu" });
+    record("01");
+    add("f1", "fix", "--blocks", "01", "--branch", "fix/menu");
+    github("OPEN", { headRefName: "fix/menu" });
+    restart("f1");
+    assert.equal(record("f1", "--case", "died").response.resume.how, "adopt");
+    assert.equal(entry("f1").pr, PR);
+  });
+
   test("a dependent recorded as blocked goes on once its cause is gone", () => {
     const brief = ["--kind", "fix", "--brief", "Mend it", "--blocks", "01"];
     for (const again of [

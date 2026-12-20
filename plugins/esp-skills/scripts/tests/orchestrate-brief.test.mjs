@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
@@ -246,6 +246,61 @@ describe("the next actions of the brief", () => {
     ]);
   });
 
+  const cli = (...args) => run([...args, "--run-dir", dir], ENV).output;
+  /** Logging a decision needs a valid run. */
+  const validRun = () =>
+    writeFileSync(
+      join(dir, "run.json"),
+      JSON.stringify({
+        id: "bakery",
+        type: "skill",
+        status: "running",
+        started_at: AT
+      })
+    );
+
+  test("a unit stopped on a decision of the owner waits for the answer", () => {
+    for (const named of [true, false]) {
+      setup([ship(1)], { M01: { status: "running" } });
+      validRun();
+      mkdirSync(join(dir, "reports"), { recursive: true });
+      writeFileSync(
+        join(dir, "reports", "M01.json"),
+        JSON.stringify({
+          unit: "M01",
+          at: AT,
+          status: "needs-decision",
+          summary: "Rye or wheat?"
+        })
+      );
+      const { response } = cli("record", "--unit", "M01");
+      assert.match(response.note, /queue add --unit <id> --blocks <id>/);
+      const flags = "--unit M01 --blocks M01";
+      assert.ok(
+        brief().includes(`queue add ${flags} and decide, then unit retry M01`)
+      );
+      const { item } = cli(
+        ...["queue", "add", "--kind", "question", "--title", `Flour ${named}`],
+        ...(named ? flags.split(" ") : ["--unit", "M01"])
+      );
+      cli("decide", "--item", item.id, "--importance", "owner-only");
+      const wait = `wait for the answer to ${item.id}, then unit retry M01`;
+      assert.ok(brief().includes(wait));
+      assert.doesNotMatch(brief(), /queue add/);
+      if (named) {
+        cli("unit", "retry", "M01");
+        assert.deepEqual(cli("schedule").start, []);
+      }
+      cli("answer", "--item", item.id, "--answer", "Rye");
+      assert.ok(!brief().includes(wait));
+      if (named)
+        assert.deepEqual(
+          cli("schedule").start.map((u) => u.id),
+          ["M01"]
+        );
+    }
+  });
+
   test("a held decision is named with its item, until the owner answers", () => {
     setup([ship(1), ship(2, { depends_on: [] })], {
       M01: { status: "running" },
@@ -260,16 +315,7 @@ describe("the next actions of the brief", () => {
       recommended: "a",
       blocks: ["M02"]
     });
-    writeFileSync(
-      join(dir, "run.json"),
-      JSON.stringify({
-        id: "bakery",
-        type: "skill",
-        status: "running",
-        started_at: AT
-      })
-    );
-    const cli = (...args) => run([...args, "--run-dir", dir], ENV).output;
+    validRun();
     cli("decide", "--item", id, "--importance", "owner-only");
     assert.match(brief(), /- M02: decision on AO-1/);
     assert.deepEqual(cli("schedule").start, []);

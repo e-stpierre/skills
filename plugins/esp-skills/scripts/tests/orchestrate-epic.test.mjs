@@ -325,7 +325,10 @@ describe("rows and mode", () => {
   for (const [text, mode] of [
     ["This epic has a strictly\nsequential checklist.", "sequential"],
     ["- No milestone starts before the previous one is merged", "sequential"],
-    ["Take the milestones by order of number and finish one at a time.", "sequential"],
+    [
+      "Take the milestones by order of number and finish one at a time.",
+      "sequential"
+    ],
     ["Milestones are not strictly sequential.", "auto"],
     ["Browser tests run one at a time.", "auto"],
     ["```text\nMilestones run strictly in order\n```", "auto"],

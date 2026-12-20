@@ -71,7 +71,8 @@ const NOTES = {
   fix: "Add a fix unit on the branch (resolve, run the gates, push): the unit resumes after it",
   investigate:
     "Add an investigate unit: the unit resumes after it, with its findings as a note",
-  decide: "Raise it in the queue and run decide, then unit retry",
+  decide:
+    "Raise it with queue add --unit <id> --blocks <id> and run decide, then unit retry once no answer is awaited",
   "ask-owner":
     "Ask the owner to answer in the session of the child. Never start it again with wider permissions",
   wait: "Start nothing before the reset: the unit then resumes",
@@ -240,20 +241,39 @@ function nameCase({ status, halt, text, ship }) {
   ];
 }
 
-/** True for a fix that works on the branch of another unit of the graph. */
-function isBorrowed(graph, unit, branch) {
-  const key = (u) => String(u.repo ?? "").toLowerCase();
-  return (
-    unit.kind === "fix" &&
-    branch !== null &&
-    graph.units.some(
-      (u) =>
-        u.id !== unit.id &&
-        u.kind !== "fix" &&
-        u.settings?.branch === branch &&
-        key(u) === key(unit)
-    )
-  );
+const shipDirOf = (dir, unit, entry) =>
+  entry?.run_dir ?? unit.run_dir ?? unitRunDir(dir, unit.id);
+
+function readShip(shipDir) {
+  const path = join(shipDir, "ship.json");
+  return existsSync(path) ? readJson(path) : null;
+}
+
+const pullKey = (url) => String(url).toLowerCase().replace(/\/+$/, "");
+
+/**
+ * What a fix may work on but never own: { branch(name), pull(url) } tell
+ * whether a branch or a pull request belongs to another unit that is not a
+ * fix. esp-ship or GitHub may have chosen it, so the graph alone does not say.
+ */
+function borrowedBy({ dir, state, graph, unit }) {
+  const branches = new Set();
+  const pulls = new Set();
+  if (unit.kind === "fix")
+    for (const u of graph.units) {
+      if (u.kind === "fix") continue;
+      const entry = state.units[u.id];
+      const ship = readShip(shipDirOf(dir, u, entry));
+      const repo = (other) => String(other.repo ?? "").toLowerCase();
+      if (repo(u) === repo(unit))
+        branches.add(u.settings?.branch ?? ship?.branch);
+      for (const url of [entry?.pr, u.pr, ship?.pr])
+        if (url) pulls.add(pullKey(url));
+    }
+  return {
+    branch: (name) => Boolean(name) && branches.has(name),
+    pull: (url) => Boolean(url) && pulls.has(pullKey(url))
+  };
 }
 
 /** Every unit that waits for `id`, directly or not, and has not landed. */
@@ -359,7 +379,7 @@ function land({ dir, graph, unit }, { pull, pr, result }, env) {
  * says so, and a child that died may have merged before it could say so.
  */
 function tryLanding(
-  { dir, graph, unit, status, report, pr, branch, shipDir },
+  { dir, graph, unit, status, report, pr, branch, shipDir, borrowed },
   given,
   env
 ) {
@@ -378,7 +398,8 @@ function tryLanding(
     );
   };
   if (merges || (dead && unit.kind !== "investigate" && status !== "done")) {
-    const pull = viewPull({ unit, pr, branch }, env);
+    const found = viewPull({ unit, pr, branch }, env);
+    const pull = borrowed.pull(found?.url) ? null : found;
     if (pull?.state === "MERGED")
       return { landed: land(target, { pull }, env) };
     if (merges)
@@ -440,26 +461,24 @@ export function cmdRecord(options, env = process.env) {
       `Unit ${id} is ${entry.status}: only a running unit is recorded`
     );
 
-  const shipDir = entry.run_dir ?? unit.run_dir ?? unitRunDir(dir, id);
-  const shipPath = join(shipDir, "ship.json");
-  const ship = existsSync(shipPath) ? readJson(shipPath) : null;
+  const shipDir = shipDirOf(dir, unit, entry);
+  const ship = readShip(shipDir);
   const report = readReport(dir, unit, entry.recorded_at);
   const end = shipEnd(ship, entry.recorded_at);
   const status = report?.status ?? end?.status ?? null;
   const ownBranch = unit.settings?.branch ?? ship?.branch ?? null;
-  // The pull request of that branch belongs to the other unit: the fix must
-  // neither adopt it nor land with it.
-  const borrowed = isBorrowed(graph, unit, ownBranch);
-  const branch = borrowed ? null : ownBranch;
-  const pr = borrowed
-    ? null
-    : (report?.pr ?? ship?.pr ?? entry.pr ?? unit.pr ?? null);
+  const ownPr = report?.pr ?? ship?.pr ?? entry.pr ?? unit.pr ?? null;
+  // A fix must neither adopt the pull request of another unit nor land with it.
+  const borrowed = borrowedBy({ dir, state, graph, unit });
+  const isBorrowed = borrowed.branch(ownBranch) || borrowed.pull(ownPr);
+  const branch = isBorrowed ? null : ownBranch;
+  const pr = isBorrowed ? null : ownPr;
   if (!given && !status)
     throw new OrchestrateError(
       `Nothing to record for unit ${id}: no new report, and its esp-ship run has not ended. Use --case died when its session is gone`
     );
   const { landed, pull } = tryLanding(
-    { dir, graph, unit, status, report, pr, branch, shipDir },
+    { dir, graph, unit, status, report, pr, branch, shipDir, borrowed },
     given,
     env
   );

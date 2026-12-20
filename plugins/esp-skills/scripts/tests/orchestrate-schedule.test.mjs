@@ -200,6 +200,60 @@ describe("schedule", () => {
     ]);
   });
 
+  test("a fix with no file list holds the next milestones until it starts", () => {
+    const units = [
+      ship("a", { depends_on: ["fix-a"], files: null }),
+      ...["b", "c", "d", "e"].map((id) => ship(id)),
+      other("fix-a", "fix")
+    ];
+    const out = schedule(units, { b: "running", c: "running" });
+    assert.deepEqual(starts(out), []);
+    assert.deepEqual(
+      out.held.map((u) => [u.id, u.reason, u.with]),
+      [
+        ["fix-a", "files", ["b", "c"]],
+        ["d", "files", ["fix-a"]],
+        ["e", "files", ["fix-a"]]
+      ]
+    );
+    const landed = { b: "merged", c: "merged" };
+    assert.deepEqual(starts(schedule(units, landed)), ["fix-a"]);
+  });
+
+  test("a fix held for a file or a resource keeps what it needs, and no slot", () => {
+    for (const key of ["files", "resources"]) {
+      const units = [
+        ship("a", { depends_on: ["fix-a"] }),
+        ship("b", { [key]: ["oven"] }),
+        ship("c", { [key]: ["till"] }),
+        ship("d", { [key]: ["oven"] }),
+        ship("e"),
+        ship("fix-a", { kind: "fix", [key]: ["oven", "till"] })
+      ];
+      const first = schedule(units, { b: "running" }, { max: 2 });
+      assert.deepEqual(starts(first), ["e"]);
+      const busy = { b: "merged", c: "running" };
+      const next = schedule(units, busy, { max: 2 });
+      assert.deepEqual(starts(next), ["e"]);
+      assert.deepEqual(next.held.at(-1).with, ["fix-a"]);
+      const free = { b: "merged", c: "merged" };
+      assert.equal(starts(schedule(units, free))[0], "fix-a");
+    }
+  });
+
+  test("a fix that waits for an answer reserves nothing", () => {
+    const units = [ship("a"), other("fix-a", "fix")];
+    const item = {
+      id: "AO-1",
+      status: "waiting",
+      blocks: ["fix-a"],
+      decided: { action: "ask-and-wait" }
+    };
+    const out = schedule(units, {}, { queue: [item] });
+    assert.deepEqual(starts(out), ["a"]);
+    assert.deepEqual(holds(out), [["fix-a", "decision"]]);
+  });
+
   test("a question that must wait for the owner holds the units it blocks", () => {
     const units = [ship("a"), ship("b"), ship("c"), ship("d")];
     const item = (n, action, blocks, status = "waiting") => ({
