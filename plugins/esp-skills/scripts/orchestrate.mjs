@@ -39,6 +39,7 @@ import {
   cmdUnitGraph,
   GRAPH_COMMANDS
 } from "./lib/orchestrate/recover.mjs";
+import { cmdReport } from "./lib/orchestrate/report.mjs";
 import { cmdPool, cmdSchedule } from "./lib/orchestrate/schedule.mjs";
 import {
   cmdInit,
@@ -129,6 +130,11 @@ Commands:
                        not show, or corrects it. Past orchestrate.max_recoveries the case is
                        repeated-failure, and the unit waits for the owner, or is stuck when the
                        autonomy level asks nobody
+  report               What a child ends with (--unit <id> --attempt <n> --status <status>
+                       --summary <text> [--pr <url>], or --result <path of result.md> for an
+                       investigation): writes reports/<id>.json. A report of an older attempt than
+                       the brief of the unit is refused. With no --status, the ship.json of an ended
+                       esp-ship run is the report of a ship unit
   wait <cmd> <id>      Wait of a check or await-pr unit: start (pending and ready -> waiting,
                        prints the wait-for.mjs arguments) or record --result <json|file>
                        (the wait-for.mjs output: a check ends done, an await-pr keeps the
@@ -202,8 +208,10 @@ Options:
   --reason <text>           unit failed, unit blocked: why the unit stopped; queue defer: why
                             the item can wait
   --question <text>         unit blocked: what the human has to answer
-  --result <json|file>      wait record, housekeep: the JSON output of wait-for.mjs or
+  --result <json|file>      report: the path of result.md; wait record, housekeep: the JSON output of wait-for.mjs or
                             housekeep.mjs, inline or as a file (its last JSON line)
+  --attempt <n>             report: the attempt number printed in the brief of the child
+  --summary <text>          report: what the child did, in one line
   --unit <id>               housekeep: the merged unit; queue add: the unit that raises the item,
                             or orchestrator; queue list: only its items; record: the unit
   --case <case>             record: paused, time-budget, conflict, verification, ci (fails on
@@ -260,6 +268,7 @@ const KNOWN_OPTIONS = new Set([
   ...BOOLEAN_FLAGS,
   ...LIST_FLAGS,
   "answer",
+  "attempt",
   "branch",
   "brief",
   "by",
@@ -288,6 +297,7 @@ const KNOWN_OPTIONS = new Set([
   "result",
   "run-dir",
   "status",
+  "summary",
   "title",
   "unit",
   "unit-mode",
@@ -350,6 +360,8 @@ export function run(argv, env = process.env) {
       };
     case "record":
       return { output: cmdRecord(options, env) };
+    case "report":
+      return { output: cmdReport(options) };
     case "wait":
       return { output: cmdWait(args, options, env) };
     case "housekeep":
