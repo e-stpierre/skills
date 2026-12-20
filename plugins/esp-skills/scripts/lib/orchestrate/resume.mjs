@@ -20,6 +20,10 @@
 //   when only its open pull request does, else starts the unit anew. A restart
 //   after a crash of the run counts no recovery: the child did not fail
 // - a unit that waits on its pull request (no child) lands when it merged
+// - a unit awaiting a human goes again (the owner resolved its blocker): a
+//   wait restarts, any other unit is pending for child start, with
+//   `esp-ship --resume` when its run exists. One that an open critical stop
+//   holds stays: `critical clear` sends it again
 // - the workers of the Desktop pool whose session is gone are lost
 // - started waits restart with their state file; the usage limit and the
 //   critical stops are kept
@@ -41,7 +45,7 @@ import { ghJson } from "./epic.mjs";
 import { topoOrder } from "./graph.mjs";
 import { startedRun } from "./launch-background.mjs";
 import { workersOf } from "./launch-desktop.mjs";
-import { openStops } from "./limits.mjs";
+import { criticalHoldOf, openStops } from "./limits.mjs";
 import { ACTIVE, isWaitUnit, LANDED, unitRunDir } from "./next.mjs";
 import {
   newUnitEntry,
@@ -415,10 +419,35 @@ export function resumeSession(
     dir,
     (s) => {
       const restartedWaits = [];
+      const resumed = [];
       for (const id of topoOrder(graph)) {
         const unit = byId.get(id);
         const entry = s.units[id];
         const wait = s.waits[id];
+        if (
+          entry?.status === "awaiting-human" &&
+          !fates.has(id) &&
+          !criticalHoldOf(s, unit)
+        ) {
+          Object.assign(entry, {
+            reason: null,
+            question: null,
+            ended_at: null
+          });
+          if (isWaitUnit(unit, entry) && wait) {
+            entry.status = "waiting";
+            Object.assign(wait, {
+              status: "started",
+              restart: true,
+              ended_at: null
+            });
+            restartedWaits.push(id);
+          } else {
+            Object.assign(entry, { status: "pending", resume: true });
+            resumed.push(id);
+          }
+          continue;
+        }
         if (
           entry &&
           isWaitUnit(unit, entry) &&
@@ -465,6 +494,7 @@ export function resumeSession(
       if (s.phase === "done") s.phase = "run";
       return {
         phase: s.phase,
+        resumed,
         restarted_waits: restartedWaits,
         usage_limit: s.usage_limit ?? null,
         critical_stops: openStops(s).map((c) => c.id)
@@ -479,10 +509,14 @@ export function resumeSession(
       phase: "run",
       source: "policy",
       risk: "low",
-      decision: `Resume in session ${sessionId}: ${kept.length} child(ren) kept, ${restart.length} restarted, ${merged.length} landed, ${record.length} to record, ${unknown.length} unknown`,
+      decision: `Resume in session ${sessionId}: ${kept.length} child(ren) kept, ${restart.length} restarted, ${merged.length} landed, ${record.length} to record, ${unknown.length} unknown, ${out.resumed.length} awaiting a human sent again`,
       rationale:
         "A restart of the orchestrator is not a failure of its children: an alive child goes on, a gone one resumes from its esp-ship run or its pull request, with no recovery counted",
-      refs: [...restart, ...merged].map((r) => r.unit)
+      refs: [
+        ...restart.map((r) => r.unit),
+        ...merged.map((r) => r.unit),
+        ...out.resumed
+      ]
     },
     env
   );
@@ -496,6 +530,7 @@ export function resumeSession(
     merged,
     record,
     unknown,
+    resumed: out.resumed,
     restarted_waits: out.restarted_waits,
     lost_workers: lostWorkers,
     usage_limit: out.usage_limit,

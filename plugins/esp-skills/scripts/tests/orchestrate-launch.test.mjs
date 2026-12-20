@@ -600,6 +600,22 @@ describe("desktop worker pool", () => {
     );
   });
 
+  test("a free worker of another repository never takes the unit: it gets a background child", () => {
+    // The unit's repository is another clone: W1's worktree is of "shop repo".
+    const mill = join(dir, "mill repo");
+    git(dir, "clone", "--quiet", origin, mill);
+    setupRun([noMerge("01", { repo: "o/mill", repo_dir: mill })]);
+    openWorker(1);
+    const out = begin("01");
+    assert.equal(out.launcher, "background");
+    assert.match(
+      out.fallback,
+      /no free Desktop worker in .*mill repo \(0 assigned, 1 free in another repository\)/
+    );
+    assert.equal(workerOf("W1").status, "free");
+    assert.equal(readState(runDir).units["01"].child.launcher, "background");
+  });
+
   test("a refused clear keeps the worker out of the pool, so the next unit gets a background child", () => {
     setupRun([noMerge("01"), noMerge("02")]);
     openWorker(1);

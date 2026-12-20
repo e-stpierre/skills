@@ -200,9 +200,11 @@ Commands:
                        record; a merged pull request lands its unit; any other unit is pending
                        again for child start, whose child runs esp-ship --resume (its run
                        exists), --pr (only its open pull request does) or starts anew, with no
-                       recovery counted. Workers whose session is gone are lost; waits restart;
-                       the usage limit and critical stops stay. Prints { kept, restart, merged,
-                       record, unknown, restarted_waits, lost_workers, locks }
+                       recovery counted. Units awaiting a human go again (resumed), except
+                       those an open critical stop holds. Workers whose session is gone are
+                       lost; waits restart; the usage limit and critical stops stay. Prints
+                       { kept, restart, merged, record, unknown, resumed, restarted_waits,
+                       lost_workers, locks }
   lock <cmd>           One orchestrator per run and per epic: take --session-id <id> takes the
                        run lock (orchestrator-lock.json) and, for an epic, the epic lock
                        (<runs.root>/.locks/epic-<slug>.json), each naming the session. A lock

@@ -156,6 +156,33 @@ function alive(worker, list) {
   return mapState(session) !== "gone";
 }
 
+/**
+ * The Git common directory of a checkout or worktree, normalized for
+ * comparison, or null when Git cannot tell (a missing folder, no repository).
+ */
+function commonDirOf(path) {
+  if (!path || !existsSync(path)) return null;
+  const res = spawnSync(
+    "git",
+    ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    { cwd: path, encoding: "utf8", windowsHide: true }
+  );
+  if (res.status !== 0) return null;
+  const dir = slash(res.stdout.trim()).replace(/\/+$/, "");
+  return process.platform === "win32" ? dir.toLowerCase() : dir;
+}
+
+/**
+ * Whether a worker's worktree belongs to the repository of `common` (the
+ * unit's checkout): a worker opened in another repository would do the unit's
+ * work there. Unknown on either side counts as a match.
+ */
+function sameRepo(worker, common) {
+  if (common === null) return true;
+  const own = commonDirOf(worker.worktree);
+  return own === null || own === common;
+}
+
 /** Mark the workers whose session is gone as lost, in the state `s`. */
 function markLost(s, ids, at) {
   for (const w of workersOf(s))
@@ -345,22 +372,32 @@ export function assignWorker(options, env = process.env) {
   const gone = workers
     .filter((w) => ["free", "assigned"].includes(w.status) && !alive(w, list))
     .map((w) => w.id);
+  const repo = unit.repo_dir ?? state.project_dir ?? null;
+  if (!repo)
+    throw new OrchestrateError(
+      `Unit ${id} has no checkout${unit.repo ? ` of ${unit.repo}` : ""}: resolve its repository first`
+    );
   const holder = workers.find(
     (w) => w.status === "assigned" && w.unit === id && !gone.includes(w.id)
   );
-  const worker =
-    holder ??
-    workers.find((w) => w.status === "free" && !gone.includes(w.id)) ??
-    null;
+  // A free worker takes the unit only when its worktree belongs to the
+  // unit's repository: the brief moves that worktree, never another checkout.
+  const common = holder ? null : commonDirOf(repo);
+  const free = workers.filter(
+    (w) => w.status === "free" && !gone.includes(w.id)
+  );
+  const fits = free.filter((w) => sameRepo(w, common));
+  const worker = holder ?? fits[0] ?? null;
   const at = now(env).toISOString();
   if (!worker) {
     if (gone.length > 0) updateState(dir, (s) => markLost(s, gone, at), env);
     const busy = workers.filter((w) => w.status === "assigned");
     const refused = busy.filter((w) => w.clear?.status === "refused");
+    const other = free.length - fits.length;
     const reason =
       workers.length === 0
         ? "no Desktop worker is open"
-        : `no free Desktop worker (${busy.length} assigned${refused.length ? `, ${refused.map((w) => w.id).join(", ")} refused a clear` : ""}${gone.length ? `, ${gone.join(", ")} lost` : ""})`;
+        : `no free Desktop worker${other ? ` in ${slash(repo)}` : ""} (${busy.length} assigned${other ? `, ${other} free in another repository` : ""}${refused.length ? `, ${refused.map((w) => w.id).join(", ")} refused a clear` : ""}${gone.length ? `, ${gone.join(", ")} lost` : ""})`;
     return { fallback: reason, lost: gone };
   }
 
@@ -368,11 +405,6 @@ export function assignWorker(options, env = process.env) {
   const top = orchestratorModel(options, config);
   const asked = modelOf(unit, config, options);
   const { model, narrowed } = workerModel(asked.model, top);
-  const repo = unit.repo_dir ?? state.project_dir ?? null;
-  if (!repo)
-    throw new OrchestrateError(
-      `Unit ${id} has no checkout${unit.repo ? ` of ${unit.repo}` : ""}: resolve its repository first`
-    );
   const base = stringOption(options.base) ?? defaultBranchOf(repo) ?? "main";
   const branch = branchOf(unit, dir);
   const held = Boolean(holder);

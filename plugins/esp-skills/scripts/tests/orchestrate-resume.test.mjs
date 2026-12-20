@@ -404,6 +404,36 @@ describe("resume after a restart", () => {
     assert.equal(s.units["01"].recovery.case, "usage-limit");
   });
 
+  test("units awaiting a human go again, unless an open critical stop holds them", () => {
+    const blocked = (extra = {}) => ({
+      status: "awaiting-human",
+      run_dir: join(dir, "units", "01"),
+      reason: "Which oven?",
+      question: "Which oven?",
+      ended_at: AT,
+      ...extra
+    });
+    setup({
+      units: [ship("01"), ship("02"), ship("03", { depends_on: ["01"] })],
+      entries: {
+        "01": blocked(),
+        "02": blocked({ recovery: { case: "critical", action: "owner" } }),
+        "03": { status: "blocked", reason: "dependency 01 is awaiting-human" }
+      }
+    });
+    updateState(dir, (s) => {
+      s.critical_stops = [{ id: "CS-1", status: "open", units: ["02"] }];
+    });
+    const out = resume(fakeIo().io);
+    assert.deepEqual(out.resumed, ["01"]);
+    const first = entry("01");
+    assert.equal(first.status, "pending");
+    assert.equal(first.resume, true);
+    assert.equal(first.question, null);
+    assert.equal(entry("02").status, "awaiting-human");
+    assert.equal(entry("03").status, "pending");
+  });
+
   test("the resume is logged as one decision", () => {
     setup({ units: [ship("01")], entries: { "01": running("01") } });
     resume(fakeIo().io);
