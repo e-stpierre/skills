@@ -26,7 +26,7 @@ import {
 import { actionFor, autonomyOf } from "./decide.mjs";
 import { ghJson } from "./epic.mjs";
 import { normalizeUnit, validateGraph } from "./graph.mjs";
-import { LANDED, unitRunDir } from "./next.mjs";
+import { isWaitUnit, LANDED, unitRunDir } from "./next.mjs";
 import { OWNER } from "./queue.mjs";
 import {
   newUnitEntry,
@@ -36,6 +36,7 @@ import {
   updateState,
   writeGraph
 } from "./state.mjs";
+import { refreshBlocked } from "./units.mjs";
 
 /**
  * The first response to each case. `counts`: it uses up one recovery of the
@@ -94,9 +95,9 @@ const REPORT_STATUSES = [
   "halted"
 ];
 /** Units with a child that reports. */
-const CHILD_KINDS = ["ship", "adopt", "plan", "fix", "investigate"];
+const CHILD_KINDS = ["ship", "adopt", "await-pr", "plan", "fix", "investigate"];
 /** Units whose work has to land on GitHub. */
-const MERGE_KINDS = ["ship", "adopt", "plan"];
+const MERGE_KINDS = ["ship", "adopt", "await-pr", "plan"];
 const ADDED_KINDS = ["fix", "investigate"];
 const STOPPED_STATUSES = ["failed", "halted", "awaiting-human", "stuck"];
 
@@ -239,6 +240,22 @@ function nameCase({ status, halt, text, ship }) {
   ];
 }
 
+/** True for a fix that works on the branch of another unit of the graph. */
+function isBorrowed(graph, unit, branch) {
+  const key = (u) => String(u.repo ?? "").toLowerCase();
+  return (
+    unit.kind === "fix" &&
+    branch !== null &&
+    graph.units.some(
+      (u) =>
+        u.id !== unit.id &&
+        u.kind !== "fix" &&
+        u.settings?.branch === branch &&
+        key(u) === key(unit)
+    )
+  );
+}
+
 /** Every unit that waits for `id`, directly or not, and has not landed. */
 function dependentsOf(graph, state, id) {
   const found = new Set([id]);
@@ -298,8 +315,11 @@ function usageLimit(limit, until, { again, at }) {
   return known > Date.parse(until) ? limit : { until };
 }
 
-/** Mark a unit merged (with its pull request) or done. */
-function land(dir, unit, { pull, pr, result }, env) {
+/**
+ * Mark a unit merged (with its pull request) or done. The units it stopped can
+ * go again.
+ */
+function land({ dir, graph, unit }, { pull, pr, result }, env) {
   const facts = {
     status: pull ? "merged" : "done",
     pr: pull?.url ?? pr ?? null,
@@ -321,6 +341,7 @@ function land(dir, unit, { pull, pr, result }, env) {
         recorded_at: at,
         ended_at: at
       };
+      refreshBlocked(s, graph, at);
     },
     env
   );
@@ -338,10 +359,11 @@ function land(dir, unit, { pull, pr, result }, env) {
  * says so, and a child that died may have merged before it could say so.
  */
 function tryLanding(
-  { dir, unit, status, report, pr, branch, shipDir },
+  { dir, graph, unit, status, report, pr, branch, shipDir },
   given,
   env
 ) {
+  const target = { dir, graph, unit };
   const merges =
     status === "merged" ||
     (status === "done" &&
@@ -358,16 +380,15 @@ function tryLanding(
   if (merges || (dead && unit.kind !== "investigate" && status !== "done")) {
     const pull = viewPull({ unit, pr, branch }, env);
     if (pull?.state === "MERGED")
-      return { landed: land(dir, unit, { pull }, env) };
+      return { landed: land(target, { pull }, env) };
     if (merges)
       refuse(pull ? `${pull.url} is ${pull.state}` : "it has no pull request");
     return { pull };
   }
   if (status !== "done") return {};
-  if (unit.kind !== "investigate")
-    return { landed: land(dir, unit, { pr }, env) };
+  if (unit.kind !== "investigate") return { landed: land(target, { pr }, env) };
   const result = resolve(dir, report?.result ?? join(shipDir, "result.md"));
-  if (existsSync(result)) return { landed: land(dir, unit, { result }, env) };
+  if (existsSync(result)) return { landed: land(target, { result }, env) };
   refuse(`${result} does not exist`);
   return {};
 }
@@ -406,6 +427,10 @@ export function cmdRecord(options, env = process.env) {
       `Unit ${id} is a ${unit.kind} unit: record reads only ${CHILD_KINDS.join(", ")} units`
     );
   const entry = state.units[id] ?? newUnitEntry();
+  if (isWaitUnit(unit, entry))
+    throw new OrchestrateError(
+      `Unit ${id} still waits for its pull request: record its wait with "wait record ${id}"`
+    );
   const again =
     given === "usage-limit" &&
     entry.status === "pending" &&
@@ -421,14 +446,20 @@ export function cmdRecord(options, env = process.env) {
   const report = readReport(dir, unit, entry.recorded_at);
   const end = shipEnd(ship, entry.recorded_at);
   const status = report?.status ?? end?.status ?? null;
-  const pr = report?.pr ?? ship?.pr ?? entry.pr ?? unit.pr ?? null;
-  const branch = unit.settings?.branch ?? ship?.branch ?? null;
+  const ownBranch = unit.settings?.branch ?? ship?.branch ?? null;
+  // The pull request of that branch belongs to the other unit: the fix must
+  // neither adopt it nor land with it.
+  const borrowed = isBorrowed(graph, unit, ownBranch);
+  const branch = borrowed ? null : ownBranch;
+  const pr = borrowed
+    ? null
+    : (report?.pr ?? ship?.pr ?? entry.pr ?? unit.pr ?? null);
   if (!given && !status)
     throw new OrchestrateError(
       `Nothing to record for unit ${id}: no new report, and its esp-ship run has not ended. Use --case died when its session is gone`
     );
   const { landed, pull } = tryLanding(
-    { dir, unit, status, report, pr, branch, shipDir },
+    { dir, graph, unit, status, report, pr, branch, shipDir },
     given,
     env
   );
@@ -662,6 +693,7 @@ function unitAdd(id, options, env) {
         sendAgain(entry);
         resumed.push(b);
       }
+      refreshBlocked(s, next, now(env).toISOString());
       s.phase = "run";
     },
     env
@@ -699,7 +731,12 @@ function unitRetry(id, options, env) {
       sendAgain(entry);
       entry.recovery = null;
       s.phase = "run";
-      return { unit: id, status: "pending", recoveries: entry.recoveries ?? 0 };
+      refreshBlocked(s, graph, now(env).toISOString());
+      return {
+        unit: id,
+        status: entry.status,
+        recoveries: entry.recoveries ?? 0
+      };
     },
     env
   );

@@ -82,10 +82,12 @@ Commands:
   approve              Record the approval of the graph and the master plan: phase run
   schedule             What may start now and why the rest waits, for the units an orchestrator
                        session runs. Reads only: { start, running, held, waiting, gates,
-                       stopped }, in checklist order. A held unit has every dependency landed
-                       and a reason: files (a shared file, or a missing **Files** list),
-                       resource, sequential, limit (max_parallel children) or usage-limit. A
-                       waiting unit names what it needs. gates: closed, waiting for the owner
+                       stopped }, in checklist order, with the ready fix and investigate units
+                       first. A held unit has every dependency landed and a reason: decision
+                       (an ask-and-wait item of the queue blocks it), files (a shared file, or
+                       a missing **Files** list), resource, sequential, limit (max_parallel
+                       children) or usage-limit. A waiting unit names what it needs. gates:
+                       closed, waiting for the owner
   pool                 The workers a graph needs: min(max_parallel, peak) + pool_spare, where
                        the peak is the most ship units that may run together. Prints the units
                        behind the peak, why it is below max_parallel (reason), the units a
@@ -108,7 +110,8 @@ Commands:
                        last unit left, else as a subagent
   unit <cmd> <id>      Unit transitions: start [--mode subagent|inline] (pending and ready,
                        or resumable, -> running), done --status merged|done [--pr <url>]
-                       [--merge-commit <sha>] (running -> merged or done), failed --reason
+                       [--merge-commit <sha>] (running -> merged or done; refused in a graph of
+                       session units, which record lands), failed --reason
                        <text> [--status failed|halted] and blocked --reason <text>
                        [--question <text>] (-> awaiting-human). A stopped unit blocks its
                        dependents. For the units of an orchestrator session: add --kind
@@ -155,14 +158,18 @@ Commands:
   brief                The whole run in a short text (under 6,000 characters), for a session
                        with no memory: settings, progress (finished units counted, not
                        listed), running children, held and stopped units with their reasons,
-                       events not handled, questions waiting for the owner, and the next
-                       allowed actions from the scheduler, the queue and the recoveries. Each
-                       list is cut at a limit and says how many were left out
+                       events not handled, questions waiting for the owner, open queue
+                       items, and the next allowed actions from the scheduler, the
+                       queue and the recoveries. Each list is cut at a limit and says
+                       how many were left out
   resume               Make running units resumable (--resume, same unit run directory),
                        restart the started waits with their state file, and send the units
-                       awaiting a human again; their blocked dependents become pending
+                       awaiting a human again; their blocked dependents become pending. In
+                       a graph of session units only the waits restart, and check lists the
+                       running units: record --case died continues one whose child is gone
   outcome              For a graph of session units: what landed, what did not and why, the
-                       decisions by risk and the deferred items. Else the outcome of the run: merged, partial, awaiting-human, halted or failed
+                       decisions by risk, and the deferred and open items. Else the outcome of
+                       the run: merged, partial, awaiting-human, halted or failed
                        (running until every unit is terminal), one entry per unit, the dirty
                        checkouts, and the command that resumes the run
 
@@ -215,7 +222,8 @@ Options:
                             unit add: the title of the unit
   --detail <text>           queue add: what the title leaves out, in a few sentences
   --blocks <id>             queue add, unit add: a unit that cannot continue without it
-                            (repeatable, or comma-separated)
+                            (repeatable, or comma-separated). schedule holds the units of an
+                            item whose decision waits for the owner (ask-and-wait)
   --evidence <path|url>     queue add: a file or a link that shows it (repeatable)
   --choice <text>           queue add: an option to decide between (repeatable): a, b, c in order
   --recommended <letter>    queue add: the recommended choice (required with --choice)

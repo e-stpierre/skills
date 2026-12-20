@@ -17,6 +17,7 @@ import { configOf, runDirOf, stringOption } from "../ship/state.mjs";
 import { isLanded, parseEpic, readEpic } from "./epic.mjs";
 import { topoOrder } from "./graph.mjs";
 import { isWaitUnit, LANDED } from "./next.mjs";
+import { readQueue } from "./queue.mjs";
 import {
   MAX_PARALLEL_LIMIT,
   OrchestrateError,
@@ -123,25 +124,42 @@ function currentMilestone(graph, landed) {
 }
 
 /** True while a usage limit { until } holds. With no reset time, it holds. */
-const limitHolds = (limit, at) =>
+export const limitHolds = (limit, at) =>
   Boolean(limit) && !(limit.until && Date.parse(limit.until) <= at.getTime());
 
+/** Unit ID -> the items it cannot continue without until the owner answers. */
+function awaitedItems(queue) {
+  const items = new Map();
+  for (const item of queue)
+    if (item.status === "waiting" && item.decided?.action === "ask-and-wait")
+      for (const id of item.blocks)
+        items.set(id, [...(items.get(id) ?? []), item.id]);
+  return items;
+}
+
+/** Units that repair the run: something already started waits for them. */
+const isRepair = (unit) => ["fix", "investigate"].includes(unit.kind);
+
 /**
- * What may start now, in checklist order, and why the rest waits:
+ * What may start now and why the rest waits, in checklist order, except that
+ * the ready fixes and investigations get a slot before the other units:
  * - start: the units to start, all of them together
  * - running: the units with a child or a wait
  * - held: the units with every dependency landed that cannot start, each with
- *   a reason: files, resource, limit, sequential or usage-limit
+ *   a reason: decision (an answer of the owner, see `items`), files,
+ *   resource, limit, sequential or usage-limit
  * - waiting: the units with a dependency left (`needs`)
  * - gates: the closed gates that wait only for the owner
  * - stopped: the units that failed, are stuck or wait for a human
- * `opened` holds the gates ticked since the graph was recorded. A usage limit
- * is read from `usage_limit: { until }` of the state.
+ * `opened` holds the gates ticked since the graph was recorded, and `queue` the
+ * items of the queue: one that must wait for the owner (`ask-and-wait`) holds
+ * the units it blocks. A usage limit is read from `usage_limit: { until }` of
+ * the state.
  */
 export function scheduleOf(
   state,
   graph,
-  { opened = new Set(), at = new Date() } = {}
+  { opened = new Set(), queue = [], at = new Date() } = {}
 ) {
   const entryOf = (id) => state.units[id] ?? { status: "pending" };
   const landed = (id) => LANDED.has(entryOf(id).status) || opened.has(id);
@@ -149,6 +167,7 @@ export function scheduleOf(
   const current = sequential ? currentMilestone(graph, landed) : null;
   const closure = dependencyClosure(graph);
   const limited = limitHolds(state.usage_limit, at);
+  const awaited = awaitedItems(queue);
   const max = state.settings.max_parallel;
   const left = graph.units.filter((u) => !landed(u.id));
   const children = left.filter((u) => entryOf(u.id).status === "running");
@@ -162,6 +181,7 @@ export function scheduleOf(
     gates: [],
     stopped: []
   };
+  const ready = [];
   for (const unit of left) {
     const { id } = unit;
     const entry = entryOf(id);
@@ -184,6 +204,18 @@ export function scheduleOf(
     }
     if (unit.kind === "gate") {
       out.gates.push(id);
+      continue;
+    }
+    ready.push(unit);
+  }
+  for (const unit of [
+    ...ready.filter(isRepair),
+    ...ready.filter((u) => !isRepair(u))
+  ]) {
+    const { id } = unit;
+    const entry = entryOf(id);
+    if (awaited.has(id)) {
+      out.held.push({ id, reason: "decision", items: awaited.get(id) });
       continue;
     }
     if (!isWaitUnit(unit, entry)) {
@@ -344,7 +376,7 @@ function recordedRun(options) {
     throw new OrchestrateError(
       `No task graph recorded in ${dir}: run "orchestrate.mjs intake --record" first`
     );
-  return { state, graph };
+  return { dir, state, graph };
 }
 
 /**
@@ -366,13 +398,14 @@ export function openedGates(state, graph) {
 
 /** schedule --run-dir <path>: what may start now, and why the rest waits. */
 export function cmdSchedule(options, env = process.env) {
-  const { state, graph } = recordedRun(options);
+  const { dir, state, graph } = recordedRun(options);
   if (state.interactive !== "off" && !state.approved)
     throw new OrchestrateError(
       'The graph is not approved yet: run "orchestrate.mjs approve" first'
     );
   return scheduleOf(state, graph, {
     opened: openedGates(state, graph),
+    queue: readQueue(dir),
     at: now(env)
   });
 }

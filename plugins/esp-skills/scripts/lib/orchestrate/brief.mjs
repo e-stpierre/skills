@@ -16,7 +16,6 @@ import { join } from "node:path";
 import { now } from "../../runs.mjs";
 import { configOf, runDirOf } from "../ship/state.mjs";
 import { autonomyOf } from "./decide.mjs";
-import { SESSION_KINDS } from "./graph.mjs";
 import {
   effectiveStatuses,
   LANDED,
@@ -26,9 +25,10 @@ import {
   TERMINAL
 } from "./next.mjs";
 import { readQueue } from "./queue.mjs";
-import { openedGates, scheduleOf } from "./schedule.mjs";
+import { REPEATED } from "./recover.mjs";
+import { limitHolds, openedGates, scheduleOf } from "./schedule.mjs";
 import { readGraph, readState, updateState } from "./state.mjs";
-import { cmdOutcome as cmdEngineOutcome } from "./units.mjs";
+import { cmdOutcome as cmdEngineOutcome, isSessionGraph } from "./units.mjs";
 
 export const BRIEF_LIMIT = 6000;
 const FIRST_CAP = 10;
@@ -76,15 +76,16 @@ function stoppedAction(id, entry) {
   const action = entry.recovery?.action;
   const by = { fix: "fix", investigate: "investigate" }[action];
   if (by)
-    return `unit add --kind ${by} --blocks ${id} (${entry.recovery.case}), then unit retry ${id}`;
-  if (entry.status === "stuck")
-    return `ask the owner, then unit retry ${id} --by owner`;
+    return `unit add --kind ${by} --blocks ${id} (${entry.recovery.case}): ${id} goes again after it`;
+  // Only the owner sends a unit past its recoveries again.
+  const retry = `unit retry ${id}${entry.recovery?.case === REPEATED ? " --by owner" : ""}`;
+  if (entry.status === "stuck") return `ask the owner, then ${retry}`;
   if (action === "decide")
-    return `queue add and decide for ${id}, then unit retry ${id}`;
+    return `queue add and decide for ${id}, then ${retry}`;
   if (action === "critical-stop")
-    return `push what only the owner can fix, then unit retry ${id}`;
+    return `push what only the owner can fix, then ${retry}`;
   if (action === "ask-owner" || entry.status === "awaiting-human")
-    return `ask the owner, then unit retry ${id}`;
+    return `ask the owner, then ${retry}`;
   return `look at ${id} (${entry.status}), then unit add or unit retry`;
 }
 
@@ -95,6 +96,8 @@ export function briefOf(dir, state, graph, env = process.env) {
   const opened = graph ? openedGates(state, graph) : new Set();
   const queue = readQueue(dir);
   const events = unhandledEvents(dir, state);
+  const at = now(env);
+  const limit = limitHolds(state.usage_limit, at) ? state.usage_limit : null;
   const brief = {
     request: state.request,
     epic: graph?.epic?.title ?? null,
@@ -107,7 +110,7 @@ export function briefOf(dir, state, graph, env = process.env) {
       pool_spare: config.pool_spare,
       max_recoveries: config.max_recoveries,
       merge_policy: state.settings.merge_policy,
-      usage_limit: state.usage_limit ?? null
+      usage_limit: limit
     },
     progress: null,
     running: [],
@@ -115,6 +118,7 @@ export function briefOf(dir, state, graph, env = process.env) {
     stopped: [],
     events,
     questions: queue.filter((i) => i.status === "waiting"),
+    open: queue.filter((i) => i.status === "open"),
     queue_counts: {},
     next: []
   };
@@ -132,7 +136,7 @@ export function briefOf(dir, state, graph, env = process.env) {
     counts[statuses[id]] = (counts[statuses[id]] ?? 0) + 1;
   const schedule =
     state.phase === "run"
-      ? scheduleOf(state, graph, { opened, at: now(env) })
+      ? scheduleOf(state, graph, { opened, queue, at })
       : null;
   const byId = new Map(graph.units.map((u) => [u.id, u]));
   brief.progress = {
@@ -162,11 +166,10 @@ export function briefOf(dir, state, graph, env = process.env) {
     }));
 
   const next = brief.next;
-  if (state.phase !== "run")
-    next.push({
-      action: "approve",
-      note: `the run is in phase ${state.phase}`
-    });
+  if (state.phase === "approve")
+    next.push({ action: "approve", note: "the graph waits for its approval" });
+  if (state.phase === "done")
+    next.push({ action: "outcome", note: "the run is done" });
   if (brief.questions.length > 0)
     next.push({
       action: "ask-owner",
@@ -176,6 +179,11 @@ export function briefOf(dir, state, graph, env = process.env) {
     next.push({
       action: "handle-events",
       note: `${events.length} event(s) not handled yet`
+    });
+  if (brief.open.length > 0)
+    next.push({
+      action: "triage",
+      note: `${brief.open.length} open item(s), from ${brief.open[0].id}: decide, resolve or defer each one`
     });
   for (const s of brief.stopped)
     next.push({ action: "recover", note: stoppedAction(s.id, s.entry) });
@@ -189,10 +197,10 @@ export function briefOf(dir, state, graph, env = process.env) {
       action: "wait-owner",
       note: `gate ${id} is closed: ${short(byId.get(id)?.title, 50)}`
     });
-  if (state.usage_limit)
+  if (limit)
     next.push({
       action: "wait",
-      note: `usage limit${state.usage_limit.until ? ` until ${state.usage_limit.until}` : ""}`
+      note: `usage limit${limit.until ? ` until ${limit.until}` : ""}`
     });
   if (
     next.length === 0 &&
@@ -246,7 +254,7 @@ export function renderBrief(brief, cap) {
       "Held",
       brief.held.map(
         (h) =>
-          `${h.id}: ${h.reason}${h.with?.length ? ` with ${h.with.join(", ")}` : ""}${h.until ? ` until ${h.until}` : ""}`
+          `${h.id}: ${h.reason}${h.with?.length ? ` with ${h.with.join(", ")}` : ""}${h.items ? ` on ${h.items.join(", ")}` : ""}${h.until ? ` until ${h.until}` : ""}`
       ),
       cap
     )
@@ -279,10 +287,17 @@ export function renderBrief(brief, cap) {
           `${i.id} (${i.unit}, ${i.kind}) ${short(i.title, 70)}; options ${i.options.map((o) => o.key).join("/") || "none"}, recommended ${i.recommended ?? "none"}${i.default_applied ? `, default ${i.default_applied} applied` : ""}`
       ),
       cap
+    ),
+    ...listOf(
+      "Open queue items",
+      brief.open.map(
+        (i) => `${i.id} (${i.unit}, ${i.kind}) ${short(i.title, 70)}`
+      ),
+      cap
     )
   );
   const q = Object.entries(brief.queue_counts)
-    .filter(([k]) => k !== "waiting")
+    .filter(([k]) => !["waiting", "open"].includes(k))
     .map(([k, n]) => `${n} ${k}`);
   if (q.length > 0) out.push(`Queue: ${q.join(", ")}`);
   out.push(
@@ -374,6 +389,9 @@ export function sessionOutcomeOf(dir, state, graph, env = process.env) {
         title: i.title,
         reason: i.deferred?.reason ?? null
       })),
+    open: queue
+      .filter((i) => i.status === "open")
+      .map((i) => ({ id: i.id, unit: i.unit, kind: i.kind, title: i.title })),
     questions_waiting: queue.filter((i) => i.status === "waiting").length,
     resume: resumeCommand(dir),
     units: byId.size
@@ -387,8 +405,7 @@ export function sessionOutcomeOf(dir, state, graph, env = process.env) {
 export function cmdOutcome(options, env = process.env) {
   const dir = runDirOf(options);
   const graph = readGraph(dir);
-  if (!graph?.units.some((u) => SESSION_KINDS.includes(u.kind)))
-    return cmdEngineOutcome(options, env);
+  if (!graph || !isSessionGraph(graph)) return cmdEngineOutcome(options, env);
   const state = readState(dir);
   const outcome = sessionOutcomeOf(dir, state, graph, env);
   if (outcome.finished && state.phase !== "done")

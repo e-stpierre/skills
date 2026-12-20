@@ -428,6 +428,47 @@ describe("a child that finished", () => {
   });
 });
 
+describe("an await-pr unit", () => {
+  const found = () => {
+    setup({ units: [ship("01", { kind: "await-pr", settings: {} })] });
+    updateState(dir, (s) => {
+      s.units["01"].pr = PR;
+    });
+  };
+
+  test("that found its pull request lands once GitHub confirms the merge", () => {
+    found();
+    report("01", { status: "merged" });
+    github("OPEN");
+    assert.throws(() => record("01"), /pull\/7 is OPEN/);
+    github("MERGED");
+    const out = record("01");
+    assert.equal(out.status, "merged");
+    assert.equal(entry("01").pr, PR);
+  });
+
+  test("that found its pull request recovers from a dead child", () => {
+    found();
+    github("OPEN");
+    const out = record("01", "--case", "died");
+    assert.equal(out.recoveries, 1);
+    assert.equal(out.response.resume.how, "adopt");
+    assert.equal(out.response.resume.pr, PR);
+    assert.deepEqual(starts(), ["01"]);
+  });
+
+  test("that still waits has no child to record", () => {
+    setup({
+      units: [ship("01", { kind: "await-pr", settings: {} })],
+      statuses: { "01": "waiting" }
+    });
+    assert.throws(
+      () => record("01", "--case", "died"),
+      /record its wait with "wait record 01"/
+    );
+  });
+});
+
 describe("what record refuses", () => {
   test("a child that may still be working", () => {
     assert.throws(() => record("01"), /Nothing to record for unit 01/);
@@ -597,7 +638,7 @@ describe("unit add and unit retry", () => {
     assert.equal(fix.repo, "o/shop");
     assert.equal(fix.repo_dir, "/shop");
     assert.equal(fix.settings.branch, "bake/01");
-    assert.deepEqual(starts(), ["03", "f1"]);
+    assert.deepEqual(starts(), ["f1", "03"]);
     assert.deepEqual(schedule().waiting[0], { id: "01", needs: ["f1"] });
     restart("f1");
     report("f1", { status: "done" });
@@ -605,6 +646,62 @@ describe("unit add and unit retry", () => {
     const [first] = schedule().start;
     assert.equal(first.id, "01");
     assert.equal(first.resume, true);
+  });
+
+  test("a dead fix never adopts the pull request of the branch it works on", () => {
+    report("01", { status: "failed", summary: "rebase conflict in a menu" });
+    record("01");
+    add("f1", "fix", "--blocks", "01", "--branch", "bake/01");
+    github("OPEN");
+    restart("f1");
+    let { resume } = record("f1", "--case", "died").response;
+    assert.equal(resume.how, "start");
+    assert.equal(resume.pr, null);
+    assert.equal(entry("f1").pr, null);
+    shipRun("f1", { branch: "bake/01", pr: PR });
+    restart("f1");
+    ({ resume } = record("f1", "--case", "died").response);
+    assert.equal(resume.how, "resume");
+    assert.equal(resume.pr, null);
+  });
+
+  test("a dependent recorded as blocked goes on once its cause is gone", () => {
+    const brief = ["--kind", "fix", "--brief", "Mend it", "--blocks", "01"];
+    for (const again of [
+      ["unit", "retry", "01"],
+      ["unit", "add", "f1", ...brief]
+    ]) {
+      setup();
+      cli("unit", "failed", "01", "--reason", "The oven broke");
+      assert.equal(entry("02").status, "blocked");
+      cli(...again);
+      assert.equal(entry("02").status, "pending");
+    }
+    setup({ units: [ship("01"), ship("02", { depends_on: ["01"] })] });
+    cli("unit", "failed", "01", "--reason", "The oven broke");
+    cli("unit", "retry", "01");
+    restart("01");
+    report("01", { status: "merged", pr: PR });
+    github("MERGED");
+    record("01");
+    assert.deepEqual(starts(), ["02"]);
+    const out = cli("outcome");
+    assert.equal(out.finished, false);
+    assert.equal(out.status, "running");
+    assert.equal(readState(dir).phase, "run");
+  });
+
+  test("a landed unit unblocks a dependent that was recorded as blocked", () => {
+    updateState(dir, (s) => {
+      Object.assign(s.units["02"], {
+        status: "blocked",
+        reason: "dependency 01 is failed"
+      });
+    });
+    report("01", { status: "merged", pr: PR });
+    github("MERGED");
+    record("01");
+    assert.equal(entry("02").status, "pending");
   });
 
   test("one fix serves every unit a broken base stops", () => {
@@ -628,7 +725,7 @@ describe("unit add and unit retry", () => {
 
   test("a running unit can have an investigation beside it", () => {
     add("i1", "investigate");
-    assert.deepEqual(starts(), ["03", "i1"]);
+    assert.deepEqual(starts(), ["i1", "03"]);
     assert.equal(entry("01").status, "running");
   });
 
@@ -663,5 +760,35 @@ describe("unit add and unit retry", () => {
     cli("unit", "retry", "01");
     assert.equal(entry("01").reason, null);
     assert.deepEqual(starts(), ["01", "03"]);
+  });
+});
+
+describe("the old engine commands on a session graph", () => {
+  test("unit done is refused, since only record checks the merge", () => {
+    assert.throws(
+      () => cli("unit", "done", "01", "--status", "merged"),
+      /land it with "record --unit 01"/
+    );
+    assert.equal(entry("01").status, "running");
+  });
+
+  test("resume changes no child, restarts the waits and lists what to check", () => {
+    setup({
+      units: [ship("01"), ship("02"), ship("03", { kind: "check" })],
+      statuses: { "01": "running", "02": "awaiting-human", "03": "waiting" }
+    });
+    updateState(dir, (s) => {
+      s.waits["03"] = { kind: "command", status: "started", restart: false };
+      s.units["02"].run_dir = join(dir, "units", "02");
+      s.units["02"].reason = "It used up its recoveries";
+      s.units["02"].recovery = { case: "repeated-failure", action: "decide" };
+    });
+    const before = [entry("01"), entry("02")];
+    const out = cli("resume");
+    assert.deepEqual(out.check, ["01"]);
+    assert.deepEqual(out.resumed, []);
+    assert.deepEqual(out.restarted, ["03"]);
+    assert.deepEqual([entry("01"), entry("02")], before);
+    assert.equal(readState(dir).waits["03"].restart, true);
   });
 });

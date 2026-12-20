@@ -9,7 +9,7 @@
 // (see milestones.mjs).
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   ConfigError,
@@ -18,6 +18,7 @@ import {
   loadConfig
 } from "../../config.mjs";
 import { withLock } from "../lock.mjs";
+import { replaceFile } from "../replace-file.mjs";
 import { now } from "../../runs.mjs";
 
 export class ShipError extends Error {
@@ -138,9 +139,7 @@ export function readJson(path) {
 }
 
 export function writeJson(path, data) {
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, "utf8");
-  renameSync(tmp, path);
+  replaceFile(path, `${JSON.stringify(data, null, 2)}\n`);
 }
 
 export function runDirOf(options) {

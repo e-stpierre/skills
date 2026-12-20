@@ -133,11 +133,11 @@ describe("schedule", () => {
       other("look", "investigate", { resources: ["oven"] }),
       ship("b")
     ];
-    assert.deepEqual(starts(schedule(units)), ["a", "look", "b"]);
+    assert.deepEqual(starts(schedule(units)), ["look", "a", "b"]);
     assert.deepEqual(holds(schedule(units, {}, { max: 2 })), [["b", "limit"]]);
     assert.deepEqual(starts(schedule(units, {}, { mode: "sequential" })), [
-      "a",
-      "look"
+      "look",
+      "a"
     ]);
   });
 
@@ -178,6 +178,54 @@ describe("schedule", () => {
     assert.deepEqual(starts(run({ a: "running" })), ["fix-a"]);
     assert.deepEqual(starts(run({ "fix-a": "running" })), []);
     assert.deepEqual(starts(run({ "fix-a": "done" })), ["a"]);
+  });
+
+  test("a freed slot goes to a fix before the next ready milestone", () => {
+    const units = [
+      ship("a", { depends_on: ["fix-a"] }),
+      ...["b", "c", "d", "e"].map((id) => ship(id)),
+      ship("fix-a", { kind: "fix", files: ["src/a.js", "src/d.js"] })
+    ];
+    const busy = { b: "running", c: "running" };
+    const out = schedule(units, busy);
+    assert.deepEqual(starts(out), ["fix-a"]);
+    assert.deepEqual(holds(out), [
+      ["d", "files"],
+      ["e", "limit"]
+    ]);
+    const full = schedule(units, { ...busy, e: "running" });
+    assert.deepEqual(holds(full), [
+      ["fix-a", "limit"],
+      ["d", "limit"]
+    ]);
+  });
+
+  test("a question that must wait for the owner holds the units it blocks", () => {
+    const units = [ship("a"), ship("b"), ship("c"), ship("d")];
+    const item = (n, action, blocks, status = "waiting") => ({
+      id: `AO-${n}`,
+      unit: "a",
+      status,
+      blocks,
+      decided: action && { action }
+    });
+    const out = schedule(
+      units,
+      {},
+      {
+        queue: [
+          item(1, "ask-and-wait", ["b"]),
+          item(2, "ask-and-wait", ["b"]),
+          item(3, "ask-and-apply", ["c"]),
+          item(4, null, ["c"], "open"),
+          item(5, "ask-and-wait", ["d"], "resolved")
+        ]
+      }
+    );
+    assert.deepEqual(starts(out), ["a", "c", "d"]);
+    assert.deepEqual(out.held, [
+      { id: "b", reason: "decision", items: ["AO-1", "AO-2"] }
+    ]);
   });
 
   test("a usage limit holds every child until its reset", () => {

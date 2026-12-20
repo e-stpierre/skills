@@ -17,7 +17,7 @@ import { resolve } from "node:path";
 import { expandHome } from "../../config.mjs";
 import { now } from "../../runs.mjs";
 import { runDirOf, SHA, stringOption } from "../ship/state.mjs";
-import { PR_KINDS, topoOrder } from "./graph.mjs";
+import { PR_KINDS, SESSION_KINDS, topoOrder } from "./graph.mjs";
 import {
   awaitsRelaunch,
   effectiveStatuses,
@@ -88,6 +88,13 @@ function choice(options, key, allowed, fallback) {
     );
   return value;
 }
+
+/**
+ * True for a graph that an orchestrator session runs: the work of each of its
+ * units is a child session, and only `record` and `unit retry` settle those.
+ */
+export const isSessionGraph = (graph) =>
+  graph.units.some((u) => SESSION_KINDS.includes(u.kind));
 
 /** Units in a run phase only: after intake and the plan approval. */
 function requireRunPhase(state) {
@@ -322,6 +329,10 @@ export function cmdUnit(args, options, env = process.env) {
     case "start":
       return unitStart(dir, graph, unit, options, env);
     case "done":
+      if (isSessionGraph(graph))
+        throw new OrchestrateError(
+          `Unit ${unit.id} is run by an orchestrator session: land it with "record --unit ${unit.id}", which checks its pull request`
+        );
       return unitDone(dir, graph, unit, options, env);
     case "failed":
       return unitStop(dir, graph, unit, env, {
@@ -575,6 +586,10 @@ export function cmdHousekeep(options, env = process.env) {
  * go again: an esp-ship unit resumes, a wait restarts with a new deadline.
  * Their blocked dependents become pending. A run stopped before its graph
  * was recorded or approved has nothing to resume: `next` picks it up.
+ *
+ * In the graph of an orchestrator session only the waits restart. Its other
+ * units stay as they are, and `check` lists the running ones: `record --case
+ * died` continues a unit whose child is gone.
  */
 export function cmdResume(options, env = process.env) {
   const dir = runDirOf(options);
@@ -586,6 +601,7 @@ export function cmdResume(options, env = process.env) {
       resumed: [],
       restarted: [],
       unblocked: [],
+      check: [],
       reason: `Nothing to resume in phase ${state.phase}`
     };
   const byId = new Map(graph.units.map((u) => [u.id, u]));
@@ -595,11 +611,15 @@ export function cmdResume(options, env = process.env) {
       const at = now(env).toISOString();
       const resumed = [];
       const restarted = [];
+      const check = [];
+      const session = isSessionGraph(graph);
       for (const id of topoOrder(graph)) {
         const unit = byId.get(id);
         const entry = s.units[id];
         const wait = s.waits[id];
-        if (entry.status === "running") {
+        if (session && !isWaitUnit(unit, entry)) {
+          if (entry.status === "running") check.push(id);
+        } else if (entry.status === "running") {
           entry.resume = true;
           resumed.push(id);
         } else if (entry.status === "waiting" && wait) {
@@ -628,7 +648,7 @@ export function cmdResume(options, env = process.env) {
         (id) => s.units[id].status === "pending"
       );
       if (s.phase === "done") s.phase = "run";
-      return { phase: s.phase, resumed, restarted, unblocked };
+      return { phase: s.phase, resumed, restarted, unblocked, check };
     },
     env
   );

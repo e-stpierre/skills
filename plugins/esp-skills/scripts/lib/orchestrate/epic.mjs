@@ -616,10 +616,7 @@ export function unitStates(graph, { opened = new Set(), env = process.env }) {
       };
     else
       states[unit.id] = {
-        // esp-ship --resume needs the ship.json of the run.
-        state: existsSync(join(unit.run_dir, "ship.json"))
-          ? "resumable"
-          : "not-started",
+        state: hasShipRun(unit) ? "resumable" : "not-started",
         ...none
       };
   }
@@ -663,10 +660,17 @@ export function readEpic(
 // Intake
 // ---------------------------------------------------------------------------
 
+/** True when the unit has an esp-ship run that --resume can continue. */
+function hasShipRun(unit) {
+  return Boolean(unit.run_dir) && existsSync(join(unit.run_dir, "ship.json"));
+}
+
 /** The orchestrate.json fields of a unit, from its state at intake. */
 function entryOf(unit, { state, pr, merge_commit }, at) {
   const found = { pr, merge_commit, run_dir: unit.run_dir };
-  if (!isLanded(state)) return found;
+  if (!isLanded(state))
+    // The first child continues the esp-ship run an earlier session left.
+    return hasShipRun(unit) ? { ...found, resume: true } : found;
   return {
     ...found,
     status: state === "merged" ? "merged" : "done",

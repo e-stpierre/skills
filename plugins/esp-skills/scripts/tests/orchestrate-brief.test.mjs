@@ -168,6 +168,119 @@ describe("brief", () => {
   });
 });
 
+describe("the next actions of the brief", () => {
+  const stopped = (status, recovery) => {
+    setup([ship(1)], {
+      M01: { status, reason: "It burned", recoveries: 2, recovery }
+    });
+    return brief();
+  };
+
+  test("a unit that needs a fix is not sent again by hand", () => {
+    const text = stopped("failed", { case: "conflict", action: "fix", at: AT });
+    assert.match(text, /unit add --kind fix --blocks M01/);
+    assert.doesNotMatch(text, /unit retry/);
+  });
+
+  test("only the owner sends a repeated failure again", () => {
+    const recovery = { case: "repeated-failure", action: "decide", at: AT };
+    for (const status of ["awaiting-human", "stuck"])
+      assert.match(stopped(status, recovery), /unit retry M01 --by owner/);
+    const other = { case: "decision", action: "decide", at: AT };
+    assert.doesNotMatch(stopped("awaiting-human", other), /--by owner/);
+  });
+
+  test("approve comes only in phase approve, and outcome in phase done", () => {
+    const landed = { M01: { status: "merged" } };
+    setup([ship(1)], landed, { phase: "done" });
+    assert.match(brief(), /- outcome: the run is done/);
+    assert.doesNotMatch(brief(), /approve:/);
+  });
+
+  test("the graph that waits for its approval is approved first", () => {
+    const pending = { M01: { status: "pending" } };
+    setup([ship(1)], pending, { phase: "approve", approved: false });
+    assert.match(brief(), /- approve: /);
+  });
+
+  test("a usage limit is gone after its reset", () => {
+    const until = "2026-03-02T07:00:00.000Z";
+    const usage_limit = { until };
+    setup([ship(1)], { M01: { status: "pending" } }, { usage_limit });
+    assert.match(brief(), /- start: M01/);
+    assert.doesNotMatch(brief(), /usage limit/);
+    setup([ship(1)], { M01: { status: "merged" } }, { usage_limit });
+    assert.match(brief(), /- outcome: every unit is terminal/);
+  });
+
+  const raise = (title, extra = {}) =>
+    addItem(
+      dir,
+      {
+        unit: "M01",
+        kind: "bug",
+        title,
+        detail: null,
+        evidence: [],
+        choices: [],
+        recommended: null,
+        applied: null,
+        blocks: [],
+        ...extra
+      },
+      ENV
+    ).item;
+
+  test("open items are triaged before anything starts, and kept in the outcome", () => {
+    setup([ship(1), ship(2)], {
+      M01: { status: "merged" },
+      M02: { status: "pending" }
+    });
+    const { id } = raise("The till rounds up");
+    const text = brief();
+    assert.match(text, /Open queue items \(1\):\n- AO-1 \(M01, bug\) The till/);
+    assert.ok(text.indexOf("- triage: 1 open") < text.indexOf("- start: M02"));
+    assert.match(text, /- triage: /);
+    assert.deepEqual(outcome().open, [
+      { id, unit: "M01", kind: "bug", title: "The till rounds up" }
+    ]);
+  });
+
+  test("a held decision is named with its item, until the owner answers", () => {
+    setup([ship(1), ship(2, { depends_on: [] })], {
+      M01: { status: "running" },
+      M02: { status: "pending" }
+    });
+    const { id } = raise("Which flour?", {
+      kind: "question",
+      choices: [
+        { key: "a", text: "rye" },
+        { key: "b", text: "wheat" }
+      ],
+      recommended: "a",
+      blocks: ["M02"]
+    });
+    writeFileSync(
+      join(dir, "run.json"),
+      JSON.stringify({
+        id: "bakery",
+        type: "skill",
+        status: "running",
+        started_at: AT
+      })
+    );
+    const cli = (...args) => run([...args, "--run-dir", dir], ENV).output;
+    cli("decide", "--item", id, "--importance", "owner-only");
+    assert.match(brief(), /- M02: decision on AO-1/);
+    assert.deepEqual(cli("schedule").start, []);
+    cli("answer", "--item", id, "--option", "a");
+    assert.deepEqual(
+      cli("schedule").start.map((u) => u.id),
+      ["M02"]
+    );
+  });
+});
+
 describe("outcome", () => {
   test("lists what landed, what did not and why, decisions by risk and deferred items", () => {
     const units = [ship(1), ship(2), ship(3)];

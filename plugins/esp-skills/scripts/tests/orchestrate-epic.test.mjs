@@ -470,6 +470,44 @@ describe("recording", () => {
     assert.match(next.stderr, /Unit 01 is a ship unit/);
   });
 
+  test("a milestone with an esp-ship run is offered to a child that resumes it", () => {
+    const rows = "- [ ] [01 A](01_a.md)\n- [ ] [02 B](02_b.md)\n";
+    const more = "- [ ] [03 C](03_c.md)\n- [ ] [04 D](04_d.md)\n";
+    const index = epic(
+      rows + more,
+      simplePlans("01_a", "02_b", "03_c", "04_d")
+    );
+    setPulls([pull("feature/03-c", "OPEN"), pull("feature/04-d", "OPEN")]);
+    for (const n of ["01", "03"]) {
+      const left = join(tmp, "runs", `tea-room-${n}`);
+      mkdirSync(left, { recursive: true });
+      writeFileSync(join(left, "ship.json"), "{}");
+    }
+    const run = join(tmp, "run");
+    const ok = (...args) => {
+      const r = cli(...args);
+      assert.equal(r.code, 0, r.stderr);
+      return r.stdout;
+    };
+    ok(RUNS, "create", "tea", "--run-dir", run);
+    ok(
+      SCRIPT,
+      ...["init", "--run-dir", run, "--request", "Ship the epic"],
+      ...["--project-dir", shop, "--max-parallel", "4"]
+    );
+    intake(index, "--run-dir", run, "--record");
+    const { start } = JSON.parse(ok(SCRIPT, "schedule", "--run-dir", run));
+    assert.deepEqual(
+      start.map((u) => [u.id, u.resume ?? false]),
+      [
+        ["01", true],
+        ["02", false],
+        ["03", true],
+        ["04", false]
+      ]
+    );
+  });
+
   test("--graph and --epic together are a usage error", () => {
     const r = cli(SCRIPT, "intake", "--epic", "a.md", "--graph", "b.json");
     assert.equal(r.code, 2);

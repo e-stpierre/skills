@@ -11,9 +11,10 @@
 // Item statuses: open (the orchestrator has to look at it), waiting (the owner
 // was asked), deferred and resolved.
 
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { withLock } from "../lock.mjs";
+import { replaceFile } from "../replace-file.mjs";
 import { now } from "../../runs.mjs";
 import { runDirOf, stringOption } from "../ship/state.mjs";
 import { OrchestrateError, readGraph, readState } from "./state.mjs";
@@ -81,13 +82,10 @@ export function updateQueue(dir, fn, env = process.env) {
   return withLock(path, () => {
     const items = readQueue(dir);
     const result = fn(items, now(env).toISOString());
-    const tmp = `${path}.${process.pid}.tmp`;
-    writeFileSync(
-      tmp,
-      items.map((item) => `${JSON.stringify(item)}\n`).join(""),
-      "utf8"
+    replaceFile(
+      path,
+      items.map((item) => `${JSON.stringify(item)}\n`).join("")
     );
-    renameSync(tmp, path);
     writeFileSync(askPath(dir), renderQueue(items), "utf8");
     return result;
   });
