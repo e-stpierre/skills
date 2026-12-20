@@ -141,19 +141,20 @@
           "type": "boolean"
         },
         "body_from_run": {
-          "description": "esp-ship, and esp-pr with a run directory: build the PR body from run artifacts.",
+          "description": "esp-ship, and esp-pr with a run directory: write the PR body from the run instead of the diff.",
           "type": "boolean"
         },
         "body_sections": {
-          "description": "esp-ship, and esp-pr with a run directory: sections of a PR body built from run artifacts, in order.",
+          "description": "esp-ship, and esp-pr with a run directory: sections of a PR body written from the run, in order. milestones (read as changes) and review-resolution (ignored) are accepted for configs written before 0.17.0.",
           "type": "array",
           "items": {
             "enum": [
               "summary",
-              "milestones",
+              "changes",
               "decisions",
-              "review-resolution",
-              "follow-ups"
+              "follow-ups",
+              "milestones",
+              "review-resolution"
             ]
           },
           "uniqueItems": true

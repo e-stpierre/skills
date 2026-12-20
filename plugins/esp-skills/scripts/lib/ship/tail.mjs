@@ -1,20 +1,13 @@
 // The shared tail of both tracks: the pull request options, the review wait
-// and fix rounds, the pull request body, the halt, and the outcome of the run.
+// and fix rounds, the halt, and the outcome of the run.
 
-import { existsSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import {
-  ATTRIBUTION,
-  BODY_SECTIONS,
-  collectRunArtifacts,
-  readStepResults,
-  renderPrBody
-} from "../pr-body.mjs";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { collectRunArtifacts, readStepResults } from "../pr-body.mjs";
 import { appendDecision, now } from "../../runs.mjs";
 import { reviewLoop } from "./review-loop.mjs";
 import {
   commitsSince,
-  configOf,
   FINISHED,
   filesSince,
   HALT_KEYS,
@@ -192,34 +185,6 @@ export function cmdPrLoop(options, env = process.env) {
     );
   }
   return out;
-}
-
-// ---------------------------------------------------------------------------
-// Pull request body
-// ---------------------------------------------------------------------------
-
-/** Body from plan.md (title and overview), the build state, decisions.jsonl and the step records. */
-export function cmdPrBody(options) {
-  const dir = runDirOf(options);
-  const state = readState(dir);
-  const config = configOf(state.config_snapshot);
-  const summary = options.summary ?? state.summary ?? state.request;
-  const sections = config.pr?.body_sections ?? BODY_SECTIONS;
-  const attribution =
-    config.pr?.attribution === false
-      ? null
-      : (stringOption(options.attribution) ?? ATTRIBUTION);
-  const body = renderPrBody(collectRunArtifacts(dir), {
-    summary,
-    sections,
-    attribution
-  });
-  if (options.out) {
-    const out = resolve(String(options.out));
-    writeFileSync(out, body, "utf8");
-    return { path: out, bytes: Buffer.byteLength(body) };
-  }
-  return body;
 }
 
 // ---------------------------------------------------------------------------

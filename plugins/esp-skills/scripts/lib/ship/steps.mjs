@@ -3,7 +3,7 @@
 // ship.json. `ship.mjs record <step>` writes one from the JSON a script
 // printed (review.mjs parse, fix-review.mjs outcome, wait-for-review.mjs,
 // merge-ready.mjs merge) or from the facts the session gathered. The review
-// loop, the pull request loop, the outcome and the pull request body read them.
+// loop, the pull request loop, the outcome and the pull request description read them.
 
 import { raiseRunRisk, readStdin, now } from "../../runs.mjs";
 import {

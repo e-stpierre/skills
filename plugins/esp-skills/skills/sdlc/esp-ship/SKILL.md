@@ -10,7 +10,7 @@ argument-hint: "[-u|--resume] [-w|--worktree] [-b|--branch <name>] [-P|--no-pr] 
 
 Take any task (a one-line fix, a feature prompt, a GitHub issue, a plan from `esp-plan`) to a merged pull request. Triage picks the track: inline (this session, one commit) or orchestrated (a plan, then one verified commit per milestone and an internal review). Both tracks share the pull request tail. `scripts/ship.mjs` decides what runs next and keeps the state in the run directory, so an interrupted run resumes where it stopped.
 
-`preflight -> triage -> [plan] -> branch -> implement (inline) or build (milestones) -> [internal review <-> fix] -> base sync -> PR -> [wait (reviews + checks) <-> fix-review] -> refresh body -> merge -> summary`
+`preflight -> triage -> [plan] -> branch -> implement (inline) or build (milestones) -> [internal review <-> fix] -> base sync -> PR -> [wait (reviews + checks) <-> fix-review] -> update PR description -> merge -> summary`
 
 ## Arguments
 

@@ -2,7 +2,7 @@
 
 Paths here are relative to this file's directory, the plugin's `references/`: resolve them to absolute paths before running a command.
 
-The format of `summary.md`, written once per run by the skill that owns the run (`esp-ship`, `esp-orchestrate`) when the run ends, halts, or escalates. `esp-recap` and the PR body read it. Summaries live in the run dir only and are never committed.
+The format of `summary.md`, written once per run by the skill that owns the run (`esp-ship`, `esp-orchestrate`) when the run ends, halts, or escalates. `esp-recap` reads it. Summaries live in the run dir only and are never committed.
 
 ## Writing Rules
 

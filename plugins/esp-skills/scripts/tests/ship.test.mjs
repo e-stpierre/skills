@@ -14,7 +14,6 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "../config.mjs";
-import { renderPrBody } from "../lib/pr-body.mjs";
 import { detectGates } from "../lib/ship/gates.mjs";
 import { gateFailureAction, scopeCheck } from "../lib/ship/inline.mjs";
 import {
@@ -258,7 +257,6 @@ describe("cli", () => {
       "switch-track",
       "stop",
       "halt",
-      "pr-body",
       "outcome",
       "milestone <cmd>",
       "    init",
@@ -1220,8 +1218,6 @@ describe("loops", () => {
       absent[0].decision,
       "Did not wait for claude: no activity after 10 min"
     );
-    const body = ship("pr-body").stdout;
-    assert.match(body, /Did not wait for claude: no activity after 10 min/);
     writeStep("fix-review-wait", done({ reviewers: { codex: "reviewed" } }));
     assert.equal(ship("pr-loop", "--after", "wait").json().absent, undefined);
   });
@@ -1972,180 +1968,6 @@ describe("outcome", () => {
     assert.equal(r.code, 0);
     assert.equal(r.json().status, "awaiting-human");
     assert.deepEqual(r.json().blockers, ["SQL or KV?"]);
-  });
-});
-
-describe("pr-body", () => {
-  const artifacts = {
-    decisions: [
-      {
-        id: "D001",
-        phase: "implement",
-        risk: "low",
-        decision: "Used the existing logger",
-        "x-esp-class": "A-Fix"
-      },
-      {
-        id: "D002",
-        phase: "implement",
-        risk: "medium",
-        decision: "Default name is World",
-        "x-esp-class": "B-Decide"
-      },
-      {
-        id: "D003",
-        phase: "fix-review",
-        risk: "low",
-        decision: "Kept the helper inline",
-        "x-esp-class": "Reject"
-      },
-      {
-        id: "D004",
-        phase: "merge",
-        risk: "low",
-        decision: "Merged with squash"
-      },
-      {
-        id: "D005",
-        phase: "build",
-        risk: "high",
-        decision: "Rotate the API key on deploy"
-      }
-    ],
-    steps: [
-      {
-        name: "fix-review",
-        result: {
-          outputs: {
-            mode: "pr",
-            pr: 7,
-            rounds: 2,
-            fixed: 3,
-            rejected: 1,
-            deferred: 0
-          },
-          discovered_items: [{ type: "docs", title: "Document hello()" }]
-        }
-      }
-    ],
-    build: null
-  };
-
-  test("renders the sections from the run artifacts", () => {
-    const body = renderPrBody(artifacts, { summary: "Adds hello()." });
-    assert.match(body, /^## Summary\n\nAdds hello\(\)\./);
-    assert.match(
-      body,
-      /## Decisions\n\n- D005 \(high\): Rotate the API key on deploy\n- D002 \(B-Decide, medium\): Default name is World\n\n/
-    );
-    assert.doesNotMatch(body, /D001/, "low-risk decisions are left out");
-    assert.doesNotMatch(body, /D004/);
-    assert.match(
-      body,
-      /## Review Resolution\n\n- PR review #7: 3 fixed, 1 rejected, 2 rounds\n {2}- Rejected \(D003\): Kept the helper inline/
-    );
-    assert.match(body, /## Follow-ups\n\n- docs: Document hello\(\)/);
-    assert.doesNotMatch(body, /## Milestones/);
-    assert.match(body, /Generated with \[Claude Code\]/);
-  });
-
-  test("leaves the Decisions section out when every decision is low risk", () => {
-    const body = renderPrBody(
-      { ...artifacts, decisions: [artifacts.decisions[0]] },
-      { summary: "S", attribution: null }
-    );
-    assert.doesNotMatch(body, /## Decisions/);
-  });
-
-  test("honors the section list and drops the attribution", () => {
-    const body = renderPrBody(artifacts, {
-      summary: "S",
-      sections: ["summary", "follow-ups"],
-      attribution: null
-    });
-    assert.equal(
-      body,
-      "## Summary\n\nS\n\n## Follow-ups\n\n- docs: Document hello()\n"
-    );
-  });
-
-  test("orchestrated: builds the body from the plan, the build state and the decisions", () => {
-    init();
-    ship("phase", "plan", "--status", "done", "--plan", examplePlan());
-    writeFileSync(
-      join(runDir, "state.json"),
-      JSON.stringify({
-        order: ["M1", "M2"],
-        milestones: {
-          M1: {
-            title: "Add the provider",
-            status: "done",
-            commit: "1111111abc"
-          },
-          M2: { title: "Add the route", status: "done", commit: "2222222abc" }
-        }
-      })
-    );
-    cli(RUNS, [
-      "decision",
-      "--run-dir",
-      runDir,
-      "--json",
-      JSON.stringify({
-        phase: "build",
-        source: "agent",
-        risk: "high",
-        decision: "Store tokens encrypted",
-        rationale: "B-Decide"
-      })
-    ]);
-    const body = ship("pr-body").stdout;
-    assert.match(body, /^## Summary\n\n/);
-    assert.match(
-      body,
-      /## Milestones\n\n- M1: Add the provider \(1111111\)\n- M2: Add the route \(2222222\)/
-    );
-    assert.match(body, /D001 \(high\): Store tokens encrypted/);
-    const out = ship(
-      "pr-body",
-      "--summary",
-      "Adds OAuth.",
-      "--out",
-      join(runDir, "pr-body.md")
-    ).json();
-    assert.ok(out.bytes > 0);
-    assert.match(
-      readFileSync(join(runDir, "pr-body.md"), "utf8"),
-      /^## Summary\n\nAdds OAuth\./
-    );
-  });
-
-  test("inline: reads the run and the frozen config", () => {
-    userConfig({ pr: { attribution: false } });
-    initInline();
-    ship("phase", "context", "--status", "done", "--summary", "Adds hello().");
-    cli(RUNS, [
-      "decision",
-      "--run-dir",
-      runDir,
-      "--json",
-      JSON.stringify({
-        phase: "implement",
-        source: "agent",
-        risk: "medium",
-        decision: "Default name is World",
-        rationale: "B-Decide: smallest change",
-        "x-esp-class": "B-Decide"
-      })
-    ]);
-    const r = ship("pr-body");
-    assert.equal(r.code, 0, r.stderr);
-    assert.match(r.stdout, /## Summary\n\nAdds hello\(\)\./);
-    assert.match(r.stdout, /D001 \(B-Decide, medium\): Default name is World/);
-    assert.doesNotMatch(r.stdout, /Generated with/);
-    const out = join(tmp, "body.md");
-    assert.equal(ship("pr-body", "--out", out).code, 0);
-    assert.equal(readFileSync(out, "utf8"), r.stdout);
   });
 });
 

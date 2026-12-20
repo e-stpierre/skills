@@ -4,11 +4,11 @@
 // esp-ship takes a task from request to merged pull request on one of two
 // tracks: inline (one session, one commit) or orchestrated (a plan, milestone
 // builders and verifiers, an internal review). Both tracks share the same
-// tail: pull request, review wait and fix rounds, body refresh, merge. This
+// tail: pull request, review wait and fix rounds, merge. This
 // script keeps everything deterministic out of the model: the phases of the
 // track and what to run next, the loops, the limits and budgets, the track
-// switch, the task worktree, the milestone state, the step records, the
-// pull request body built from the run artifacts, and the outcome of the run.
+// switch, the task worktree, the milestone state, the step records and
+// the outcome of the run.
 // State lives in <run-dir>/ship.json and, for the milestones, in
 // <run-dir>/state.json, so an interrupted run resumes.
 //
@@ -50,7 +50,7 @@ import { cmdBaseSync } from "./lib/ship/base-sync.mjs";
 import { reviewLoop } from "./lib/ship/review-loop.mjs";
 import { readState, runDirOf, ShipError } from "./lib/ship/state.mjs";
 import { cmdRecord } from "./lib/ship/steps.mjs";
-import { cmdHalt, cmdOutcome, cmdPrBody, cmdPrLoop } from "./lib/ship/tail.mjs";
+import { cmdHalt, cmdOutcome, cmdPrLoop } from "./lib/ship/tail.mjs";
 import { cmdFinalGates } from "./lib/ship/gates.mjs";
 import { cmdReviewGate } from "./lib/ship/review-gate.mjs";
 import { cmdTriage } from "./lib/ship/triage.mjs";
@@ -120,9 +120,6 @@ Commands:
   stop                 Record a stop (--status awaiting-human|paused|failed|halted --reason <text>);
                        --resume lifts an awaiting-human or paused stop
   halt                 Halt under a halt_on key (--key --reason), log it, record it and print the halt
-  pr-body              Pull request body from the run artifacts (--summary <text>, --out <file>): the
-                       body of runs.mjs pr-body, with the frozen config and the plan overview or
-                       the request as the default summary
   outcome              Outcome of the run for summary.md and the report (--status, --summary)
   milestone <cmd>      Milestone state (state.json) of the orchestrated track:
     init               Create state.json from the latest plan (or --plan), or sync it with an
@@ -217,7 +214,6 @@ const KNOWN_OPTIONS = new Set([
   ...BOOLEAN_FLAGS,
   "after",
   "agent-id",
-  "attribution",
   "base",
   "base-sha",
   "branch",
@@ -239,7 +235,6 @@ const KNOWN_OPTIONS = new Set([
   "merge-policy",
   "milestone",
   "model",
-  "out",
   "parent-run",
   "phase",
   "plan",
@@ -365,8 +360,6 @@ export function run(argv, env = process.env) {
       return { output: cmdStop(options, env) };
     case "halt":
       return { output: cmdHalt(options, env) };
-    case "pr-body":
-      return { output: cmdPrBody(options) };
     case "outcome":
       return { output: cmdOutcome(options) };
     case "milestone":

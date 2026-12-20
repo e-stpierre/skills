@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.17.0
+
+- The session writes the pull request description of a run, and no script generates it: a summary, the changes by theme, the decisions that matter to the reader under `Critical`, `Major` and `Medium` with their alternatives, and the open follow-ups by category. Entries are checked against the final commits, so fixed follow-ups and reversed decisions are dropped (`references/pr-description.md`)
+- New `runs.mjs pr-material` (what to write from) and `runs.mjs pr-check` (the format, and no high-risk decision or follow-up left out without a reason in `pr-coverage.json`)
+- esp-ship writes the description before it calls esp-pr, and updates it before the merge instead of regenerating it, so manual edits stay. An adopted pull request keeps its description
+- Breaking: `runs.mjs pr-body` and `ship.mjs pr-body` are removed. `pr.body_sections` defaults to `summary, changes, decisions, follow-ups`; `milestones` is read as `changes` and `review-resolution` is ignored
+
 ## 0.16.1
 
 - `esp-ship --resume` retries what blocked the run: it lifts any stop (`failed` included) or halt and restores the phases it skipped, gives the halted milestone, or the one that exhausted its attempts, one more attempt with its last failures, gives exhausted inline gates and final-gates fixer rounds one more try, and restarts the wall-time budget. Each change is logged as an operator decision, and the output lists what was lifted (`lifted`) and retried (`retried`)
