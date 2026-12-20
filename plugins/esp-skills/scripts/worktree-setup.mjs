@@ -486,7 +486,7 @@ export function removeWorktree({ worktree, projectDir, force = false }) {
  * Returns the JSON output of the script; a failure throws a SetupError.
  */
 export async function setupWorktree(
-  { worktree, projectDir, setup, force = false, timeoutMs },
+  { worktree, projectDir, setup, runDir, force = false, timeoutMs },
   env = process.env
 ) {
   const main = checkout(projectDir);
@@ -501,7 +501,7 @@ export async function setupWorktree(
     throw new SetupError("The worktree and the project directory are the same");
   const declared =
     setup ??
-    loadConfig({ projectDir: main.root, env }).config.worktrees.setup ??
+    loadConfig({ projectDir: main.root, runDir, env }).config.worktrees.setup ??
     {};
   const deadline =
     Date.now() + (timeoutMs ?? (declared.timeout_minutes ?? 15) * 60_000);
@@ -582,7 +582,7 @@ export async function setupWorktree(
 // CLI
 // ---------------------------------------------------------------------------
 
-const USAGE = `Usage: worktree-setup.mjs --worktree <path> --project-dir <repo> [--force]
+const USAGE = `Usage: worktree-setup.mjs --worktree <path> --project-dir <repo> [--run-dir <path>] [--force]
        worktree-setup.mjs --remove --worktree <path> --project-dir <repo> [--force]
 
 Prepares a linked worktree from the main checkout of its repository: copies the
@@ -598,6 +598,8 @@ Options:
   --remove                Remove the worktree instead: unlink the links of the
                           setup, then git worktree remove (a dirty worktree is
                           kept, with its links)
+  --run-dir <path>        Read worktrees.setup from the frozen config snapshot of
+                          this run instead of the live configuration
   --force                 Setup: run every command again. With --remove: git
                           worktree remove --force, which drops a dirty worktree
   --help                  Show this help
@@ -612,7 +614,12 @@ With --remove, the output is { status: removed|kept, worktree, unlinked: [path],
 Exit codes: 0 done; 1 failed (the reason is also on stderr); 2 usage error.`;
 
 const BOOLEAN_OPTIONS = new Set(["force", "remove", "help"]);
-const KNOWN = new Set(["worktree", "project-dir", ...BOOLEAN_OPTIONS]);
+const KNOWN = new Set([
+  "worktree",
+  "project-dir",
+  "run-dir",
+  ...BOOLEAN_OPTIONS
+]);
 
 export function parseArgs(argv) {
   const options = {};
@@ -661,6 +668,7 @@ export async function run(argv, env = process.env) {
     {
       worktree: options.worktree,
       projectDir: options["project-dir"],
+      runDir: options["run-dir"],
       force: options.force
     },
     env

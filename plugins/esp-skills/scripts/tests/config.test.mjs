@@ -708,10 +708,21 @@ describe("invalid config", () => {
       });
       const result = cli("validate");
       assert.equal(result.code, 1, path);
-      assert.match(result.stderr, /worktrees\.setup\.link\[0\]: expected a path relative/, path);
+      assert.match(
+        result.stderr,
+        /worktrees\.setup\.link\[0\]: expected a path relative/,
+        path
+      );
       assert.match(result.stderr, /stays inside it/, path);
     }
-    for (const path of ["node_modules", ".env", "a/b/c", "..foo", "a/..b/c", "./x"]) {
+    for (const path of [
+      "node_modules",
+      ".env",
+      "a/b/c",
+      "..foo",
+      "a/..b/c",
+      "./x"
+    ]) {
       writeJson(join(home, "config.json"), {
         worktrees: { setup: { link: [path] } }
       });
