@@ -239,6 +239,9 @@ Keys read by the current skills:
 | `defaults.interactive`                       | `off`                                                      | `esp-plan`, `esp-review`, `esp-ship`      | When skills stop to ask (`off`, `plan`, `all`)                                                               |
 | `defaults.models`                            | see `references/model-selection.md`                        | `esp-plan`, `esp-review`, `esp-ship`      | Model and effort per subagent role                                                                           |
 | `worktrees.root`                             | `~/.esp-skills/worktrees`                                  | `esp-ship`                                | Where task and parallel milestone worktrees are created                                                      |
+| `worktrees.setup.link`                       | `[]`                                                       | `esp-ship`                                | Paths of the main checkout (git-ignored) linked into each new task worktree                                  |
+| `worktrees.setup.run`                        | `[]`                                                       | `esp-ship`                                | Shell commands run in order inside each new task worktree (an install)                                       |
+| `worktrees.setup.timeout_minutes`            | `15`                                                       | `esp-ship`                                | Minutes allowed for the whole setup, all commands together                                                   |
 | `review.dimensions`                          | `correctness, security, conventions, plan-conformance`     | `esp-review`                              | Dimensions checked when `--focus` names none                                                                 |
 | `review.min_severity`                        | `medium`                                                   | `esp-review`                              | Findings below it are dropped                                                                                |
 | `review.verify_findings`                     | `true`                                                     | `esp-review`                              | Run the verify pass that rejects false positives                                                             |
@@ -371,7 +374,7 @@ node scripts/ship.mjs outcome --run-dir <run>
 - **Triage**: detects the request (a plan file, a task list, a design document, a prompt or an issue) and picks the plan source (`reuse`, `import`, `generate`, `synthesize`, or none) and the track. A task list whose packages are all checked ends `done` with no branch. Each choice is a decision in `decisions.jsonl`
 - **Inline track**: one session, no subagents, one commit. More files than `ship.inline.max_files_changed`, a design decision or a second gate failure moves the task to the orchestrated track in place (`switch-track`): the branch and the uncommitted work stay
 - **Orchestrated track**: a plan file in the run, then the milestone loop (see Milestones), the full gates once, and the internal review in a fresh `esp-reviewer`. `--review auto` decides the internal review from the real diff (`review-gate`): small, low-risk changes outside `ship.review.always_paths` skip it
-- **Workspace**: an existing branch is used as is, `--branch` checks out or creates a named one, and a dirty working tree moves the task to a worktree under `worktrees.root`, leaving the changes untouched
+- **Workspace**: an existing branch is used as is, `--branch` checks out or creates a named one, and a dirty working tree moves the task to a worktree under `worktrees.root`, leaving the changes untouched. A new task worktree is set up first (see Worktree Setup)
 - **Tail**: both tracks open the PR, wait for the bot reviews and the CI checks of the head commit in a background script, fix both with `esp-fix-review` rounds, update the PR description and merge with `esp-merge`. Halt conditions (`ship.halt_on`) stop the task and write the summary; a halted task is never merged
 - **PR description**: the session writes it from the plan, the decisions, the follow-ups and the final commits (`references/pr-description.md`): a summary, the changes by theme, the decisions that matter to the reader under `Critical`, `Major` and `Medium`, and the open follow-ups by category. `pr-material` lists what to write from, and `pr-check` checks the format and that no high-risk decision or follow-up is left out without a reason. No script writes the text
 - **Base sync**: before the PR opens, `base-sync` fetches `origin/<base>` and reports when it moved past the branch base. The session rebases, aborts on a conflict (`awaiting-human`), runs the full gates and records the result: a rebase moves `base_sha`, failing gates halt with `gates-exhausted`
@@ -382,6 +385,41 @@ node scripts/ship.mjs outcome --run-dir <run>
 - **Commit titles**: review, CI and gate fix commits follow `commit.style`: `Fix review findings: ...`, `Fix CI: ...`, `Fix gate failures: ...` (plain) or `fix(review)`, `fix(ci)`, `fix(gates)` (conventional)
 - `--run-dir <run>` with no context ships the plan of a run started by `esp-plan`
 - `--resume` continues an interrupted run from `ship.json` and its frozen config, keeping `--model`, `--parallel` and `--draft` as recorded at the start (`--model` and `--parallel` given with `--resume` replace them). It retries what blocked the run: any stop or halt is lifted, the milestone or gates that exhausted their tries get one more, and the wall-time budget restarts
+
+### Worktree Setup
+
+A new worktree has only the tracked files: no `.env`, no `node_modules`, no large assets. A repository declares what a worktree needs, and `esp-ship` prepares each new task worktree, and each worktree of a parallel milestone batch, before the first builder starts. A repository with no setup behaves as before.
+
+Two files hold the setup. `.worktreeinclude` at the root of the repository lists the git-ignored files to copy, with the patterns of a `.gitignore`. `worktrees.setup` in `.esp-skills/config.json` lists the folders to link and the commands to run:
+
+```text
+# .worktreeinclude
+.env
+```
+
+```json
+{
+  "worktrees": {
+    "setup": {
+      "link": ["assets"],
+      "run": ["npm ci"],
+      "timeout_minutes": 20
+    }
+  }
+}
+```
+
+In this example, `.env` is copied into the worktree, `assets/` (a large folder of media) is shared with the main checkout, and `npm ci` installs the packages inside the worktree. The setup runs in this order: copy, link, run. `.gitignore` already ignores `.env` and `assets/`, as the next list requires.
+
+- **Copy or link**: copy what a worktree may change on its own, such as `.env`, a local config or a seed database. Link what is large and read-only in practice, such as media, models or a download cache. A link is the same folder as in the main checkout: a change made through a worktree changes the main checkout and every other worktree, and deleting a file there deletes it everywhere. Removing a worktree unlinks the links first and never deletes the files they lead to
+- **Ignored paths only**: git must ignore a path for it to be copied or linked. A `link` path that is tracked, or that the main checkout does not ignore, is an error. A `.worktreeinclude` match that is tracked or not ignored is skipped without a message. A path missing in the main checkout is a warning, and a path the worktree already has is never replaced. When the worktree would not ignore a copied or linked path (a `.gitignore` pattern such as `assets/` does not match a link), the setup adds it to `.git/info/exclude`, so a commit cannot pick it up
+- **Windows**: a folder is linked with a junction, and a linked file is copied, because a file link needs extra rights
+- **Commands**: each `run` entry is a shell command that runs inside the worktree, one after the other, under one time limit of `timeout_minutes` for all of them (default `15`; a command running past it is stopped with its child processes). The output goes to `esp-worktree-setup.log` in the git directory of the worktree, not in the worktree
+- **Failure**: a failed setup stops the run before any work, with the failed command in the error. The worktree is kept, and a resume (or running the branch phase again) continues at the failed command. A command that succeeded does not run again
+- **Where it applies**: only worktrees are set up. A branch in the main checkout and an existing branch checked out there have nothing to set up
+- **Not shareable**: a worktree shares files, not running resources. Fixed ports, the GPU and local databases cannot be used by two worktrees at the same time. The `## Parallel Work` section of an epic index declares them per milestone (`- 03: gpu`, `- 05, 06: shared database, port 5173`), so `esp-orchestrate` does not run those milestones together
+
+`node scripts/worktree-setup.mjs --worktree <path> --project-dir <repo>` runs the setup by hand, and `--remove` removes a worktree safely.
 
 ### Milestones
 
@@ -490,7 +528,7 @@ node scripts/orchestrate.mjs outcome --run-dir <run>
 - **Execution**: a unit is ready when its dependencies are `merged` or `done`. Up to `--max-parallel` units or waits run at once, never two units of one checkout. `--unit-mode auto` runs a unit in a background subagent, or inline in the main session with `-i all`, a subagent depth below 3, or for the last unit left. Every esp-ship unit gets `--parent-run` and `--project-dir`, so its run lives at `<run>/units/<id>` and starts from the parent config snapshot
 - **Stops**: a stopped unit blocks only its dependents; independent units still finish, the run ends `partial`, and a merged unit is never reverted. Unattended, units decide and log, except on the critical stops: an undecidable B-Decide or B-Scope item, an open security or data-loss finding, a destructive git operation, an unplanned architecture change
 - **Waits**: `scripts/wait-for.mjs` polls in the background with no tokens spent: `command --run <cmd>` until it exits 0, or `pr --repo <owner/name> --head <branch>` (or `--author`, with `--base` and a `--title` regex) until a matching PR exists. `--state <file>` keeps the deadline across restarts, and a reached deadline hands the unit to a human
-- **Housekeeping**: after each merge, `scripts/housekeep.mjs run` tidies a clean checkout: it fast-forwards the base, removes the run worktrees, deletes the merged local branch and rebases later unstarted branches, aborting on a conflict. It never pushes or forces, and leaves a dirty checkout alone (`--no-housekeeping` skips it)
+- **Housekeeping**: after each merge, `scripts/housekeep.mjs run` tidies a clean checkout: it fast-forwards the base, removes the run worktrees (their setup links first), deletes the merged local branch and rebases later unstarted branches, aborting on a conflict. It never pushes or forces, and leaves a dirty checkout alone (`--no-housekeeping` skips it)
 - **Write-back**: a last unit ticks the checkboxes of the source task document (`--no-write-back` skips it)
 
 ```bash
