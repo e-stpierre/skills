@@ -403,6 +403,42 @@ describe("worktrees", () => {
     assert.ok(existsSync(plain));
   });
 
+  test("a removed run worktree leaves the linked files in the checkout", () => {
+    taskBranch("feature/a");
+    const wt = join(root, "run-1");
+    git("worktree", "add", "-q", wt, "feature/a");
+    mkdirSync(join(repo, "assets"));
+    writeFileSync(join(repo, "assets", "a.bin"), "a\n");
+    writeFileSync(
+      join(repo, ".git", "info", "exclude"),
+      "assets/\n.esp-skills/\n"
+    );
+    mkdirSync(join(repo, ".esp-skills"));
+    writeFileSync(
+      join(repo, ".esp-skills", "config.json"),
+      JSON.stringify({ worktrees: { setup: { link: ["assets"] } } })
+    );
+    const set = spawnSync(
+      process.execPath,
+      [
+        join(HERE, "..", "worktree-setup.mjs"),
+        "--worktree",
+        wt,
+        "--project-dir",
+        repo
+      ],
+      {
+        encoding: "utf8",
+        env: { ...process.env, ESP_SKILLS_HOME: home }
+      }
+    );
+    assert.equal(set.status, 0, set.stderr);
+    const out = runIn("--worktree", wt);
+    assert.equal(stepOf(out, "worktree").result, "removed");
+    assert.equal(existsSync(wt), false);
+    assert.equal(readFileSync(join(repo, "assets", "a.bin"), "utf8"), "a\n");
+  });
+
   test("a dirty run worktree is kept (no --force)", () => {
     taskBranch("feature/a");
     const wt = join(root, "run-1");

@@ -26,6 +26,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ConfigError, expandHome, loadConfig } from "./config.mjs";
+import { removeWorktree as removeLinkedWorktree } from "./worktree-setup.mjs";
 
 export class HousekeepError extends Error {
   constructor(message, exitCode = 1) {
@@ -321,8 +322,8 @@ function removeWorktree(ctx, path) {
     ctx.planned.add(wanted);
     return step("worktree", target, "planned", `git worktree remove ${target}`);
   }
-  const res = git(repoDir, ["worktree", "remove", target]);
-  if (!res.ok) return step("worktree", target, "kept", gitError(res));
+  const res = removeLinkedWorktree({ worktree: target, projectDir: repoDir });
+  if (!res.ok) return step("worktree", target, "kept", res.error);
   return step("worktree", target, "removed", "linked run worktree removed");
 }
 
@@ -485,7 +486,7 @@ Steps:
   1. A dirty checkout returns status skipped (reason dirty) and changes nothing
   2. git fetch origin <base>, switch to <base>, fast-forward to origin/<base>
      (a base with local commits is reported, not forced)
-  3. Each --worktree: git worktree remove (no --force), only for a linked
+  3. Each --worktree: removed after its setup links are unlinked, with git worktree remove (no --force), only for a linked
      worktree of this repository under worktrees.root
   4. --branch with --pr: git branch -D, only when gh pr view reports the pull
      request MERGED with that head, the local tip is in the pull request, and

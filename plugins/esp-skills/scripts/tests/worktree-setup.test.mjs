@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import {
   LOG_FILE,
   readSetupState,
+  removeWorktree,
   setupWorktree,
   STATE_FILE
 } from "../worktree-setup.mjs";
@@ -443,5 +444,76 @@ child.unref();`
     } finally {
       process.kill(Number(readFileSync(pidFile, "utf8")));
     }
+  });
+});
+
+describe("removeWorktree", () => {
+  const remove = (extra = {}) =>
+    removeWorktree({ worktree, projectDir: repo, ...extra });
+
+  test("unlinks first: the shared files stay in the main checkout", () => {
+    write(repo, "assets/a.bin");
+    write(repo, "assets/sub/b.bin");
+    configure({ link: ["assets"] });
+    setUp();
+    assert.ok(lstatSync(join(worktree, "assets")).isSymbolicLink());
+
+    const result = remove();
+    assert.deepEqual(result, { ok: true, unlinked: ["assets"], error: null });
+    assert.equal(existsSync(worktree), false);
+    assert.equal(read(repo, "assets/a.bin"), "assets/a.bin\n");
+    assert.equal(read(repo, "assets/sub/b.bin"), "assets/sub/b.bin\n");
+    assert.doesNotMatch(gitIn(repo, "worktree", "list"), /task/);
+  });
+
+  test("a dirty worktree is kept with its links, until forced", () => {
+    write(repo, "assets/a.bin");
+    configure({ link: ["assets"] });
+    setUp();
+    write(worktree, "wip.txt");
+
+    const result = remove();
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.unlinked, []);
+    assert.match(result.error, /untracked|modified|--force/);
+    assert.ok(lstatSync(join(worktree, "assets")).isSymbolicLink());
+    assert.equal(read(worktree, "assets/a.bin"), "assets/a.bin\n");
+
+    assert.equal(remove({ force: true }).ok, true);
+    assert.equal(existsSync(worktree), false);
+    assert.equal(read(repo, "assets/a.bin"), "assets/a.bin\n");
+  });
+
+  test("a recorded path that is a real folder now is left alone", () => {
+    write(repo, "assets/a.bin");
+    configure({ link: ["assets"] });
+    setUp();
+    rmSync(join(worktree, "assets"), { recursive: true });
+    write(worktree, "assets/own.bin");
+
+    const result = remove({ force: true });
+    assert.deepEqual(result, { ok: true, unlinked: [], error: null });
+    assert.equal(read(repo, "assets/a.bin"), "assets/a.bin\n");
+  });
+
+  test("a worktree without setup state is removed as git does", () => {
+    assert.equal(readSetupState(worktree), null);
+    assert.deepEqual(remove(), { ok: true, unlinked: [], error: null });
+    assert.equal(existsSync(worktree), false);
+  });
+
+  test("the CLI --remove prints the result and exits 1 when kept", () => {
+    write(repo, "assets/a.bin");
+    configure({ link: ["assets"] });
+    setUp();
+    write(worktree, "wip.txt");
+    const kept = cli("--remove", ...setupArgs());
+    assert.equal(kept.code, 1);
+    assert.equal(JSON.parse(kept.stdout).status, "kept");
+    const done = cli("--remove", "--force", ...setupArgs());
+    assert.equal(done.code, 0, done.stderr);
+    assert.deepEqual(JSON.parse(done.stdout).unlinked, ["assets"]);
+    assert.equal(existsSync(worktree), false);
+    assert.equal(read(repo, "assets/a.bin"), "assets/a.bin\n");
   });
 });

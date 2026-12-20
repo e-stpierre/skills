@@ -72,7 +72,7 @@ Batches need parallel subagents and worktrees. When the harness lacks either, bu
 
 3. **Integrate**: when every milestone of the batch has a verifier reply, take the verified ones in plan order: `git cherry-pick <commit>` onto the task branch in the main tree, then `milestone finish <id> --status done --commit <new HEAD>`. When a cherry-pick conflicts, run `git cherry-pick --abort` and `milestone finish <id> --status failed --reason "conflict with <ids>"` with no `--commit`: `next` then returns it as a `retry` with a batch of one, which runs sequentially in the main tree from the new HEAD.
 4. **Unverified**: finish each milestone whose verifier failed as `failed`, without `--commit` (its commit is not on the task branch). Its retry also runs sequentially.
-5. **Clean up**: remove every worktree of the batch (`git worktree remove --force <path>`) and its branch (`git branch -D <branch>-<id>`), even after a failure.
+5. **Clean up**: remove every worktree of the batch (`node "../../../../scripts/worktree-setup.mjs" --remove --force --worktree <path> --project-dir <cwd>`, which unlinks the links of the worktree setup before `git worktree remove --force`) and its branch (`git branch -D <branch>-<id>`), even after a failure.
 6. **Combined gates**: after integrating two or more milestones, run `milestone gates --files <files of the integrated milestones>` once in the main tree and run its `commands`. If one fails, halt the build with a Halt decision (`gates-exhausted`): the combination broke what each milestone passed alone. The full gates still run once in the `final-gates` phase.
 
 ## Halting

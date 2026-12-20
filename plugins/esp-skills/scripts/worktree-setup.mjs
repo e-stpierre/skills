@@ -34,11 +34,13 @@ import {
   openSync,
   readFileSync,
   readSync,
+  rmdirSync,
   rmSync,
   statSync,
-  symlinkSync
+  symlinkSync,
+  unlinkSync
 } from "node:fs";
-import { dirname, join, posix, resolve } from "node:path";
+import { dirname, isAbsolute, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expandHome, loadConfig } from "./config.mjs";
 import { requireKnownOption } from "./lib/cli-options.mjs";
@@ -411,6 +413,74 @@ export function readSetupState(worktree) {
 }
 
 /**
+ * Remove a linked worktree, the one place that does it. The links the setup
+ * created are removed first, as links, so that no git version can follow them
+ * into the main checkout and delete shared files; then `git worktree remove`
+ * runs (`force` is git's --force: a dirty worktree is removed too). When git
+ * refuses, the links are put back, so a kept worktree keeps its links. Only a
+ * recorded path that is still a link is touched, and never recursively. A
+ * worktree without setup state is removed as git does.
+ * Returns { ok, unlinked: [path], error }; it never throws.
+ */
+export function removeWorktree({ worktree, projectDir, force = false }) {
+  const target = resolve(expandHome(String(worktree)));
+  const main = resolve(expandHome(String(projectDir)));
+  const unlinked = [];
+  const restore = () => {
+    for (const l of unlinked.splice(0).reverse()) {
+      try {
+        symlinkSync(l.source, l.target, l.type);
+      } catch {
+        // The worktree is kept; a later setup links the path again.
+      }
+    }
+  };
+  const fail = (error) => {
+    restore();
+    return { ok: false, unlinked: [], error };
+  };
+  try {
+    const links = existsSync(target)
+      ? (readSetupState(target)?.links ?? [])
+      : [];
+    for (const { path, source } of links) {
+      const parts = String(path).split("/");
+      if (parts.some((p) => p === ".." || p === "") || isAbsolute(path))
+        continue;
+      const link = join(target, ...parts);
+      if (isBehindLink(target, parts.join("/"))) continue;
+      if (!entryOf(link)?.isSymbolicLink()) continue;
+      const to = statOf(link);
+      const type =
+        process.platform === "win32"
+          ? "junction"
+          : to?.isDirectory()
+            ? "dir"
+            : "file";
+      try {
+        unlinkSync(link);
+      } catch (err) {
+        if (!(process.platform === "win32" && err.code === "EPERM")) throw err;
+        rmdirSync(link); // a junction: removes the link, never its content
+      }
+      unlinked.push({ path, source, target: link, type });
+    }
+  } catch (err) {
+    return fail(`Could not unlink ${target}: ${err.message}`);
+  }
+  const res = spawnSync(
+    "git",
+    ["worktree", "remove", ...(force ? ["--force"] : []), target],
+    { cwd: main, encoding: "utf8", windowsHide: true }
+  );
+  if (res.error || res.status !== 0)
+    return fail(
+      (res.error?.message ?? (res.stderr || res.stdout || "git failed")).trim()
+    );
+  return { ok: true, unlinked: unlinked.map((l) => l.path), error: null };
+}
+
+/**
  * Set up a worktree. `setup` (the worktrees.setup configuration) defaults to
  * the one of the project directory, and `timeoutMs` to its timeout_minutes.
  * Returns the JSON output of the script; a failure throws a SetupError.
@@ -513,6 +583,7 @@ export async function setupWorktree(
 // ---------------------------------------------------------------------------
 
 const USAGE = `Usage: worktree-setup.mjs --worktree <path> --project-dir <repo> [--force]
+       worktree-setup.mjs --remove --worktree <path> --project-dir <repo> [--force]
 
 Prepares a linked worktree from the main checkout of its repository: copies the
 ignored files that ${INCLUDE_FILE} matches, links the paths of
@@ -524,16 +595,23 @@ Options:
   --worktree <path>       Linked worktree to prepare (required)
   --project-dir <repo>    Main checkout: the source of the files and of the
                           configuration (required)
-  --force                 Run every command again
+  --remove                Remove the worktree instead: unlink the links of the
+                          setup, then git worktree remove (a dirty worktree is
+                          kept, with its links)
+  --force                 Setup: run every command again. With --remove: git
+                          worktree remove --force, which drops a dirty worktree
   --help                  Show this help
 
 Output: { status: done|failed, worktree, project_dir, copied: [path],
   linked: [path], commands: [{ run, duration_ms, status: done|skipped|failed }],
   warnings: [text], error: { step, message } (failed only) }
 
+With --remove, the output is { status: removed|kept, worktree, unlinked: [path],
+  error } and exit code 1 means kept.
+
 Exit codes: 0 done; 1 failed (the reason is also on stderr); 2 usage error.`;
 
-const BOOLEAN_OPTIONS = new Set(["force", "help"]);
+const BOOLEAN_OPTIONS = new Set(["force", "remove", "help"]);
 const KNOWN = new Set(["worktree", "project-dir", ...BOOLEAN_OPTIONS]);
 
 export function parseArgs(argv) {
@@ -562,6 +640,23 @@ export async function run(argv, env = process.env) {
   if (options.help) return USAGE;
   for (const key of ["worktree", "project-dir"])
     if (!options[key]) throw new SetupError(`--${key} is required`, 2);
+  if (options.remove) {
+    const result = removeWorktree({
+      worktree: options.worktree,
+      projectDir: options["project-dir"],
+      force: options.force
+    });
+    const out = {
+      status: result.ok ? "removed" : "kept",
+      worktree: resolve(expandHome(options.worktree)),
+      unlinked: result.unlinked,
+      error: result.error
+    };
+    if (result.ok) return out;
+    const err = new SetupError(result.error);
+    err.result = out;
+    throw err;
+  }
   return setupWorktree(
     {
       worktree: options.worktree,
