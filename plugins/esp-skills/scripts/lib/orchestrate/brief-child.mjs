@@ -170,7 +170,9 @@ const TEMPLATES = {
       "",
       ctx.resume
         ? `Run the ${SKILLS.ship} skill to resume the run: ${shipCommand(args)}`
-        : `Run the ${SKILLS.ship} skill in the foreground: ${shipCommand(args, plan)}${plan ? "" : ", with the Task section above as its request"}`,
+        : ctx.pr
+          ? `Its pull request ${ctx.pr} is open, with no esp-ship run left: run the ${SKILLS.ship} skill in the foreground to take it to merge: ${shipCommand(args)}`
+          : `Run the ${SKILLS.ship} skill in the foreground: ${shipCommand(args, plan)}${plan ? "" : ", with the Task section above as its request"}`,
       "",
       "## Index",
       ""
@@ -358,6 +360,8 @@ export function childBrief(unit, options) {
     epic: options.epic ?? null,
     alone: options.alone ?? true,
     resume: options.resume ?? false,
+    // The open pull request a ship child takes over (esp-ship --pr)
+    pr: unit.kind === "ship" ? (options.pr ?? null) : null,
     autonomy: options.autonomy ?? "ask-important",
     timeoutMinutes:
       options.timeoutMinutes ?? unit.settings?.timeout_minutes ?? null,

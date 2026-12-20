@@ -20,8 +20,9 @@
 // housekeeping and resume transitions), queue (what the units raise outside
 // their own work, in queue.jsonl and ask-orchestrator.md), decide (the
 // autonomy level, and where an answer of the owner goes), recover (what a
-// child that ended means for its unit, and the next step) and limits (usage
-// limits and the critical stops only the owner can lift).
+// child that ended means for its unit, and the next step), limits (usage
+// limits and the critical stops only the owner can lift) and resume (a new
+// session continues the run, and the locks of the run and of its epic).
 //
 // Every command prints JSON to stdout. Exit codes: 0 ok, 1 failure or invalid
 // state, 2 usage.
@@ -48,6 +49,7 @@ import {
   GRAPH_COMMANDS
 } from "./lib/orchestrate/recover.mjs";
 import { cmdReport } from "./lib/orchestrate/report.mjs";
+import { cmdLock, cmdResume } from "./lib/orchestrate/resume.mjs";
 import { cmdPool, cmdSchedule } from "./lib/orchestrate/schedule.mjs";
 import {
   cmdInit,
@@ -57,7 +59,6 @@ import {
 import {
   cmdApprove,
   cmdHousekeep,
-  cmdResume,
   cmdUnit,
   cmdWait
 } from "./lib/orchestrate/units.mjs";
@@ -192,9 +193,21 @@ Commands:
                        how many were left out
   resume               Make running units resumable (--resume, same unit run directory),
                        restart the started waits with their state file, and send the units
-                       awaiting a human again; their blocked dependents become pending. In
-                       a graph of session units only the waits restart, and check lists the
-                       running units: record --case died continues one whose child is gone
+                       awaiting a human again; their blocked dependents become pending. For a
+                       graph of session units (--session-id <id>): take the locks (lock take),
+                       then compare the state with the live sessions, the run directories and
+                       GitHub. A child alive is kept; a gone one with a report is left to
+                       record; a merged pull request lands its unit; any other unit is pending
+                       again for child start, whose child runs esp-ship --resume (its run
+                       exists), --pr (only its open pull request does) or starts anew, with no
+                       recovery counted. Workers whose session is gone are lost; waits restart;
+                       the usage limit and critical stops stay. Prints { kept, restart, merged,
+                       record, unknown, restarted_waits, lost_workers, locks }
+  lock <cmd>           One orchestrator per run and per epic: take --session-id <id> takes the
+                       run lock (orchestrator-lock.json) and, for an epic, the epic lock
+                       (<runs.root>/.locks/epic-<slug>.json), each naming the session. A lock
+                       of another live session is refused, one whose session is gone is taken
+                       over. show; release --session-id <id>
   outcome              For a graph of session units: what landed, what did not and why, the
                        decisions by risk, and the deferred and open items. Else the outcome of
                        the run: merged, partial, awaiting-human, halted or failed
@@ -305,7 +318,8 @@ Options:
                             child started: the model of the worker
   --name <text>             child start: the name of a background child
   --base <branch>           child start: the base branch (default: the repository's)
-  --session-id <id>         child started: the session of the opened worker
+  --session-id <id>         child started: the session of the opened worker; resume, lock: the
+                            session of this orchestrator
   --worktree <path>         child started: the worktree the app made for the worker
   --call <call>             child refused: model, message or clear
   --count <n>               child workers: the pool size (default: what the plan needs)
@@ -461,6 +475,8 @@ export function run(argv, env = process.env) {
       return { output: cmdBrief(options, env) };
     case "resume":
       return { output: cmdResume(options, env) };
+    case "lock":
+      return { output: cmdLock(args, options, env) };
     case "outcome":
       return { output: cmdOutcome(options, env) };
     case "child":

@@ -35,6 +35,7 @@ import {
   branchOf,
   loadUnit,
   modelOf,
+  openPrOf,
   SETUP_SCRIPT,
   startedRun
 } from "./launch-background.mjs";
@@ -351,6 +352,7 @@ export function assignWorker(options, env = process.env) {
   const others = Object.entries(state.units).filter(
     ([other, e]) => other !== id && e.status === "running"
   );
+  const resume = startedRun(unit, dir);
   const brief = writeChildBrief(unit, {
     runDir: dir,
     worktree: worker.worktree,
@@ -358,7 +360,8 @@ export function assignWorker(options, env = process.env) {
     base,
     epic: graph.epic ?? null,
     alone: others.length === 0,
-    resume: startedRun(unit, dir),
+    resume,
+    pr: openPrOf(unit, entry, resume),
     autonomy: config.orchestrate?.autonomy,
     prelude: prelude({ worker, held, branch, base, repo, dir })
   });

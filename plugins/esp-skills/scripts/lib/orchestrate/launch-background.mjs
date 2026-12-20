@@ -327,6 +327,13 @@ export function startedRun(unit, dir) {
   return existsSync(join(runPath, "ship.json"));
 }
 
+/**
+ * The open pull request a ship child takes over with esp-ship --pr: the one
+ * recorded on the unit when no esp-ship run of it exists (`resume` false).
+ */
+export const openPrOf = (unit, entry, resume) =>
+  !resume && unit.kind === "ship" ? (entry?.pr ?? null) : null;
+
 /** The settings file that turns the isolation of background sessions off. */
 function settingsFile(dir) {
   const path = join(dir, "child-settings.json");
@@ -401,6 +408,7 @@ export function startChild(options, env = process.env) {
   const others = Object.entries(state.units).filter(
     ([other, e]) => other !== id && e.status === "running"
   );
+  const resume = startedRun(unit, dir);
   const brief = writeChildBrief(unit, {
     runDir: dir,
     worktree: worktree.path,
@@ -408,7 +416,8 @@ export function startChild(options, env = process.env) {
     base,
     epic: graph.epic ?? null,
     alone: others.length === 0,
-    resume: startedRun(unit, dir),
+    resume,
+    pr: openPrOf(unit, entry, resume),
     autonomy: config.orchestrate?.autonomy
   });
   const name =
