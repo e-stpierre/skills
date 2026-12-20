@@ -620,9 +620,9 @@ export function unitStates(graph, { opened = new Set(), env = process.env }) {
 }
 
 /**
- * An epic index as { epic, graph, states }, read-only. `projectDir` is the
- * checkout of the epic (default: the repository of the index), and `config`
- * the resolved configuration (default: the one of that checkout).
+ * An epic index as { epic, graph, states, config }, read-only. `projectDir` is
+ * the checkout of the epic (default: the repository of the index), and
+ * `config` the resolved configuration (default: the one of that checkout).
  */
 export function readEpic(
   file,
@@ -648,7 +648,8 @@ export function readEpic(
   const opened = new Set(
     epic.milestones.filter((m) => !m.plan && m.ticked).map((m) => m.id)
   );
-  return { epic, graph, states: unitStates(graph, { opened, env }) };
+  const states = unitStates(graph, { opened, env });
+  return { epic, graph, states, config: conf };
 }
 
 // ---------------------------------------------------------------------------

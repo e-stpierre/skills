@@ -14,9 +14,10 @@
 //
 // The logic lives in lib/orchestrate/: state (orchestrate.json, graph.json,
 // init, show), graph (validation, order, repositories, intake), epic (the
-// graph of an epic index and the state of its milestones), next (the
-// single next action, its payload and the outcome) and units (the unit, wait,
-// approval, housekeeping and resume transitions).
+// graph of an epic index and the state of its milestones), schedule (which
+// units may run together, and the workers they need), next (the single next
+// action, its payload and the outcome) and units (the unit, wait, approval,
+// housekeeping and resume transitions).
 //
 // Every command prints JSON to stdout. Exit codes: 0 ok, 1 failure or invalid
 // state, 2 usage.
@@ -26,6 +27,7 @@ import { fileURLToPath } from "node:url";
 import { cmdIntakeEpic } from "./lib/orchestrate/epic.mjs";
 import { cmdIntake } from "./lib/orchestrate/graph.mjs";
 import { cmdNext } from "./lib/orchestrate/next.mjs";
+import { cmdPool, cmdSchedule } from "./lib/orchestrate/schedule.mjs";
 import {
   cmdInit,
   cmdShow,
@@ -67,6 +69,18 @@ Commands:
                        Prints { mode, units, order, next, warnings }. Needs no run directory, and
                        writes only with --record. An unreadable row exits 1 with its line
   approve              Record the approval of the graph and the master plan: phase run
+  schedule             What may start now and why the rest waits, for the units an orchestrator
+                       session runs. Reads only: { start, running, held, waiting, gates,
+                       stopped }, in checklist order. A held unit has every dependency landed
+                       and a reason: files (a shared file, or a missing **Files** list),
+                       resource, sequential, limit (max_parallel children) or usage-limit. A
+                       waiting unit names what it needs. gates: closed, waiting for the owner
+  pool                 The workers a graph needs: min(max_parallel, peak) + pool_spare, where
+                       the peak is the most ship units that may run together. Prints the units
+                       behind the peak, why it is below max_parallel (reason), the units a
+                       missing **Files** list keeps from overlapping (missing_files) and the
+                       independent pairs that share a file or a resource (apart). Reads the
+                       graph of --run-dir, or of --epic <index> before any run. Writes nothing
   next                 What to run now, exactly one action, read from the files only:
                        intake (no graph), checkpoint (approve-plan with -i plan or all,
                        before-unit with -i all, unresolved-repo), housekeep (a merged unit
@@ -103,7 +117,8 @@ Commands:
                        checkouts, and the command that resumes the run
 
 Options:
-  --run-dir <path>          Run directory (required, except by intake --epic without --record)
+  --run-dir <path>          Run directory (required, except by intake --epic without --record
+                            and pool --epic)
   --project-dir <path>      init: the repository the request starts from (default: the git root);
                             sibling directories are searched for the unit repositories
   --request <text>          init: the request
@@ -118,7 +133,8 @@ Options:
   --no-housekeeping         init: skip the git housekeeping after each merge
   --no-write-back           init: skip the write-back unit
   --graph <file>            intake: the task graph (JSON)
-  --epic <index>            intake: the index of an epic (markdown), in place of --graph;
+  --epic <index>            The index of an epic (markdown), in place of --graph (intake) or of
+                            --run-dir (pool);
                             --project-dir names its checkout (default: the repository of the index)
   --record                  intake: write graph.json and the decisions
   --mode <mode>             unit start: subagent or inline (default: the mode next resolved)
@@ -183,6 +199,10 @@ export function run(argv, env = process.env) {
       };
     case "approve":
       return { output: cmdApprove(options, env) };
+    case "schedule":
+      return { output: cmdSchedule(options, env) };
+    case "pool":
+      return { output: cmdPool(options, env) };
     case "next":
       return { output: cmdNext(options, env) };
     case "unit":
