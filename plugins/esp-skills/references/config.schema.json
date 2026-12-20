@@ -438,14 +438,22 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "max_wall_minutes": { "type": "integer", "minimum": 1 }
+                "max_wall_minutes": {
+                  "description": "Wall time limit of a run in minutes; null sets no limit.",
+                  "type": ["integer", "null"],
+                  "minimum": 1
+                }
               }
             },
             "orchestrated": {
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "max_wall_minutes": { "type": "integer", "minimum": 1 },
+                "max_wall_minutes": {
+                  "description": "Wall time limit of a run in minutes; null sets no limit.",
+                  "type": ["integer", "null"],
+                  "minimum": 1
+                },
                 "max_milestones": {
                   "description": "Most milestones in a plan; esp-plan plans within it and esp-ship halts with budget on a larger plan.",
                   "type": "integer",

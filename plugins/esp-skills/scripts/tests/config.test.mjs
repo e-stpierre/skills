@@ -100,9 +100,20 @@ describe("schema and defaults", () => {
     assert.equal(ship.halt_on.length, 5);
     assert.deepEqual(ship.inline, { max_files_changed: 10, escalate: true });
     assert.deepEqual(ship.budgets, {
-      inline: { max_wall_minutes: 60 },
-      orchestrated: { max_wall_minutes: 240, max_milestones: 12 }
+      inline: { max_wall_minutes: null },
+      orchestrated: { max_wall_minutes: null, max_milestones: 12 }
     });
+    for (const [minutes, valid] of [
+      [null, true],
+      [90, true],
+      [0, false]
+    ]) {
+      const budget = { max_wall_minutes: minutes };
+      const result = validate(readJson(SCHEMA_PATH), {
+        ship: { budgets: { inline: budget, orchestrated: budget } }
+      });
+      assert.equal(result.errors.length === 0, valid, `${minutes}`);
+    }
     assert.equal(ship.max_retries_per_milestone, 2);
     assert.equal(ship.parallel, "auto");
     assert.equal(ship.max_parallel, 3);

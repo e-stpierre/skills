@@ -234,7 +234,6 @@ export function freezeConfig(
  */
 export function shipSettings(config, track = "orchestrated") {
   const ship = config?.ship ?? {};
-  const inline = track === "inline";
   return {
     phases: ship.phases ?? TRACK_PHASES[track],
     internal_review_rounds: ship.internal_review_rounds ?? 2,
@@ -242,8 +241,8 @@ export function shipSettings(config, track = "orchestrated") {
     halt_on: ship.halt_on ?? HALT_KEYS,
     max_files_changed: ship.inline?.max_files_changed ?? 10,
     escalate: ship.inline?.escalate ?? true,
-    max_wall_minutes:
-      ship.budgets?.[track]?.max_wall_minutes ?? (inline ? 60 : 240),
+    // null sets no wall time limit.
+    max_wall_minutes: ship.budgets?.[track]?.max_wall_minutes ?? null,
     max_milestones: ship.budgets?.orchestrated?.max_milestones ?? 12,
     max_retries_per_milestone: ship.max_retries_per_milestone ?? 2,
     // auto|on|off: `milestone init` resolves auto from the plan batches.
