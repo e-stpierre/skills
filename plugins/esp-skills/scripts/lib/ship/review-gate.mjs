@@ -93,7 +93,7 @@ export function reviewGateDecision({
     reasons.push(`${files.length} files changed (limit ${maxFiles})`);
   if (changed > maxLines)
     reasons.push(`${changed} lines changed (limit ${maxLines})`);
-  const notLow = Object.entries(complexities).filter(([, c]) => c !== "low");
+  const notLow = Object.entries(complexities).filter(([, c]) => c !== "low" && c !== "trivial");
   if (notLow.length > 0)
     reasons.push(
       `milestones not low: ${notLow.map(([id, c]) => `${id} ${c ?? "unknown"}`).join(", ")}`

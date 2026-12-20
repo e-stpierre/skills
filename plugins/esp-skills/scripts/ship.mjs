@@ -175,7 +175,7 @@ Options:
   --no-pr, --no-merge       init: stop before the pull request, or before the merge
   --draft                   init: open the pull request as a draft (default: pr.draft)
   --model <model>           init: builder model of every milestone: a Claude Code alias (opus,
-                            sonnet, haiku, fable), a tier (low, medium, high: the
+                            sonnet, haiku, fable), a tier (trivial, low, medium, high: the
                             defaults.models.builder entry) or a harness model name (gpt-5.5-codex)
   --parallel                init: build milestone batches even when ship.parallel would not
   --resume                  init: resume the run (see init)

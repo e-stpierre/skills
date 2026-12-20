@@ -84,7 +84,7 @@ export const INTERACTIVE_MODES = ["off", "plan", "all"];
 /** Claude Code model aliases of --model. */
 export const MODEL_ALIASES = new Set(["opus", "sonnet", "haiku", "fable"]);
 /** Model tiers of --model, resolved through defaults.models.builder.<tier>. */
-export const MODEL_TIERS = new Set(["low", "medium", "high"]);
+export const MODEL_TIERS = new Set(["trivial", "low", "medium", "high"]);
 /**
  * A harness model name (a Codex model id such as gpt-5.5-codex, or a full
  * Claude model id): letters, digits, `.`, `-`, `_`, `/` and `:`, starting with

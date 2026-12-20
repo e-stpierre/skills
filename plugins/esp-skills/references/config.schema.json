@@ -34,6 +34,7 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
+                "trivial": { "$ref": "#/$defs/modelChoice" },
                 "low": { "$ref": "#/$defs/modelChoice" },
                 "medium": { "$ref": "#/$defs/modelChoice" },
                 "high": { "$ref": "#/$defs/modelChoice" }
@@ -503,6 +504,7 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
+                "trivial": { "type": "integer", "minimum": 0 },
                 "low": { "type": "integer", "minimum": 0 },
                 "medium": { "type": "integer", "minimum": 0 },
                 "high": { "type": "integer", "minimum": 0 }

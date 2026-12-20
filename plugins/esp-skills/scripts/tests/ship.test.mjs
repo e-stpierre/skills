@@ -2847,15 +2847,15 @@ describe("builder reuse", () => {
     finish("M1");
     const medium = reuse("M2", "--agent-id", "a1");
     assert.equal(medium.decision, "fresh");
-    assert.match(medium.reason, /needs opus, the builder runs sonnet/);
+    assert.match(medium.reason, /needs opus:medium, the builder runs sonnet/);
     run("M2", "a2");
     finish("M2");
     const high = reuse("M3", "--agent-id", "a2");
     assert.equal(high.decision, "fresh");
-    assert.match(high.reason, /needs opus:high, the builder runs opus$/);
+    assert.match(high.reason, /needs opus:high, the builder runs opus:medium$/);
     // --model pins every builder, so the models match again.
     assert.equal(
-      reuse("M3", "--agent-id", "a2", "--model", "opus").decision,
+      reuse("M3", "--agent-id", "a2", "--model", "medium").decision,
       "reuse"
     );
   });
@@ -3024,7 +3024,22 @@ describe("milestone models", () => {
       projectDir: undefined,
       env: { ESP_SKILLS_HOME: "/nonexistent-esp" }
     });
+    assert.deepEqual(resolveModels(config, "trivial").builder, {
+      model: "haiku"
+    });
     assert.deepEqual(resolveModels(config, "low").builder, { model: "sonnet" });
+    assert.deepEqual(resolveModels(config, "medium").builder, {
+      model: "opus",
+      effort: "medium"
+    });
+    // A frozen config without the trivial entry falls back to medium.
+    assert.deepEqual(
+      resolveModels(
+        { defaults: { models: { builder: { medium: { model: "opus" } } } } },
+        "trivial"
+      ).builder,
+      { model: "opus" }
+    );
     assert.deepEqual(resolveModels(config, "high").builder, {
       model: "opus",
       effort: "high"

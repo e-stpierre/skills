@@ -22,7 +22,7 @@ export class PlanError extends Error {
 
 export const PLAN_FORMAT = 1;
 export const PLAN_TYPES = ["feature", "bug", "chore"];
-export const COMPLEXITIES = ["low", "medium", "high"];
+export const COMPLEXITIES = ["trivial", "low", "medium", "high"];
 const MILESTONE_ID = /^M[1-9]\d*$/;
 const MILESTONE_HEADING = /^###\s+(\S+?):\s*(.*)$/;
 const FIELD_LINE = /^[-*]\s+\*\*([A-Za-z][A-Za-z ]*)\*\*:\s*(.*)$/;
@@ -911,7 +911,7 @@ export function renderPlan({
 
 // T-shirt sizes (`**Effort**: M`) map to the plan complexities.
 const SIZES = {
-  xs: "low",
+  xs: "trivial",
   s: "low",
   small: "low",
   m: "medium",
@@ -1125,7 +1125,7 @@ Options:
   --validation <command>  synthesize: a validation command (repeat for more)
   --task <text>           synthesize: a task (repeat for more; default: the goal)
   --acceptance <text>     synthesize: an acceptance criterion (repeat; default: the goal)
-  --complexity <level>    synthesize: low, medium or high (default: medium)
+  --complexity <level>    synthesize: trivial, low, medium or high (default: medium)
   --help                  Show this help`;
 
 function parseArgs(argv) {
