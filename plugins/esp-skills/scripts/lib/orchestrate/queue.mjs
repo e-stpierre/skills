@@ -158,6 +158,13 @@ function renderItem(item) {
       );
     }
   }
+  if (item.decided)
+    add("Decision", `${item.decided.importance}, ${item.decided.action}`);
+  if (item.status === "waiting" && item.options.length > 0)
+    add(
+      "Answer with",
+      `${item.id}: ${item.options.map((o) => o.key).join(", ")}`
+    );
   if (item.deferred)
     add(
       "Deferred",
@@ -195,7 +202,7 @@ export function renderQueue(items) {
 const oneLine = (value) =>
   (stringOption(value) ?? "").replace(/\s+/g, " ").trim();
 
-function textOf(options, name, max) {
+export function textOf(options, name, max) {
   const text = oneLine(options[name]);
   if (max && text.length > max)
     throw usage(
@@ -204,10 +211,17 @@ function textOf(options, name, max) {
   return text || null;
 }
 
-function required(options, name, command, max) {
+export function required(options, name, command, max) {
   const text = textOf(options, name, max);
-  if (!text) throw usage(`queue ${command} needs --${name}`);
+  if (!text) throw usage(`${command} needs --${name}`);
   return text;
+}
+
+/** An item ID given as `name`; fails on anything else. */
+export function itemIdOf(value, name) {
+  const id = oneLine(value);
+  if (!ITEM_ID.test(id)) throw usage(`${name} expects an item ID (AO-<n>)`);
+  return id;
 }
 
 /** The non-empty values of a repeatable option, without repeats. */
@@ -234,7 +248,8 @@ function checkNames(graph, names, option, others = []) {
   }
 }
 
-function keyIn(choices, given, name) {
+/** The choice with the given letter, or null when none is given. */
+export function keyIn(choices, given, name) {
   if (given === null) return null;
   const found = choices.find((c) => c.key === given.toLowerCase());
   if (!found)
@@ -252,10 +267,10 @@ function keyIn(choices, given, name) {
 
 /** Read and check the `queue add` options before anything is written. */
 function draftOf(options, graph) {
-  const kind = required(options, "kind", "add");
+  const kind = required(options, "kind", "queue add");
   if (!QUEUE_KINDS.includes(kind))
     throw usage(`--kind must be one of ${QUEUE_KINDS.join(", ")}`);
-  const unit = required(options, "unit", "add");
+  const unit = required(options, "unit", "queue add");
   checkNames(graph, [unit], "unit", [ORCHESTRATOR]);
   const blocks = listOf([options.blocks ?? []].flat().join(",").split(","));
   checkNames(graph, blocks, "blocks");
@@ -265,7 +280,7 @@ function draftOf(options, graph) {
   return {
     unit,
     kind,
-    title: required(options, "title", "add", TITLE_MAX),
+    title: required(options, "title", "queue add", TITLE_MAX),
     detail: textOf(options, "detail", DETAIL_MAX),
     blocks,
     evidence: listOf(options.evidence),
@@ -340,6 +355,8 @@ export function addItem(dir, draft, env = process.env) {
         (item.status === "deferred" && blocks.length > item.blocks.length)
       ) {
         action = "reopened";
+        // The answer replaced the default, so only a new default counts.
+        if (item.status === "resolved") item.default_applied = null;
         item.status = "open";
         item.deferred = null;
       }
@@ -356,6 +373,19 @@ export function addItem(dir, draft, env = process.env) {
   );
 }
 
+/** Resolve an item in place with an answer; an earlier answer is kept. */
+export function recordAnswer(item, { choice, text, by, at }) {
+  if (item.answer) item.earlier_answers.push(item.answer);
+  item.status = "resolved";
+  item.answer = {
+    option: choice?.key ?? null,
+    option_text: choice?.text ?? null,
+    text,
+    by,
+    at
+  };
+}
+
 /** Resolve an item; a resolved one is refused, so its answer is kept. */
 export function resolveItem(dir, id, { option, text, by }, env = process.env) {
   return updateItem(
@@ -363,22 +393,14 @@ export function resolveItem(dir, id, { option, text, by }, env = process.env) {
     id,
     (item, at) => {
       refuseResolved(item);
-      const chosen = keyIn(item.options, option, "option");
-      if (item.answer) item.earlier_answers.push(item.answer);
-      item.status = "resolved";
-      item.answer = {
-        option: chosen?.key ?? null,
-        option_text: chosen?.text ?? null,
-        text,
-        by,
-        at
-      };
+      const choice = keyIn(item.options, option, "option");
+      recordAnswer(item, { choice, text, by, at });
     },
     env
   );
 }
 
-function refuseResolved(item) {
+export function refuseResolved(item) {
   if (item.status === "resolved")
     throw new OrchestrateError(
       `${item.id} is already resolved: ${answerText(item.answer)}`
@@ -405,7 +427,7 @@ function listQueue(dir, options) {
 
 /** queue add | list | resolve <id> | defer <id> --run-dir <path>. */
 export function cmdQueue(args, options, env = process.env) {
-  const [command, id] = args;
+  const [command] = args;
   if (!QUEUE_COMMANDS.includes(command))
     throw usage(`queue expects one of ${QUEUE_COMMANDS.join(", ")}`);
   const dir = runDirOf(options);
@@ -415,15 +437,14 @@ export function cmdQueue(args, options, env = process.env) {
   const graph = readGraph(dir);
   if (command === "add") return addItem(dir, draftOf(options, graph), env);
 
-  if (!ITEM_ID.test(id ?? ""))
-    throw usage(`queue ${command} expects an item ID (AO-<n>)`);
+  const id = itemIdOf(args[1], `queue ${command}`);
   const by =
     textOf(options, "by") ?? (command === "defer" ? ORCHESTRATOR : null);
   if (!by)
     throw usage("queue resolve needs --by: owner, orchestrator or a unit");
   checkNames(graph, [by], "by", [OWNER, ORCHESTRATOR]);
   if (command === "defer") {
-    const reason = required(options, "reason", "defer");
+    const reason = required(options, "reason", "queue defer");
     const item = updateItem(
       dir,
       id,

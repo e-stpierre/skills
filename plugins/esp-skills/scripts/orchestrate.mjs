@@ -17,14 +17,16 @@
 // graph of an epic index and the state of its milestones), schedule (which
 // units may run together, and the workers they need), next (the single next
 // action, its payload and the outcome), units (the unit, wait, approval,
-// housekeeping and resume transitions) and queue (what the units raise outside
-// their own work, in queue.jsonl and ask-orchestrator.md).
+// housekeeping and resume transitions), queue (what the units raise outside
+// their own work, in queue.jsonl and ask-orchestrator.md) and decide (the
+// autonomy level, and where an answer of the owner goes).
 //
 // Every command prints JSON to stdout. Exit codes: 0 ok, 1 failure or invalid
 // state, 2 usage.
 
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { cmdAnswer, cmdDecide } from "./lib/orchestrate/decide.mjs";
 import { cmdIntakeEpic } from "./lib/orchestrate/epic.mjs";
 import { cmdIntake } from "./lib/orchestrate/graph.mjs";
 import { cmdNext } from "./lib/orchestrate/next.mjs";
@@ -118,6 +120,17 @@ Commands:
                        [--unit <id>] (waiting for the owner, then open, deferred and resolved),
                        resolve <id> --by <who> --option <letter> and/or --answer <text>, and
                        defer <id> --reason <text> [--by <who>]
+  decide               What to do with the choice of a queue item (--item <id> --importance
+                       <kind> [--default <letter>]), from orchestrate.autonomy and ask_on: apply
+                       (the item is resolved with the default), ask-and-apply (the default is
+                       applied and the item waits for the owner) or ask-and-wait (nothing is
+                       applied before the answer). An item of a gate unit is an owner-gate.
+                       Logs a decision
+  answer               Record the owner's answer (--item <id> --option <letter> and/or --answer
+                       <text>) and where to apply it: { where, units }, with note (a unit that is
+                       not running), message (running) or correction (already landed) for each
+                       unit the item touches, and none when the work already follows it. where
+                       is the one that needs the most work. Logs a decision
   resume               Make running units resumable (--resume, same unit run directory),
                        restart the started waits with their state file, and send the units
                        awaiting a human again; their blocked dependents become pending
@@ -166,9 +179,15 @@ Options:
   --evidence <path|url>     queue add: a file or a link that shows it (repeatable)
   --choice <text>           queue add: an option to decide between (repeatable): a, b, c in order
   --recommended <letter>    queue add: the recommended choice (required with --choice)
-  --default <letter>        queue add: the choice already applied while nobody answered
-  --option <letter>         queue resolve: the choice taken
-  --answer <text>           queue resolve: the answer in words
+  --default <letter>        queue add: the choice already applied while nobody answered; decide:
+                            the choice to apply (default: the recommended one)
+  --item <id>               decide, answer: the queue item (AO-<n>)
+  --importance <kind>       decide: routine; scope, product, irreversible or repeated-failure; or a
+                            case never decided on a default: owner-gate, critical-security,
+                            force-push (outside a task branch), branch-rule (a bypass) or
+                            owner-only (only the owner can do it)
+  --option <letter>         queue resolve, answer: the choice taken
+  --answer <text>           queue resolve, answer: the answer in words
   --by <who>                queue resolve, queue defer: owner, orchestrator or a unit ID
                             (queue defer default: orchestrator)
   --help                    Show this help
@@ -242,6 +261,10 @@ export function run(argv, env = process.env) {
       return { output: cmdHousekeep(options, env) };
     case "queue":
       return { output: cmdQueue(args, options, env) };
+    case "decide":
+      return { output: cmdDecide(options, env) };
+    case "answer":
+      return { output: cmdAnswer(options, env) };
     case "resume":
       return { output: cmdResume(options, env) };
     case "outcome":
