@@ -33,6 +33,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ConfigError, findRepoRoot, loadConfig } from "./config.mjs";
 import { classifyChecks, fetchChecks } from "./lib/checks.mjs";
+import { requireKnownOption } from "./lib/cli-options.mjs";
 
 export class WaitError extends Error {
   constructor(message, exitCode = 1) {
@@ -994,6 +995,21 @@ const BOOLEAN_OPTIONS = new Set([
   "help"
 ]);
 
+/** Every option the script reads. */
+const KNOWN_OPTIONS = new Set([
+  ...BOOLEAN_OPTIONS,
+  "absent-minutes",
+  "backoff",
+  "checks-grace-seconds",
+  "max-poll-seconds",
+  "poll-seconds",
+  "project-dir",
+  "reviewers",
+  "run-dir",
+  "state",
+  "timeout-minutes"
+]);
+
 export function parseArgs(argv) {
   const options = {};
   const positional = [];
@@ -1003,6 +1019,7 @@ export function parseArgs(argv) {
     else if (arg.startsWith("--")) {
       const eq = arg.indexOf("=");
       const key = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
+      requireKnownOption(key, KNOWN_OPTIONS, WaitError);
       if (BOOLEAN_OPTIONS.has(key) && eq === -1) {
         options[key] = true;
         continue;

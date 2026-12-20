@@ -10,6 +10,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { requireKnownOption } from "./lib/cli-options.mjs";
 import { parseFrontmatter } from "./lib/frontmatter.mjs";
 
 export class PlanError extends Error {
@@ -1128,6 +1129,24 @@ Options:
   --complexity <level>    synthesize: trivial, low, medium or high (default: medium)
   --help                  Show this help`;
 
+/** Every option a command reads. */
+const KNOWN_OPTIONS = new Set([
+  "acceptance",
+  "completed",
+  "complexity",
+  "files",
+  "goal",
+  "help",
+  "max-milestones",
+  "max-parallel",
+  "out",
+  "run-dir",
+  "task",
+  "title",
+  "type",
+  "validation"
+]);
+
 function parseArgs(argv) {
   const options = {};
   const positional = [];
@@ -1137,6 +1156,7 @@ function parseArgs(argv) {
     else if (arg.startsWith("--")) {
       const eq = arg.indexOf("=");
       const key = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
+      requireKnownOption(key, KNOWN_OPTIONS, PlanError);
       const value = eq === -1 ? argv[++i] : arg.slice(eq + 1);
       if (value === undefined)
         throw new PlanError(`--${key} requires a value`, 2);

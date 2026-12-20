@@ -31,6 +31,7 @@ import {
   loadConfig
 } from "./config.mjs";
 import { checkBucket, fetchChecks } from "./lib/checks.mjs";
+import { requireKnownOption } from "./lib/cli-options.mjs";
 import { maxRisk } from "./lib/risk.mjs";
 import { withLock } from "./lib/lock.mjs";
 import { appendDecision, now } from "./runs.mjs";
@@ -1029,6 +1030,20 @@ Environment:
 
 const BOOLEAN_OPTIONS = new Set(["include-handled", "help"]);
 
+/** Every option a command reads. */
+const KNOWN_OPTIONS = new Set([
+  ...BOOLEAN_OPTIONS,
+  "json",
+  "max-rounds",
+  "project-dir",
+  "remaining",
+  "reviewers",
+  "run-dir",
+  "state",
+  "status",
+  "summary"
+]);
+
 export function parseArgs(argv) {
   const options = {};
   const positional = [];
@@ -1038,6 +1053,7 @@ export function parseArgs(argv) {
     else if (arg.startsWith("--")) {
       const eq = arg.indexOf("=");
       const key = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
+      requireKnownOption(key, KNOWN_OPTIONS, FixReviewError);
       if (BOOLEAN_OPTIONS.has(key) && eq === -1) {
         options[key] = true;
         continue;

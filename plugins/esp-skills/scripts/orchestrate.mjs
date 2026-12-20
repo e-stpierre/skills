@@ -27,6 +27,7 @@
 
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { requireKnownOption } from "./lib/cli-options.mjs";
 import { cmdBrief, cmdOutcome } from "./lib/orchestrate/brief.mjs";
 import { cmdAnswer, cmdDecide } from "./lib/orchestrate/decide.mjs";
 import { cmdIntakeEpic } from "./lib/orchestrate/epic.mjs";
@@ -246,6 +247,45 @@ const BOOLEAN_FLAGS = new Set([
 /** Options that may be repeated: their value is always a list. */
 const LIST_FLAGS = new Set(["blocks", "choice", "evidence", "files"]);
 
+/** Every option a command or a module of lib/orchestrate/ reads. */
+const KNOWN_OPTIONS = new Set([
+  ...BOOLEAN_FLAGS,
+  ...LIST_FLAGS,
+  "answer",
+  "branch",
+  "brief",
+  "by",
+  "case",
+  "default",
+  "detail",
+  "epic",
+  "graph",
+  "importance",
+  "interactive",
+  "item",
+  "kind",
+  "max-parallel",
+  "max-rounds",
+  "merge-commit",
+  "merge-policy",
+  "mode",
+  "option",
+  "pr",
+  "project-dir",
+  "question",
+  "reason",
+  "recommended",
+  "repo",
+  "request",
+  "result",
+  "run-dir",
+  "status",
+  "title",
+  "unit",
+  "unit-mode",
+  "until"
+]);
+
 export function parseArgs(argv) {
   const options = {};
   const positional = [];
@@ -255,6 +295,7 @@ export function parseArgs(argv) {
     else if (arg.startsWith("--")) {
       const eq = arg.indexOf("=");
       const key = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
+      requireKnownOption(key, KNOWN_OPTIONS, OrchestrateError);
       if (BOOLEAN_FLAGS.has(key))
         options[key] = eq === -1 ? true : arg.slice(eq + 1) !== "false";
       else {
