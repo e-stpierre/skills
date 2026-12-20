@@ -31,6 +31,7 @@ import { requireKnownOption } from "./lib/cli-options.mjs";
 import { cmdBrief, cmdOutcome } from "./lib/orchestrate/brief.mjs";
 import { cmdAnswer, cmdDecide } from "./lib/orchestrate/decide.mjs";
 import { cmdIntakeEpic } from "./lib/orchestrate/epic.mjs";
+import { cmdEvents } from "./lib/orchestrate/events.mjs";
 import { cmdIntake } from "./lib/orchestrate/graph.mjs";
 import {
   CHILD_FLAGS,
@@ -58,6 +59,7 @@ import {
   cmdUnit,
   cmdWait
 } from "./lib/orchestrate/units.mjs";
+import { cmdWaitEvents } from "./lib/orchestrate/wait.mjs";
 
 export { OrchestrateError };
 
@@ -145,7 +147,18 @@ Commands:
                        (the wait-for.mjs output: a check ends done, an await-pr keeps the
                        found pull request and is ready to adopt, awaiting-human and failed
                        stop the unit)
-  housekeep            Record the housekeep.mjs result of a merged unit (--unit <id>
+  wait                 With no command: sleep until something happens, then print the events
+                       (saved in events.jsonl first). Exits on a child report, a new queue item,
+                       a child gone or quiet (orchestrate.quiet_minutes), a permission prompt, an
+                       ended check or await-pr wait, a merged or closed pull request of a unit
+                       that waits on GitHub, and a usage limit that reset. Local files every 5
+                       seconds, sessions every 30, GitHub every 60; events less than 10 seconds
+                       apart come out together, unhandled events at once. A new wait replaces
+                       the previous one. With no event before --timeout-minutes, one heartbeat
+                       line
+  events <cmd> [<id>]  The events of the run: list (the unhandled ones) or done <id>... (handled:
+                       a later wait no longer returns them)
+  housekeep           Record the housekeep.mjs result of a merged unit (--unit <id>
                        --result <json|file>): the unit is housekept, the dirty checkout and
                        the rebased branches are recorded
   queue <cmd> [<id>]   What the units raise outside their own work, in queue.jsonl, with
@@ -239,6 +252,7 @@ Options:
                             something the branch did not touch), decision, died, quiet,
                             permission, usage-limit, critical (billing, an expired login, a missing
                             secret) or failure
+  --timeout-minutes <n>     wait: minutes before the heartbeat (default 110, at most 119)
   --until <time>            record: when the usage limit resets. Recording the same unit again
                             replaces it
   --kind <kind>             queue add: question, bug, conflict, failure, risk, research or idea;
@@ -334,6 +348,7 @@ const KNOWN_OPTIONS = new Set([
   "run-dir",
   "status",
   "summary",
+  "timeout-minutes",
   "title",
   "unit",
   "unit-mode",
@@ -399,7 +414,15 @@ export function run(argv, env = process.env) {
     case "report":
       return { output: cmdReport(options) };
     case "wait":
-      return { output: cmdWait(args, options, env) };
+      // Bare `wait` sleeps until an event; its output is a promise.
+      return {
+        output:
+          args.length === 0
+            ? cmdWaitEvents(options, env)
+            : cmdWait(args, options, env)
+      };
+    case "events":
+      return { output: cmdEvents(args, options, env) };
     case "housekeep":
       return { output: cmdHousekeep(options, env) };
     case "queue":
@@ -429,9 +452,11 @@ const KNOWN_ERRORS = new Set([
   "LockTimeoutError"
 ]);
 
-function main() {
+async function main() {
   try {
-    const { output, exitCode = 0 } = run(process.argv.slice(2));
+    const result = run(process.argv.slice(2));
+    const output = await result.output;
+    const exitCode = result.exitCode ?? 0;
     const text =
       typeof output === "string" ? output : JSON.stringify(output, null, 2);
     process.stdout.write(text.endsWith("\n") ? text : `${text}\n`);

@@ -7,9 +7,9 @@
 // brief counts the finished units and cuts every list at a limit, saying how
 // many were left out, so it stays under BRIEF_LIMIT characters.
 //
-// events.jsonl holds what happened ({ at, type, unit, text }); no module writes
-// it yet, so it is read when present. An event is handled when it has
-// `handled: true` or is not newer than state.events_handled_at.
+// events.jsonl holds what happened ({ at, type, unit, text }), written by the
+// wait (events.mjs). An event is handled when it has `handled: true` (events
+// done) or is not newer than state.events_handled_at.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
