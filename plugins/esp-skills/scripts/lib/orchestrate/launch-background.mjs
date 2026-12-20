@@ -61,7 +61,7 @@ const BRANCH_KINDS = ["ship", "plan", "fix"];
 /** Unit statuses a new child never starts from. */
 const LANDED = ["merged", "done"];
 const NAME_MAX = 60;
-const SETUP_SCRIPT = join(
+export const SETUP_SCRIPT = join(
   dirname(fileURLToPath(import.meta.url)),
   "..",
   "..",
@@ -92,7 +92,7 @@ function cliError(err) {
   return out;
 }
 
-function withCli(fn) {
+export function withCli(fn) {
   try {
     return fn();
   } catch (err) {
@@ -245,7 +245,7 @@ function setupChildWorktree({ worktree, repo, runDir, env }) {
 // The unit and its child
 // ---------------------------------------------------------------------------
 
-function loadUnit(options, id, command) {
+export function loadUnit(options, id, command) {
   const dir = runDirOf(options);
   const state = readState(dir);
   const graph = readGraph(dir);
@@ -275,7 +275,7 @@ function recordedChild(entry, id) {
 }
 
 /** The live session of a recorded child, and its state. */
-function sessionOf(child, env) {
+export function sessionOf(child, env) {
   const session = findSession(listSessions(env), {
     id: child.id,
     sessionId: child.session_id
@@ -288,7 +288,7 @@ function sessionOf(child, env) {
  * orchestrate.models for its kind, else for ship. Claude Code has no
  * `minimal` effort: it becomes `low`.
  */
-function modelOf(unit, config, options) {
+export function modelOf(unit, config, options) {
   const models = config.orchestrate?.models ?? {};
   const fromConfig = models[unit.kind] ?? models.ship ?? {};
   const model =
@@ -305,7 +305,7 @@ function modelOf(unit, config, options) {
 }
 
 /** The branch a unit's child works on, or null for a detached worktree. */
-function branchOf(unit, dir) {
+export function branchOf(unit, dir) {
   if (unit.settings?.branch) return unit.settings.branch;
   if (!BRANCH_KINDS.includes(unit.kind)) return null;
   return `orchestrate/${slug(basename(dir))}-${slug(unit.id)}`;
@@ -320,7 +320,7 @@ function worktreePathOf(config, dir, unit) {
 }
 
 /** Whether a ship run of the unit already started, so the child resumes it. */
-function startedRun(unit, dir) {
+export function startedRun(unit, dir) {
   if (unit.kind === "investigate" || unit.kind === "plan") return false;
   if (unit.kind === "fix" && unit.settings?.branch) return false;
   const runPath = unit.run_dir ?? unitRunDir(dir, unit.id);

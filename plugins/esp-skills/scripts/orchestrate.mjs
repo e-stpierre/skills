@@ -32,6 +32,11 @@ import { cmdBrief, cmdOutcome } from "./lib/orchestrate/brief.mjs";
 import { cmdAnswer, cmdDecide } from "./lib/orchestrate/decide.mjs";
 import { cmdIntakeEpic } from "./lib/orchestrate/epic.mjs";
 import { cmdIntake } from "./lib/orchestrate/graph.mjs";
+import {
+  CHILD_FLAGS,
+  CHILD_OPTIONS,
+  cmdChild
+} from "./lib/orchestrate/launch.mjs";
 import { cmdNext } from "./lib/orchestrate/next.mjs";
 import { cmdQueue } from "./lib/orchestrate/queue.mjs";
 import {
@@ -178,6 +183,22 @@ Commands:
                        the run: merged, partial, awaiting-human, halted or failed
                        (running until every unit is terminal), one entry per unit, the dirty
                        checkouts, and the command that resumes the run
+  child <cmd> [<id>]   The child of a unit, on the launcher of the run (orchestrate.launcher or
+                       --launcher: auto takes the Desktop worker pool with --session-tools, else
+                       background children). start <unit> --permission-mode <mode> [--model]
+                       [--effort] [--name] [--base]: a background child in the unit's worktree,
+                       or the calls that give the unit to a worker (set its model, never above
+                       --orchestrator-model, then send the brief); with no free worker the unit
+                       gets a background child and the reason is logged. state, stop, open
+                       <unit>: working, needs-permission, idle or gone; stop the child; the
+                       command that opens it in Desktop. Pool: workers [--count <n>] (the pool
+                       and the calls that open the missing workers), started <W<n>>
+                       --session-id <id> --worktree <path> (an opened worker is free), release
+                       <unit> (the clear of the worker of a unit recorded as finished), cleared
+                       <unit>, refused <unit> --call model|message|clear --reason <text> (a
+                       refused clear keeps the worker out of the pool; a refused model or
+                       message gives the unit a background child) and archive (the workers with
+                       nothing uncommitted, at the end of the run)
 
 Options:
   --run-dir <path>          Run directory (required, except by intake --epic without --record
@@ -247,6 +268,19 @@ Options:
   --by <who>                queue resolve, queue defer: owner, orchestrator or a unit ID
                             (queue defer default: orchestrator); unit retry: owner, required for
                             a unit that used up its recoveries
+  --launcher <launcher>     child start: auto, desktop or background (default: orchestrate.launcher)
+  --session-tools           child start: the session has the Desktop session tools (auto -> desktop)
+  --permission-mode <mode>  child start, refused: the permission mode of the orchestrator session
+  --orchestrator-model <m>  child start, workers: the model of the orchestrator, the
+                            highest a worker gets (default: the ship model, else opus)
+  --model, --effort <v>     child start: the model and effort of the child (default: the unit's);
+                            child started: the model of the worker
+  --name <text>             child start: the name of a background child
+  --base <branch>           child start: the base branch (default: the repository's)
+  --session-id <id>         child started: the session of the opened worker
+  --worktree <path>         child started: the worktree the app made for the worker
+  --call <call>             child refused: model, message or clear
+  --count <n>               child workers: the pool size (default: what the plan needs)
   --help                    Show this help
 
 Environment:
@@ -257,7 +291,8 @@ const BOOLEAN_FLAGS = new Set([
   "resume",
   "no-housekeeping",
   "no-write-back",
-  "help"
+  "help",
+  ...CHILD_FLAGS
 ]);
 
 /** Options that may be repeated: their value is always a list. */
@@ -267,6 +302,7 @@ const LIST_FLAGS = new Set(["blocks", "choice", "evidence", "files"]);
 const KNOWN_OPTIONS = new Set([
   ...BOOLEAN_FLAGS,
   ...LIST_FLAGS,
+  ...CHILD_OPTIONS,
   "answer",
   "attempt",
   "branch",
@@ -378,6 +414,8 @@ export function run(argv, env = process.env) {
       return { output: cmdResume(options, env) };
     case "outcome":
       return { output: cmdOutcome(options, env) };
+    case "child":
+      return { output: cmdChild(args, options, env) };
     default:
       throw new OrchestrateError(`Unknown command: ${command}\n\n${USAGE}`, 2);
   }

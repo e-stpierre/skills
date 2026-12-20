@@ -19,12 +19,20 @@ import {
   startArgs
 } from "../lib/orchestrate/claude-cli.mjs";
 import { cmdChild } from "../lib/orchestrate/launch-background.mjs";
+import { workerModel } from "../lib/orchestrate/launch-desktop.mjs";
+import {
+  cmdChild as launchChild,
+  launcherOf
+} from "../lib/orchestrate/launch.mjs";
+import { cmdRecord } from "../lib/orchestrate/recover.mjs";
+import { cmdReport } from "../lib/orchestrate/report.mjs";
 import {
   newUnitEntry,
   readState,
   writeGraph,
   writeNewState
 } from "../lib/orchestrate/state.mjs";
+import { parseArgs, run } from "../orchestrate.mjs";
 
 const FAKE = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -431,6 +439,404 @@ describe("child state, stop and open", () => {
     assert.throws(
       () => cmdChild(["poke", "01"], { "run-dir": runDir }, env),
       /child needs a command/
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Desktop worker pool
+// ---------------------------------------------------------------------------
+
+describe("desktop worker pool", () => {
+  /** Every call the fake Desktop carried out, in order. */
+  let desk;
+  beforeEach(() => {
+    desk = [];
+  });
+
+  const listed = () =>
+    existsSync(join(dir, "sessions.json")) ? sessions() : [];
+  const launch = (sub, id, options = {}) =>
+    launchChild(id ? [sub, id] : [sub], { "run-dir": runDir, ...options }, env);
+  const begin = (id, options = {}) =>
+    launch("start", id, {
+      "permission-mode": "auto",
+      "session-tools": true,
+      ...options
+    });
+
+  /**
+   * The fake Desktop: carries out the session calls of the pool on the
+   * session list that `claude agents` prints, or refuses the first call of
+   * the `refuse` purpose.
+   */
+  function desktop(list, { refuse = null } = {}) {
+    for (const c of list) {
+      if (c.purpose === refuse) return c;
+      desk.push(c);
+      const all = listed();
+      const target = c.input.session_id ?? c.input.to;
+      const session = all.find((s) => s.sessionId === target);
+      assert.ok(session, `no session ${target}`);
+      if (c.purpose === "model") session.model = c.input.model;
+      if (c.purpose === "message") session.status = "busy";
+      if (c.purpose === "clear") session.status = "idle";
+      setSessions(all);
+    }
+    return null;
+  }
+
+  /** A worker the owner's turn opened, in a worktree the app made. */
+  function openWorker(n) {
+    const wt = join(dir, "app worktrees", `w${n}`);
+    git(repo, "worktree", "add", "--quiet", "-b", `claude/w${n}`, wt, "main");
+    setSessions([
+      ...listed(),
+      {
+        id: `d${n}`,
+        kind: "interactive",
+        sessionId: `S${n}`,
+        status: "idle",
+        cwd: wt
+      }
+    ]);
+    launch("started", `W${n}`, { "session-id": `S${n}`, worktree: wt });
+    return wt;
+  }
+
+  /** The child reports, then the unit is recorded. */
+  function finish(id, status = "done") {
+    const attempt = readState(runDir).units[id].attempts;
+    cmdReport({
+      "run-dir": runDir,
+      unit: id,
+      attempt: String(attempt),
+      status,
+      summary: `${id} ${status}`
+    });
+    return cmdRecord({ "run-dir": runDir, unit: id }, env);
+  }
+
+  const noMerge = (id, extra = {}) =>
+    unitOf(id, {
+      settings: { ...unitOf(id).settings, merge: "none" },
+      ...extra
+    });
+  const workerOf = (id) =>
+    readState(runDir).pool.workers.find((w) => w.id === id);
+  const decisions = () =>
+    existsSync(join(runDir, "decisions.jsonl"))
+      ? readFileSync(join(runDir, "decisions.jsonl"), "utf8")
+          .trim()
+          .split("\n")
+          .map((l) => JSON.parse(l))
+      : [];
+
+  test("four units in sequence run on the same worker, with the model of each unit, and a clear between them", () => {
+    const models = {
+      "01": "sonnet",
+      "02": "haiku",
+      "03": "claude-opus-5-5",
+      "04": undefined
+    };
+    setupRun(
+      Object.keys(models).map((id) =>
+        noMerge(id, models[id] ? { model: models[id] } : {})
+      )
+    );
+    const wt = openWorker(1);
+    for (const id of Object.keys(models)) {
+      const out = begin(id);
+      assert.equal(out.launcher, "desktop");
+      assert.equal(out.worker, "W1");
+      assert.deepEqual(
+        out.calls.map((c) => c.purpose),
+        ["model", "message"]
+      );
+      assert.equal(desktop(out.calls), null);
+      // Not cleared before the unit is recorded as finished.
+      assert.throws(() => launch("release", id), /recorded as finished/);
+      assert.equal(finish(id).status, "done");
+      assert.equal(desktop(launch("release", id).calls), null);
+      assert.equal(launch("cleared", id).status, "free");
+    }
+    assert.deepEqual(
+      desk.map((c) => c.purpose),
+      Array(4).fill(["model", "message", "clear"]).flat()
+    );
+    assert.deepEqual(
+      desk.filter((c) => c.purpose === "model").map((c) => c.input.model),
+      ["sonnet", "haiku", "claude-opus-5-5", "opus"]
+    );
+    assert.equal(calls().filter((c) => c.argv.includes("--bg")).length, 0);
+
+    // The brief moves the worker's worktree first, then sets it up.
+    const brief = readFileSync(join(runDir, "briefs", "04.md"), "utf8");
+    assert.ok(brief.split("\n").length <= 60);
+    assert.match(brief, /## First: Move the Worktree/);
+    assert.match(brief, /status --porcelain` must print nothing/);
+    assert.match(brief, /switch 'bake\/04'|switch bake\/04/);
+    assert.match(brief, /worktree-setup\.mjs/);
+    assert.ok(brief.includes(slash(wt)));
+    assert.equal(workerOf("W1").status, "free");
+  });
+
+  test("a pool with no free worker gives the unit a running background child, and logs why", () => {
+    setupRun([noMerge("01"), noMerge("02")]);
+    openWorker(1);
+    desktop(begin("01").calls);
+    const out = begin("02");
+    assert.equal(out.launcher, "background");
+    assert.match(out.fallback, /no free Desktop worker \(1 assigned\)/);
+    assert.equal(child("state", "02").state, "working");
+    const entry = readState(runDir).units["02"];
+    assert.equal(entry.status, "running");
+    assert.equal(entry.child.launcher, "background");
+    assert.ok(
+      decisions().some(
+        (d) =>
+          d.refs.includes("02") && /no free Desktop worker/.test(d.rationale)
+      )
+    );
+  });
+
+  test("a refused clear keeps the worker out of the pool, so the next unit gets a background child", () => {
+    setupRun([noMerge("01"), noMerge("02")]);
+    openWorker(1);
+    desktop(begin("01").calls);
+    finish("01");
+    const refused = desktop(launch("release", "01").calls, {
+      refuse: "clear"
+    });
+    assert.equal(refused.purpose, "clear");
+    launch("refused", "01", {
+      call: "clear",
+      reason: "The session is open on screen"
+    });
+    assert.equal(workerOf("W1").status, "assigned");
+    assert.equal(workerOf("W1").clear.status, "refused");
+
+    const out = begin("02");
+    assert.equal(out.launcher, "background");
+    assert.match(out.fallback, /W1 refused a clear/);
+    assert.equal(child("state", "02").state, "working");
+
+    // The next try clears it: the worker is back in the pool.
+    desktop(launch("release", "01").calls);
+    launch("cleared", "01");
+    assert.equal(workerOf("W1").status, "free");
+  });
+
+  test("a refused message loses the worker and starts a background child for the unit", () => {
+    setupRun([noMerge("01")]);
+    openWorker(1);
+    const out = begin("01");
+    assert.equal(desktop(out.calls, { refuse: "message" }).purpose, "message");
+    const back = launch("refused", "01", {
+      call: "message",
+      reason: "Start sessions only on the user's own words",
+      "permission-mode": "auto"
+    });
+    assert.equal(back.launcher, "background");
+    assert.match(back.fallback, /W1 refused the message call/);
+    // The brief never reached the worker: the child keeps attempt 1.
+    assert.equal(back.child.attempt, 1);
+    assert.equal(child("state", "01").state, "working");
+    assert.equal(workerOf("W1").status, "lost");
+    assert.equal(workerOf("W1").unit, null);
+  });
+
+  test("a paused unit keeps its worker, and resumes in it", () => {
+    setupRun([noMerge("01"), noMerge("02")]);
+    openWorker(1);
+    openWorker(2);
+    const first = begin("01");
+    assert.equal(first.worker, "W1");
+    desktop(first.calls);
+    assert.equal(finish("01", "paused").status, "pending");
+    assert.throws(() => launch("release", "01"), /paused/);
+
+    const other = begin("02");
+    assert.equal(other.worker, "W2");
+    desktop(other.calls);
+
+    const again = begin("01");
+    assert.equal(again.launcher, "desktop");
+    assert.equal(again.worker, "W1");
+    assert.equal(again.held, true);
+    assert.equal(again.child.attempt, 2);
+    const brief = readFileSync(join(runDir, "briefs", "01.md"), "utf8");
+    assert.match(brief, /already holds this unit/);
+    assert.doesNotMatch(brief, /Move the Worktree/);
+    assert.match(brief, /attempt 2/);
+  });
+
+  test("a worker whose session is gone is lost, and not assigned", () => {
+    setupRun([noMerge("01")]);
+    openWorker(1);
+    setSessions([]);
+    const out = begin("01");
+    assert.equal(out.launcher, "background");
+    assert.deepEqual(out.lost, ["W1"]);
+    assert.equal(workerOf("W1").status, "lost");
+  });
+
+  test("the model of a worker is never above the orchestrator's", () => {
+    assert.deepEqual(workerModel("opus", "sonnet"), {
+      model: "sonnet",
+      narrowed: true
+    });
+    assert.deepEqual(workerModel("haiku", "sonnet"), {
+      model: "haiku",
+      narrowed: false
+    });
+    assert.deepEqual(workerModel("claude-opus-5-5", "opus"), {
+      model: "claude-opus-5-5",
+      narrowed: false
+    });
+    assert.deepEqual(workerModel("mystery", "opus"), {
+      model: "opus",
+      narrowed: true
+    });
+    assert.deepEqual(workerModel(null, "opus"), {
+      model: "opus",
+      narrowed: false
+    });
+
+    setupRun([noMerge("01", { model: "opus" })]);
+    openWorker(1);
+    const out = begin("01", { "orchestrator-model": "sonnet" });
+    assert.equal(out.calls[0].input.model, "sonnet");
+    assert.match(out.narrowed, /asked for opus/);
+  });
+
+  test("auto takes the pool with the session tools, else background; desktop and background force one", () => {
+    assert.equal(launcherOf({}, {}).launcher, "background");
+    assert.equal(
+      launcherOf({}, { "session-tools": true }).launcher,
+      "desktop"
+    );
+    assert.equal(
+      launcherOf({ orchestrate: { launcher: "desktop" } }, {}).launcher,
+      "desktop"
+    );
+    assert.equal(
+      launcherOf(
+        { orchestrate: { launcher: "desktop" } },
+        { launcher: "background", "session-tools": true }
+      ).launcher,
+      "background"
+    );
+    assert.throws(
+      () => launcherOf({}, { launcher: "tmux" }),
+      (err) => err.exitCode === 2
+    );
+
+    setupRun([noMerge("01"), noMerge("02")]);
+    openWorker(1);
+    const plain = begin("01", { "session-tools": false });
+    assert.equal(plain.launcher, "background");
+    assert.equal(plain.fallback, undefined);
+    scenario({ start: { id: "b2c3d4e5" } });
+    const forced = begin("02", { launcher: "desktop", "session-tools": false });
+    assert.equal(forced.launcher, "desktop");
+    assert.equal(forced.worker, "W1");
+  });
+
+  test("state, open and stop follow the worker of the unit", () => {
+    setupRun([noMerge("01")]);
+    openWorker(1);
+    const out = begin("01");
+    assert.equal(launch("state", "01").state, "idle");
+    desktop(out.calls);
+    assert.equal(launch("state", "01").state, "working");
+    assert.equal(
+      launch("open", "01").command,
+      "claude --desktop --resume S1"
+    );
+    const stop = launch("stop", "01");
+    assert.equal(stop.calls[0].purpose, "message");
+    assert.equal(stop.calls[0].input.to, "S1");
+    assert.equal(readState(runDir).units["01"].child.stopped_at, AT);
+    assert.throws(() => begin("01"), /already has a live child \(worker W1\)/);
+  });
+
+  test("workers lists the pool and the calls that open the missing ones", () => {
+    setupRun([noMerge("01"), noMerge("02"), noMerge("03")]);
+    const empty = launch("workers");
+    // Three independent units: min(3, 3) + 2 spare.
+    assert.equal(empty.size, 5);
+    assert.equal(empty.missing, 5);
+    assert.deepEqual(
+      empty.calls.map((c) => c.worker),
+      ["W1", "W2", "W3", "W4", "W5"]
+    );
+    assert.equal(empty.calls[0].tool, "mcp__ccd_session__start_session");
+    openWorker(1);
+    const one = launch("workers", null, { count: "2" });
+    assert.equal(one.free, 1);
+    assert.deepEqual(
+      one.calls.map((c) => c.worker),
+      ["W2"]
+    );
+    assert.throws(
+      () => launch("started", "W1", { "session-id": "S9", worktree: dir }),
+      /already in the pool/
+    );
+  });
+
+  test("the workers are archived at the end of the run, once nothing is left uncommitted", () => {
+    setupRun([noMerge("01")]);
+    openWorker(1);
+    const dirty = openWorker(2);
+    const out = begin("01");
+    desktop(out.calls);
+    assert.throws(() => launch("archive"), /still running \(01\)/);
+    finish("01");
+    desktop(launch("release", "01").calls);
+    launch("cleared", "01");
+    write(join(dirty, "scratch.txt"), "left behind\n");
+    const end = launch("archive");
+    assert.deepEqual(end.archived, ["W1"]);
+    assert.equal(end.kept[0].worker, "W2");
+    assert.match(end.kept[0].reason, /1 uncommitted file/);
+    assert.deepEqual(end.calls, [
+      {
+        tool: "mcp__ccd_session__archive_session",
+        purpose: "archive",
+        input: { session_id: "S1" },
+        note: "Worker W1"
+      }
+    ]);
+    assert.equal(workerOf("W1").status, "archived");
+    assert.equal(workerOf("W2").status, "free");
+  });
+
+  test("orchestrate.mjs runs the child commands", () => {
+    setupRun([noMerge("01")]);
+    const parsed = parseArgs(["child", "start", "01", "--session-tools"]);
+    assert.equal(parsed.options["session-tools"], true);
+    const { output } = run(
+      ["child", "workers", "--run-dir", runDir, "--count", "1"],
+      env
+    );
+    assert.equal(output.missing, 1);
+    const started = run(
+      [
+        "child",
+        "start",
+        "01",
+        "--run-dir",
+        runDir,
+        "--permission-mode",
+        "auto"
+      ],
+      env
+    ).output;
+    assert.equal(started.launcher, "background");
+    assert.equal(
+      run(["child", "state", "01", "--run-dir", runDir], env).output.state,
+      "working"
     );
   });
 });

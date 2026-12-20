@@ -1,0 +1,704 @@
+// esp-orchestrate Desktop launcher: the pool of Desktop workers (D7, D8).
+//
+// Desktop starts a session only on a turn the owner typed, but takes messages
+// on any turn. So the orchestrator opens its workers on the launch turn and
+// reuses them: a worker gets the model of a unit, then its brief by message,
+// and is cleared once the unit is recorded as finished. A script cannot call
+// a session tool: each command returns the tool calls for the session to
+// make (`calls`), and the session tells the result back (`started`,
+// `refused`, `cleared`).
+//
+// The pool lives in orchestrate.json (`pool.workers`): per worker its session
+// ID, its worktree (the app's own, D8), its model, and `free`, `assigned` to a
+// unit, `lost` (its session is gone, or it refused a call) or `archived`. A
+// worker works in the worktree the app made for it: the brief of a unit
+// starts by moving that worktree to the unit's branch from the latest base,
+// with nothing uncommitted left behind, then runs the worktree setup.
+//
+// With no free worker, or after a refused call, launch.mjs gives the unit a
+// background child instead (launch-background.mjs).
+
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { basename } from "node:path";
+import { now } from "../../runs.mjs";
+import { configOf, runDirOf, stringOption } from "../ship/state.mjs";
+import { defaultBranchOf } from "../ship/workspace.mjs";
+import { CHILD_KINDS, writeChildBrief } from "./brief-child.mjs";
+import {
+  findSession,
+  listSessions,
+  mapState,
+  openCommand
+} from "./claude-cli.mjs";
+import {
+  branchOf,
+  loadUnit,
+  modelOf,
+  SETUP_SCRIPT,
+  startedRun
+} from "./launch-background.mjs";
+import { LANDED, quoteArg, unitRunDir } from "./next.mjs";
+import { poolOf as plannedPool } from "./schedule.mjs";
+import {
+  MAX_PARALLEL_LIMIT,
+  OrchestrateError,
+  readGraph,
+  readState,
+  updateState
+} from "./state.mjs";
+
+export const LAUNCHER = "desktop";
+export const WORKER_STATUSES = ["free", "assigned", "lost", "archived"];
+/** The session tools of Desktop each call names; the session maps the input. */
+export const SESSION_TOOLS = {
+  open: "mcp__ccd_session__start_session",
+  model: "mcp__ccd_session__set_session_model",
+  message: "SendMessage",
+  clear: "mcp__ccd_session__clear_session",
+  archive: "mcp__ccd_session__archive_session"
+};
+/** The calls a session may report as refused. */
+export const REFUSABLE_CALLS = ["model", "message", "clear"];
+/** Recorded cases after which a unit keeps its worker: it resumes there. */
+const HOLD_CASES = ["paused", "usage-limit"];
+/** Model families from the smallest to the largest. */
+const MODEL_FAMILIES = ["haiku", "sonnet", "opus"];
+const DEFAULT_ORCHESTRATOR_MODEL = "opus";
+
+const slash = (path) => String(path).replace(/\\/g, "/");
+const pathArg = (path) => quoteArg(slash(path));
+
+const slug = (text) =>
+  String(text)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
+const call = (tool, input, note) => ({
+  tool: SESSION_TOOLS[tool],
+  purpose: tool,
+  input,
+  note
+});
+
+// ---------------------------------------------------------------------------
+// Models
+// ---------------------------------------------------------------------------
+
+/** The rank of a model by its family (haiku < sonnet < opus), or null. */
+export function modelRank(model) {
+  const name = String(model ?? "").toLowerCase();
+  const i = MODEL_FAMILIES.findIndex((f) => name.includes(f));
+  return i === -1 ? null : i;
+}
+
+/**
+ * The model a worker gets: the unit's, unless it is above the orchestrator's
+ * or cannot be compared with it, which would make Desktop ask the owner: the
+ * worker then gets the orchestrator's. Returns `{ model, narrowed }`.
+ */
+export function workerModel(model, orchestrator) {
+  if (!model) return { model: orchestrator, narrowed: false };
+  const asked = modelRank(model);
+  const top = modelRank(orchestrator);
+  if (asked !== null && top !== null && asked <= top)
+    return { model, narrowed: false };
+  if (model === orchestrator) return { model, narrowed: false };
+  return { model: orchestrator, narrowed: true };
+}
+
+const orchestratorModel = (options, config) =>
+  stringOption(options["orchestrator-model"]) ??
+  config.orchestrate?.models?.ship?.model ??
+  DEFAULT_ORCHESTRATOR_MODEL;
+
+// ---------------------------------------------------------------------------
+// The pool
+// ---------------------------------------------------------------------------
+
+export const workersOf = (state) => state.pool?.workers ?? [];
+
+const summary = (w) => ({
+  id: w.id,
+  status: w.status,
+  unit: w.unit ?? null,
+  model: w.model ?? null,
+  session_id: w.session_id,
+  clear: w.clear?.status ?? null
+});
+
+/** The sessions the CLI lists, or null when it cannot tell. */
+function liveSessions(env) {
+  try {
+    return listSessions(env);
+  } catch {
+    return null;
+  }
+}
+
+/** Whether the session of a worker is alive; an unknown list counts as alive. */
+function alive(worker, list) {
+  if (list === null) return true;
+  const session = findSession(list, { sessionId: worker.session_id });
+  return mapState(session) !== "gone";
+}
+
+/** Mark the workers whose session is gone as lost, in the state `s`. */
+function markLost(s, ids, at) {
+  for (const w of workersOf(s))
+    if (ids.includes(w.id)) {
+      w.status = "lost";
+      w.reason = "its session is gone";
+      w.lost_at = at;
+    }
+}
+
+/**
+ * `child workers`: the pool and the calls that open the missing workers. The
+ * size is `--count`, else the plan's (`pool`): min(max_parallel, peak) +
+ * pool_spare. Writes nothing: `child started` records each opened worker.
+ */
+export function listWorkers(options) {
+  const dir = runDirOf(options);
+  const state = readState(dir);
+  const graph = readGraph(dir);
+  const config = configOf(state.config_snapshot);
+  const countText = stringOption(options.count);
+  let size;
+  if (countText !== null) {
+    size = Number(countText);
+    if (!Number.isInteger(size) || size < 0)
+      throw new OrchestrateError("--count must be a whole number from 0", 2);
+  } else {
+    if (!graph)
+      throw new OrchestrateError(
+        `No graph.json in ${dir}: run "orchestrate.mjs intake --record" first`
+      );
+    size = plannedPool(graph, (id) => LANDED.has(state.units[id]?.status), {
+      max: Math.min(state.settings.max_parallel, MAX_PARALLEL_LIMIT),
+      spare: config.orchestrate?.pool_spare ?? 2
+    }).workers;
+  }
+  const workers = workersOf(state);
+  const open = workers.filter((w) => ["free", "assigned"].includes(w.status));
+  const missing = Math.max(0, size - open.length);
+  let next = workers.reduce((n, w) => Math.max(n, Number(w.id.slice(1)) || 0), 0);
+  const model = orchestratorModel(options, config);
+  const run = slug(basename(dir));
+  const calls = [];
+  for (let i = 0; i < missing; i++) {
+    const id = `W${++next}`;
+    calls.push({
+      ...call(
+        "open",
+        {
+          name: `${run} ${id}`,
+          model,
+          initiation: "user_asked",
+          prompt: `You are worker ${id} of the orchestrator run ${slash(dir)}. Take no work yet: reply READY and end your turn. Your work comes later, by message.`
+        },
+        "Only on a turn the owner typed. Open it in a worktree of the repository (the app makes it)"
+      ),
+      worker: id,
+      then: `child started ${id} --session-id <session ID> --worktree <its worktree>`
+    });
+  }
+  return {
+    size,
+    workers: workers.map(summary),
+    free: workers.filter((w) => w.status === "free").length,
+    missing,
+    calls
+  };
+}
+
+/** `child started <worker>`: record an opened worker as free. */
+export function recordWorker(options, env = process.env) {
+  const dir = runDirOf(options);
+  const id = stringOption(options.worker);
+  if (!id || !/^W\d+$/.test(id))
+    throw new OrchestrateError("child started needs a worker ID: W<n>", 2);
+  const sessionId = stringOption(options["session-id"]);
+  const worktree = stringOption(options.worktree);
+  if (!sessionId || !worktree)
+    throw new OrchestrateError(
+      "child started needs --session-id <id> and --worktree <path>",
+      2
+    );
+  const state = readState(dir);
+  const config = configOf(state.config_snapshot);
+  const model = stringOption(options.model) ?? orchestratorModel(options, config);
+  const at = now(env).toISOString();
+  const worker = {
+    id,
+    session_id: sessionId,
+    worktree,
+    model,
+    status: "free",
+    unit: null,
+    clear: null,
+    reason: null,
+    opened_at: at,
+    assigned_at: null,
+    freed_at: at
+  };
+  updateState(
+    dir,
+    (s) => {
+      s.pool ??= { workers: [] };
+      const found = s.pool.workers.findIndex((w) => w.id === id);
+      if (found !== -1 && ["free", "assigned"].includes(s.pool.workers[found].status))
+        throw new OrchestrateError(
+          `Worker ${id} is ${s.pool.workers[found].status}: it is already in the pool`
+        );
+      if (s.pool.workers.some((w) => w.id !== id && w.session_id === sessionId && w.status !== "lost"))
+        throw new OrchestrateError(`Session ${sessionId} is already a worker`);
+      if (found === -1) s.pool.workers.push(worker);
+      else s.pool.workers[found] = worker;
+    },
+    env
+  );
+  return { worker: summary(worker), worktree };
+}
+
+// ---------------------------------------------------------------------------
+// Assignment
+// ---------------------------------------------------------------------------
+
+/** The first section of a worker's brief: move the worktree, then set it up. */
+function prelude({ worker, held, branch, base, repo, dir }) {
+  const wt = pathArg(worker.worktree);
+  if (held)
+    return [
+      "## First: Your Worktree",
+      "",
+      `- ${wt} already holds this unit${branch ? ` on ${quoteArg(branch)}` : ""}: stay on it, keep its commits, and reset nothing.`
+    ];
+  const move = branch
+    ? `\`git -C ${wt} fetch origin\`, then \`git -C ${wt} switch ${quoteArg(branch)}\` when that branch exists, locally or on origin, else \`git -C ${wt} switch -c ${quoteArg(branch)} --no-track origin/${quoteArg(base)}\`.`
+    : `\`git -C ${wt} fetch origin\`, then \`git -C ${wt} switch --detach origin/${quoteArg(base)}\`.`;
+  return [
+    "## First: Move the Worktree",
+    "",
+    `1. \`git -C ${wt} status --porcelain\` must print nothing. Else change nothing, and report \`failed\` with the files left uncommitted.`,
+    `2. ${move}`,
+    `3. \`node ${pathArg(SETUP_SCRIPT)} --worktree ${wt} --project-dir ${pathArg(repo)} --run-dir ${pathArg(dir)}\` must print status done.`
+  ];
+}
+
+/**
+ * Assign a unit to a worker: the one that holds it (a paused unit resumes
+ * there), else a free one. Returns the calls (set the model, then send the
+ * brief) and records the assignment, or `{ fallback: <reason> }` when no
+ * worker can take it.
+ */
+export function assignWorker(options, env = process.env) {
+  const id = stringOption(options.unit);
+  const { dir, state, graph, unit, entry } = loadUnit(options, id, "start");
+  if (!CHILD_KINDS.includes(unit.kind))
+    throw new OrchestrateError(
+      `Unit ${id} is a ${unit.kind} unit: only ${CHILD_KINDS.join(", ")} units get a child`
+    );
+  if (state.phase !== "run")
+    throw new OrchestrateError(
+      `The run is in phase ${state.phase}: children start only in phase run`
+    );
+  if (LANDED.has(entry?.status))
+    throw new OrchestrateError(`Unit ${id} is ${entry.status}: nothing to start`);
+  if (entry?.status === "running" && entry.child?.launcher === LAUNCHER)
+    throw new OrchestrateError(
+      `Unit ${id} already has a live child (worker ${entry.child.worker}): wait for its report, or record it first`
+    );
+
+  const workers = workersOf(state);
+  const list = liveSessions(env);
+  const gone = workers
+    .filter((w) => ["free", "assigned"].includes(w.status) && !alive(w, list))
+    .map((w) => w.id);
+  const holder = workers.find(
+    (w) => w.status === "assigned" && w.unit === id && !gone.includes(w.id)
+  );
+  const worker =
+    holder ??
+    workers.find((w) => w.status === "free" && !gone.includes(w.id)) ??
+    null;
+  const at = now(env).toISOString();
+  if (!worker) {
+    if (gone.length > 0) updateState(dir, (s) => markLost(s, gone, at), env);
+    const busy = workers.filter((w) => w.status === "assigned");
+    const refused = busy.filter((w) => w.clear?.status === "refused");
+    const reason =
+      workers.length === 0
+        ? "no Desktop worker is open"
+        : `no free Desktop worker (${busy.length} assigned${refused.length ? `, ${refused.map((w) => w.id).join(", ")} refused a clear` : ""}${gone.length ? `, ${gone.join(", ")} lost` : ""})`;
+    return { fallback: reason, lost: gone };
+  }
+
+  const config = configOf(state.config_snapshot);
+  const top = orchestratorModel(options, config);
+  const asked = modelOf(unit, config, options);
+  const { model, narrowed } = workerModel(asked.model, top);
+  const repo = unit.repo_dir ?? state.project_dir ?? null;
+  if (!repo)
+    throw new OrchestrateError(
+      `Unit ${id} has no checkout${unit.repo ? ` of ${unit.repo}` : ""}: resolve its repository first`
+    );
+  const base = stringOption(options.base) ?? defaultBranchOf(repo) ?? "main";
+  const branch = branchOf(unit, dir);
+  const held = Boolean(holder);
+  const attempt = (entry?.attempts ?? 0) + 1;
+  const others = Object.entries(state.units).filter(
+    ([other, e]) => other !== id && e.status === "running"
+  );
+  const brief = writeChildBrief(unit, {
+    runDir: dir,
+    worktree: worker.worktree,
+    attempt,
+    base,
+    epic: graph.epic ?? null,
+    alone: others.length === 0,
+    resume: startedRun(unit, dir),
+    autonomy: config.orchestrate?.autonomy,
+    prelude: prelude({ worker, held, branch, base, repo, dir })
+  });
+  const calls = [
+    call(
+      "model",
+      { session_id: worker.session_id, model },
+      "First: the model of the unit"
+    ),
+    call(
+      "message",
+      { to: worker.session_id, message: brief.prompt },
+      "Then the brief, once the model is set"
+    )
+  ];
+  const child = {
+    launcher: LAUNCHER,
+    worker: worker.id,
+    session_id: worker.session_id,
+    attempt,
+    worktree: worker.worktree,
+    branch,
+    base,
+    model,
+    effort: asked.effort,
+    brief: brief.path,
+    started_at: at,
+    stopped_at: null
+  };
+  updateState(
+    dir,
+    (s) => {
+      markLost(s, gone, at);
+      const w = workersOf(s).find((x) => x.id === worker.id);
+      Object.assign(w, {
+        status: "assigned",
+        unit: id,
+        model,
+        clear: null,
+        assigned_at: at
+      });
+      const e = s.units[id];
+      e.status = "running";
+      e.run_dir = unit.run_dir ?? unitRunDir(dir, id);
+      e.started_at = at;
+      e.ended_at = null;
+      e.reason = null;
+      e.attempts = attempt;
+      e.child = child;
+    },
+    env
+  );
+  return {
+    unit: id,
+    status: "running",
+    launcher: LAUNCHER,
+    worker: worker.id,
+    held,
+    child,
+    calls,
+    lost: gone,
+    narrowed: narrowed
+      ? `The unit asked for ${asked.model}, above or not comparable with the orchestrator's ${top}: the worker got ${model}`
+      : null,
+    then: `On a refused call: child refused ${id} --call model|message --reason '<error>' --permission-mode <mode>`
+  };
+}
+
+// ---------------------------------------------------------------------------
+// After the unit
+// ---------------------------------------------------------------------------
+
+/** The Desktop child of a unit and the worker that holds it. */
+function heldBy(state, id, entry) {
+  const child = entry?.child;
+  if (!child)
+    throw new OrchestrateError(`Unit ${id} has no child: start it first`);
+  if (child.launcher !== LAUNCHER)
+    throw new OrchestrateError(
+      `The child of unit ${id} was started by the ${child.launcher} launcher, not the desktop one`
+    );
+  const worker = workersOf(state).find((w) => w.id === child.worker) ?? null;
+  return { child, worker: worker?.unit === id ? worker : null };
+}
+
+/** Whether a unit is recorded as finished, so its worker may be cleared. */
+function finished(entry) {
+  if (entry.status === "running") return false;
+  if (entry.status === "pending" && HOLD_CASES.includes(entry.recovery?.case))
+    return false;
+  return true;
+}
+
+/**
+ * `child release <unit>`: the clear of the worker of a unit recorded as
+ * finished. A unit still running, or paused, keeps its worker.
+ */
+export function releaseWorker(options, env = process.env) {
+  const id = stringOption(options.unit);
+  const { dir, state, entry } = loadUnit(options, id, "release");
+  const { worker } = heldBy(state, id, entry);
+  if (!worker)
+    throw new OrchestrateError(`No worker holds unit ${id} any more`);
+  if (!finished(entry))
+    throw new OrchestrateError(
+      `Unit ${id} is ${entry.status}${entry.recovery?.case ? ` (${entry.recovery.case})` : ""}: its worker ${worker.id} is cleared only once the unit is recorded as finished`
+    );
+  const at = now(env).toISOString();
+  updateState(
+    dir,
+    (s) => {
+      const w = workersOf(s).find((x) => x.id === worker.id);
+      w.clear = { status: "asked", at, reason: null };
+    },
+    env
+  );
+  return {
+    unit: id,
+    worker: worker.id,
+    calls: [
+      call(
+        "clear",
+        { session_id: worker.session_id },
+        "Refused while the session is busy, pinned, open on screen, has a queued message, or serves Remote Control"
+      )
+    ],
+    then: `child cleared ${id}, or child refused ${id} --call clear --reason '<error>'`
+  };
+}
+
+/** `child cleared <unit>`: the worker of the unit is free again. */
+export function clearedWorker(options, env = process.env) {
+  const id = stringOption(options.unit);
+  const { dir, state, entry } = loadUnit(options, id, "cleared");
+  const { worker } = heldBy(state, id, entry);
+  if (!worker)
+    throw new OrchestrateError(`No worker holds unit ${id} any more`);
+  if (!finished(entry))
+    throw new OrchestrateError(
+      `Unit ${id} is not recorded as finished: its worker ${worker.id} stays assigned`
+    );
+  const at = now(env).toISOString();
+  updateState(
+    dir,
+    (s) => {
+      const w = workersOf(s).find((x) => x.id === worker.id);
+      Object.assign(w, { status: "free", unit: null, clear: null, freed_at: at });
+    },
+    env
+  );
+  return { unit: id, worker: worker.id, status: "free" };
+}
+
+/**
+ * A call of the pool was refused. A refused clear leaves the worker out of
+ * the pool until `child release` tries again. A refused model or message
+ * loses the worker and frees the unit, which launch.mjs then starts as a
+ * background child. Returns `{ worker, call, reason, unit_freed }`.
+ */
+export function refusedCall(options, env = process.env) {
+  const id = stringOption(options.unit);
+  const which = stringOption(options.call);
+  if (!REFUSABLE_CALLS.includes(which))
+    throw new OrchestrateError(
+      `--call must be one of ${REFUSABLE_CALLS.join(", ")}`,
+      2
+    );
+  const reason = stringOption(options.reason)?.trim();
+  if (!reason)
+    throw new OrchestrateError("child refused needs --reason <text>", 2);
+  const { dir, state, entry } = loadUnit(options, id, "refused");
+  const { child, worker } = heldBy(state, id, entry);
+  if (!worker)
+    throw new OrchestrateError(`No worker holds unit ${id} any more`);
+  const at = now(env).toISOString();
+  if (which === "clear") {
+    updateState(
+      dir,
+      (s) => {
+        const w = workersOf(s).find((x) => x.id === worker.id);
+        w.clear = { status: "refused", at, reason };
+      },
+      env
+    );
+    return { unit: id, worker: worker.id, call: which, reason, unit_freed: false };
+  }
+  if (entry.status !== "running" || entry.child.started_at !== child.started_at)
+    throw new OrchestrateError(`Unit ${id} is not waiting on its assignment`);
+  updateState(
+    dir,
+    (s) => {
+      const w = workersOf(s).find((x) => x.id === worker.id);
+      Object.assign(w, {
+        status: "lost",
+        unit: null,
+        reason: `refused ${which}: ${reason}`,
+        lost_at: at
+      });
+      const e = s.units[id];
+      // The brief never reached a child: the next one keeps its attempt.
+      e.attempts = Math.max(0, child.attempt - 1);
+      e.status = "pending";
+      e.started_at = null;
+      e.child = null;
+    },
+    env
+  );
+  return { unit: id, worker: worker.id, call: which, reason, unit_freed: true };
+}
+
+// ---------------------------------------------------------------------------
+// state, stop, open
+// ---------------------------------------------------------------------------
+
+/** What the worker of a unit is doing: working, needs-permission, idle or gone. */
+export function desktopState(options, env = process.env) {
+  const id = stringOption(options.unit);
+  const { state, entry } = loadUnit(options, id, "state");
+  const { child } = heldBy(state, id, entry);
+  const list = listSessions(env);
+  const session = findSession(list, { sessionId: child.session_id });
+  return {
+    unit: id,
+    state: mapState(session),
+    worker: child.worker,
+    session_id: child.session_id,
+    attempt: child.attempt,
+    cli: session
+      ? { state: session.state ?? null, status: session.status ?? null }
+      : null
+  };
+}
+
+/**
+ * Stop the worker of a unit: a message that tells it to stop. A Desktop
+ * session is not stopped by a script; it keeps its worktree and unit.
+ */
+export function desktopStop(options, env = process.env) {
+  const id = stringOption(options.unit);
+  const { dir, state, entry } = loadUnit(options, id, "stop");
+  const { child } = heldBy(state, id, entry);
+  const at = now(env).toISOString();
+  updateState(
+    dir,
+    (s) => {
+      if (s.units[id]?.child?.started_at === child.started_at)
+        s.units[id].child.stopped_at = at;
+    },
+    env
+  );
+  return {
+    unit: id,
+    worker: child.worker,
+    calls: [
+      call(
+        "message",
+        {
+          to: child.session_id,
+          message:
+            "Stop now: start no new step, leave the worktree as it is, and end your turn."
+        },
+        "The orchestrator stops this unit"
+      )
+    ]
+  };
+}
+
+/** The command that opens the worker of a unit in Desktop. */
+export function desktopOpen(options) {
+  const id = stringOption(options.unit);
+  const { state, entry } = loadUnit(options, id, "open");
+  const { child } = heldBy(state, id, entry);
+  return {
+    unit: id,
+    worker: child.worker,
+    session_id: child.session_id,
+    worktree: slash(child.worktree),
+    command: openCommand(child.session_id)
+  };
+}
+
+// ---------------------------------------------------------------------------
+// End of the run
+// ---------------------------------------------------------------------------
+
+/** The uncommitted files of a worktree; a missing one has none. */
+function uncommitted(worktree) {
+  if (!existsSync(worktree)) return [];
+  const res = spawnSync("git", ["status", "--porcelain"], {
+    cwd: worktree,
+    encoding: "utf8",
+    windowsHide: true
+  });
+  if (res.status !== 0) return ["(git status failed)"];
+  return res.stdout.split("\n").filter((l) => l.trim() !== "");
+}
+
+/**
+ * `child archive`: the archive calls of the workers at the end of the run.
+ * A worker with uncommitted files, or that still holds a running unit, is
+ * kept and listed with the reason.
+ */
+export function archiveWorkers(options, env = process.env) {
+  const dir = runDirOf(options);
+  const state = readState(dir);
+  const running = Object.entries(state.units)
+    .filter(([, e]) => e.status === "running")
+    .map(([id]) => id);
+  if (running.length > 0)
+    throw new OrchestrateError(
+      `Units still running (${running.join(", ")}): archive the workers at the end of the run`
+    );
+  const kept = [];
+  const archived = [];
+  for (const w of workersOf(state)) {
+    if (w.status === "archived") continue;
+    const files = uncommitted(w.worktree);
+    if (files.length > 0)
+      kept.push({
+        worker: w.id,
+        reason: `${files.length} uncommitted file(s) in ${slash(w.worktree)}`
+      });
+    else archived.push(w);
+  }
+  const at = now(env).toISOString();
+  if (archived.length > 0)
+    updateState(
+      dir,
+      (s) => {
+        for (const w of workersOf(s))
+          if (archived.some((a) => a.id === w.id))
+            Object.assign(w, { status: "archived", unit: null, archived_at: at });
+      },
+      env
+    );
+  return {
+    archived: archived.map((w) => w.id),
+    kept,
+    calls: archived.map((w) =>
+      call("archive", { session_id: w.session_id }, `Worker ${w.id}`)
+    )
+  };
+}

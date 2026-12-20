@@ -316,6 +316,7 @@ function render(unit, ctx, cap) {
     "",
     `Kind ${unit.kind}, attempt ${ctx.attempt}${ctx.resume ? ", resumed" : ""}. ${where}`,
     "",
+    ...(ctx.prelude.length > 0 ? [...ctx.prelude, ""] : []),
     ...TEMPLATES[unit.kind](unit, ctx),
     "",
     "## Limits",
@@ -339,7 +340,8 @@ function render(unit, ctx, cap) {
  * directory of the orchestrator; `worktree` the checkout the child starts in;
  * `attempt` the number of this child for the unit; `epic` the epic of the
  * graph (its `index` holds the decisions and build rules); `alone` whether no
- * other unit runs beside it (D4); `decisions` and `notes` lists of lines.
+ * other unit runs beside it (D4); `decisions` and `notes` lists of lines;
+ * `prelude` the lines of a first section, run before the work.
  */
 export function childBrief(unit, options) {
   if (!CHILD_KINDS.includes(unit?.kind))
@@ -360,7 +362,10 @@ export function childBrief(unit, options) {
     timeoutMinutes:
       options.timeoutMinutes ?? unit.settings?.timeout_minutes ?? null,
     decisions: options.decisions ?? [],
-    notes: options.notes ?? []
+    notes: options.notes ?? [],
+    // Lines the child runs before anything else (the worktree steps of a
+    // Desktop worker), counted in the line budget
+    prelude: options.prelude ?? []
   };
   for (let cap = FIRST_CAP; cap >= 0; cap--) {
     const lines = render(unit, ctx, cap);
