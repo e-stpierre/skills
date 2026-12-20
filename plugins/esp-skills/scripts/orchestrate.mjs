@@ -18,8 +18,9 @@
 // units may run together, and the workers they need), next (the single next
 // action, its payload and the outcome), units (the unit, wait, approval,
 // housekeeping and resume transitions), queue (what the units raise outside
-// their own work, in queue.jsonl and ask-orchestrator.md) and decide (the
-// autonomy level, and where an answer of the owner goes).
+// their own work, in queue.jsonl and ask-orchestrator.md), decide (the
+// autonomy level, and where an answer of the owner goes) and recover (what a
+// child that ended means for its unit, and the next step).
 //
 // Every command prints JSON to stdout. Exit codes: 0 ok, 1 failure or invalid
 // state, 2 usage.
@@ -31,6 +32,11 @@ import { cmdIntakeEpic } from "./lib/orchestrate/epic.mjs";
 import { cmdIntake } from "./lib/orchestrate/graph.mjs";
 import { cmdNext } from "./lib/orchestrate/next.mjs";
 import { cmdQueue } from "./lib/orchestrate/queue.mjs";
+import {
+  cmdRecord,
+  cmdUnitGraph,
+  GRAPH_COMMANDS
+} from "./lib/orchestrate/recover.mjs";
 import { cmdPool, cmdSchedule } from "./lib/orchestrate/schedule.mjs";
 import {
   cmdInit,
@@ -104,7 +110,21 @@ Commands:
                        [--merge-commit <sha>] (running -> merged or done), failed --reason
                        <text> [--status failed|halted] and blocked --reason <text>
                        [--question <text>] (-> awaiting-human). A stopped unit blocks its
-                       dependents
+                       dependents. For the units of an orchestrator session: add --kind
+                       fix|investigate --brief <text> [--title <text>] [--blocks <id>]
+                       [--files <path>] [--branch <name>] [--repo <owner/name>] puts a unit in
+                       the running graph (the blocked units wait for it, and the stopped ones go
+                       again after it; a fix gets their files by default), and retry [--by owner]
+                       sends a stopped unit again once its cause is gone
+  record               What the child of a running unit came to (--unit <id>), from its report
+                       (reports/<id>.json) and the ship.json of its run. A merged unit is checked
+                       with gh pr view, and refused while its pull request is open. Otherwise
+                       names the case and its first response: { case, status, response,
+                       recoveries, dependents }, with response.action resume, fix, investigate,
+                       decide, ask-owner, wait or critical-stop. --case names what the files do
+                       not show, or corrects it. Past orchestrate.max_recoveries the case is
+                       repeated-failure, and the unit waits for the owner, or is stuck when the
+                       autonomy level asks nobody
   wait <cmd> <id>      Wait of a check or await-pr unit: start (pending and ready -> waiting,
                        prints the wait-for.mjs arguments) or record --result <json|file>
                        (the wait-for.mjs output: a check ends done, an await-pr keeps the
@@ -170,12 +190,24 @@ Options:
   --result <json|file>      wait record, housekeep: the JSON output of wait-for.mjs or
                             housekeep.mjs, inline or as a file (its last JSON line)
   --unit <id>               housekeep: the merged unit; queue add: the unit that raises the item,
-                            or orchestrator; queue list: only its items
-  --kind <kind>             queue add: question, bug, conflict, failure, risk, research or idea
-  --title <text>            queue add: the problem in one line; the same title is the same problem
+                            or orchestrator; queue list: only its items; record: the unit
+  --case <case>             record: paused, time-budget, conflict, verification, ci (fails on
+                            something the branch did not touch), decision, died, quiet,
+                            permission, usage-limit, critical (billing, an expired login, a missing
+                            secret) or failure
+  --until <time>            record: when the usage limit resets. Recording the same unit again
+                            replaces it
+  --kind <kind>             queue add: question, bug, conflict, failure, risk, research or idea;
+                            unit add: fix or investigate
+  --brief <text>            unit add: what the unit has to do or find out
+  --files <path>            unit add: a file it may change (repeatable, or comma-separated)
+  --branch <name>           unit add: the existing branch it works on
+  --repo <owner/name>       unit add: its repository (default: the one of the units it blocks)
+  --title <text>            queue add: the problem in one line; the same title is the same problem;
+                            unit add: the title of the unit
   --detail <text>           queue add: what the title leaves out, in a few sentences
-  --blocks <id>             queue add: a unit that cannot continue without it (repeatable, or
-                            comma-separated)
+  --blocks <id>             queue add, unit add: a unit that cannot continue without it
+                            (repeatable, or comma-separated)
   --evidence <path|url>     queue add: a file or a link that shows it (repeatable)
   --choice <text>           queue add: an option to decide between (repeatable): a, b, c in order
   --recommended <letter>    queue add: the recommended choice (required with --choice)
@@ -189,7 +221,8 @@ Options:
   --option <letter>         queue resolve, answer: the choice taken
   --answer <text>           queue resolve, answer: the answer in words
   --by <who>                queue resolve, queue defer: owner, orchestrator or a unit ID
-                            (queue defer default: orchestrator)
+                            (queue defer default: orchestrator); unit retry: owner, required for
+                            a unit that used up its recoveries
   --help                    Show this help
 
 Environment:
@@ -204,7 +237,7 @@ const BOOLEAN_FLAGS = new Set([
 ]);
 
 /** Options that may be repeated: their value is always a list. */
-const LIST_FLAGS = new Set(["blocks", "choice", "evidence"]);
+const LIST_FLAGS = new Set(["blocks", "choice", "evidence", "files"]);
 
 export function parseArgs(argv) {
   const options = {};
@@ -254,7 +287,13 @@ export function run(argv, env = process.env) {
     case "next":
       return { output: cmdNext(options, env) };
     case "unit":
-      return { output: cmdUnit(args, options, env) };
+      return {
+        output: GRAPH_COMMANDS.includes(args[0])
+          ? cmdUnitGraph(args, options, env)
+          : cmdUnit(args, options, env)
+      };
+    case "record":
+      return { output: cmdRecord(options, env) };
     case "wait":
       return { output: cmdWait(args, options, env) };
     case "housekeep":

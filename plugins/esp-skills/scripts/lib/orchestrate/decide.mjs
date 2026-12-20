@@ -78,7 +78,7 @@ function riskOf(importance) {
 }
 
 /** The level of the run: its own setting when it has one, else the config. */
-function autonomyOf(state) {
+export function autonomyOf(state) {
   const config = configOf(state.config_snapshot).orchestrate;
   return {
     autonomy: state.settings.autonomy ?? config.autonomy,

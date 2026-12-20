@@ -313,7 +313,7 @@ export function cmdUnit(args, options, env = process.env) {
   const [sub, id] = args;
   if (!UNIT_COMMANDS.includes(sub))
     throw new OrchestrateError(
-      `unit needs a command: ${UNIT_COMMANDS.join(", ")}`,
+      `unit needs a command: ${UNIT_COMMANDS.join(", ")}, add, retry`,
       2
     );
   const { dir, graph } = loadRun(options);

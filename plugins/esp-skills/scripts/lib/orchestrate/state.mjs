@@ -47,7 +47,9 @@ export const UNIT_STATUSES = [
   "failed",
   "blocked",
   "awaiting-human",
-  "halted"
+  "halted",
+  // Used up its recoveries, with nobody to ask (recover.mjs)
+  "stuck"
 ];
 /** Upper bound of max_parallel (the orchestrate.max_parallel schema). */
 export const MAX_PARALLEL_LIMIT = 4;
@@ -68,6 +70,7 @@ export function newUnitEntry() {
     reason: null,
     question: null,
     housekept: false,
+    recoveries: 0,
     started_at: null,
     ended_at: null
   };
@@ -127,11 +130,20 @@ export function checkState(state) {
   }
   if (!isObject(state?.units)) errors.push("units: expected an object");
   else
-    for (const [id, unit] of Object.entries(state.units))
+    for (const [id, unit] of Object.entries(state.units)) {
       if (!UNIT_STATUSES.includes(unit?.status))
         errors.push(
           `units.${id}.status: expected one of ${UNIT_STATUSES.join(", ")}`
         );
+      if (unit?.recoveries !== undefined && !isInt(unit.recoveries, 0))
+        errors.push(`units.${id}.recoveries: expected an integer >= 0`);
+    }
+  const limit = state?.usage_limit ?? null;
+  if (
+    limit !== null &&
+    !(isObject(limit) && (limit.until === null || Date.parse(limit.until)))
+  )
+    errors.push("usage_limit: expected null or { until: a time or null }");
   if (!isObject(state?.waits)) errors.push("waits: expected an object");
   if (state?.stop !== null && !isObject(state?.stop))
     errors.push("stop: expected null or an object");

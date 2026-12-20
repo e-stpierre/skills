@@ -134,7 +134,7 @@ const limitHolds = (limit, at) =>
  *   a reason: files, resource, limit, sequential or usage-limit
  * - waiting: the units with a dependency left (`needs`)
  * - gates: the closed gates that wait only for the owner
- * - stopped: the units that failed or wait for a human
+ * - stopped: the units that failed, are stuck or wait for a human
  * `opened` holds the gates ticked since the graph was recorded. A usage limit
  * is read from `usage_limit: { until }` of the state.
  */
@@ -209,7 +209,9 @@ export function scheduleOf(
       title: unit.title,
       repo_dir: unit.repo_dir ?? null,
       run_dir: entry.run_dir ?? unit.run_dir ?? null,
-      pr: entry.pr ?? unit.pr ?? null
+      pr: entry.pr ?? unit.pr ?? null,
+      // A new child continues the work of the last one.
+      ...(entry.resume ? { resume: true } : {})
     });
   }
   return out;

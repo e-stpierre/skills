@@ -524,8 +524,11 @@ export function epicGraph(
 // States
 // ---------------------------------------------------------------------------
 
-/** `gh pr list` of every state. `ESP_GH_CMD` (a JSON array) replaces `gh`. */
-function listPulls(repo, { head, limit }, env) {
+/**
+ * The JSON a `gh` command prints, or null when it prints something else.
+ * `ESP_GH_CMD` (a JSON array) replaces `gh`.
+ */
+export function ghJson(args, env) {
   let prefix;
   try {
     prefix = env.ESP_GH_CMD ? JSON.parse(env.ESP_GH_CMD) : ["gh"];
@@ -534,9 +537,6 @@ function listPulls(repo, { head, limit }, env) {
   }
   if (!Array.isArray(prefix) || prefix.length === 0)
     throw new OrchestrateError("ESP_GH_CMD must be a JSON array", 2);
-  const args = ["pr", "list", "--repo", repo, "--state", "all"];
-  if (head) args.push("--head", head);
-  args.push("--limit", String(limit), "--json", PR_FIELDS);
   const res = spawnSync(prefix[0], [...prefix.slice(1), ...args], {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
@@ -546,14 +546,21 @@ function listPulls(repo, { head, limit }, env) {
     throw new OrchestrateError(`gh could not run: ${res.error.message}`);
   if (res.status !== 0)
     throw new OrchestrateError(
-      `gh pr list failed: ${(res.stderr || res.stdout || "").trim()}`
+      `gh ${args.slice(0, 2).join(" ")} failed: ${(res.stderr || res.stdout || "").trim()}`
     );
-  let pulls = null;
   try {
-    pulls = JSON.parse(res.stdout);
+    return JSON.parse(res.stdout);
   } catch {
-    // Reported below.
+    return null;
   }
+}
+
+/** `gh pr list` of every state. */
+function listPulls(repo, { head, limit }, env) {
+  const args = ["pr", "list", "--repo", repo, "--state", "all"];
+  if (head) args.push("--head", head);
+  args.push("--limit", String(limit), "--json", PR_FIELDS);
+  const pulls = ghJson(args, env);
   if (!Array.isArray(pulls))
     throw new OrchestrateError("gh pr list did not print a JSON array");
   return {

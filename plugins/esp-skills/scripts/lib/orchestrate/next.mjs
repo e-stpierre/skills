@@ -39,7 +39,8 @@ export const STOPPED = new Set([
   "failed",
   "awaiting-human",
   "halted",
-  "blocked"
+  "blocked",
+  "stuck"
 ]);
 export const TERMINAL = new Set([...LANDED, ...STOPPED]);
 export const ACTIVE = new Set(["running", "waiting"]);
