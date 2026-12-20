@@ -174,6 +174,11 @@ function existingWorktree(path, repo) {
 export function ensureWorktree({ repo, path, branch, base }) {
   const found = existingWorktree(path, repo);
   if (found) {
+    if (branch && found.branch === null && clean(path)) {
+      // Detached by freeBranch when a worker took the unit: take it back.
+      git(["switch", "--quiet", branch], path);
+      return { path, branch, from: null, reused: true };
+    }
     if (branch && found.branch !== branch)
       throw new OrchestrateError(
         `The worktree ${path} is on ${found.branch ?? "a detached HEAD"}, not ${branch}: remove it, then start the unit again`
@@ -205,30 +210,48 @@ export function ensureWorktree({ repo, path, branch, base }) {
   return { path, branch, from, reused: false };
 }
 
+/** Whether a worktree has no uncommitted files (false when git status fails). */
+function clean(path) {
+  const status = tryGit(["status", "--porcelain"], path);
+  return status !== null && status.trim() === "";
+}
+
 /**
- * Free a branch for the worktree `target`: a pool worker's worktree that is
- * not the target and still has the branch checked out (left there by a
- * clear, a refused call or a lost worker) is detached when it is clean, so
- * git lets another worktree take the branch. A dirty one is a clear error.
- * Returns the IDs of the workers detached.
+ * Free a branch for the worktree `target`: a pool worker's worktree, or one of
+ * the `paths` (the unit's own background worktree), that is not the target
+ * and still has the branch checked out (left there by a clear, a refused
+ * call, a lost worker or an earlier background child) is detached when it is
+ * clean, so git lets another worktree take the branch. A dirty one is a clear
+ * error. Returns the worker IDs and the paths detached.
  */
-export function freeBranch(state, branch, target) {
+export function freeBranch(state, branch, target, paths = []) {
   if (!branch) return [];
   const detached = [];
-  for (const w of state.pool?.workers ?? []) {
-    if (!w.worktree || !existsSync(w.worktree)) continue;
-    if (target && resolve(w.worktree) === resolve(target)) continue;
+  const holders = [
+    ...(state.pool?.workers ?? []).map((w) => ({
+      path: w.worktree,
+      id: w.id,
+      label: `worker ${w.id}`
+    })),
+    ...paths.map((p) => ({
+      path: p,
+      id: slash(p),
+      label: "a background child"
+    }))
+  ];
+  for (const h of holders) {
+    if (!h.path || !existsSync(h.path)) continue;
+    if (target && resolve(h.path) === resolve(target)) continue;
     const on =
-      tryGit(["symbolic-ref", "--short", "-q", "HEAD"], w.worktree)?.trim() ||
-      null;
+      tryGit(["symbolic-ref", "--short", "-q", "HEAD"], h.path)?.trim() || null;
     if (on !== branch) continue;
-    const status = tryGit(["status", "--porcelain"], w.worktree);
+    const status = tryGit(["status", "--porcelain"], h.path);
     if (status === null || status.trim() !== "")
       throw new OrchestrateError(
-        `Branch ${branch} is checked out in ${slash(w.worktree)} (worker ${w.id}), which has ${status === null ? "a git status that failed" : "uncommitted files"}: commit or discard them there, then start the unit again`
+        `Branch ${branch} is checked out in ${slash(h.path)} (${h.label}), which has ${status === null ? "a git status that failed" : "uncommitted files"}: commit or discard them there, then start the unit again`
       );
-    git(["switch", "--quiet", "--detach"], w.worktree);
-    detached.push(w.id);
+    git(["switch", "--quiet", "--detach"], h.path);
+    detached.push(h.id);
   }
   return detached;
 }
@@ -340,7 +363,7 @@ export function branchOf(unit, dir) {
 }
 
 /** Where the worktrees of a run live. */
-function worktreePathOf(config, dir, unit) {
+export function worktreePathOf(config, dir, unit) {
   const root = resolve(
     expandHome(String(config.worktrees?.root ?? "~/.esp-skills/worktrees"))
   );

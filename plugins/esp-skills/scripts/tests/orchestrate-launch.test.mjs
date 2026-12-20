@@ -720,6 +720,34 @@ describe("desktop worker pool", () => {
     assert.equal(readState(runDir).units["01"].child.branch, "bake/01");
   });
 
+  test("a unit that failed in a background child starts again in a worker, and its background worktree is detached", () => {
+    setupRun([noMerge("01")]);
+    // No worker yet: the unit falls back to a background child on bake/01.
+    const first = begin("01");
+    assert.equal(first.launcher, "background");
+    const bg = first.worktree.path;
+    assert.equal(git(bg, "rev-parse", "--abbrev-ref", "HEAD"), "bake/01");
+    finish("01", "failed");
+    setSessions(listed().map((s) => ({ ...s, state: "done" })));
+
+    const w1 = openWorker(1);
+    const again = begin("01");
+    assert.equal(again.launcher, "desktop");
+    assert.equal(again.worker, "W1");
+    assert.deepEqual(again.detached, [slash(bg)]);
+    assert.equal(git(bg, "rev-parse", "--abbrev-ref", "HEAD"), "HEAD");
+    // The branch is free: the worker's worktree can take it.
+    git(w1, "switch", "--quiet", "bake/01");
+
+    // A later background child takes the detached worktree back.
+    desktop(again.calls);
+    git(w1, "switch", "--quiet", "--detach");
+    finish("01", "failed");
+    const back = begin("01", { launcher: "background" });
+    assert.equal(back.worktree.reused, true);
+    assert.equal(git(bg, "rev-parse", "--abbrev-ref", "HEAD"), "bake/01");
+  });
+
   test("a worker whose session is gone is lost, and not assigned", () => {
     setupRun([noMerge("01")]);
     openWorker(1);
@@ -761,10 +789,7 @@ describe("desktop worker pool", () => {
 
   test("auto takes the pool with the session tools, else background; desktop and background force one", () => {
     assert.equal(launcherOf({}, {}).launcher, "background");
-    assert.equal(
-      launcherOf({}, { "session-tools": true }).launcher,
-      "desktop"
-    );
+    assert.equal(launcherOf({}, { "session-tools": true }).launcher, "desktop");
     assert.equal(
       launcherOf({ orchestrate: { launcher: "desktop" } }, {}).launcher,
       "desktop"
@@ -799,10 +824,7 @@ describe("desktop worker pool", () => {
     assert.equal(launch("state", "01").state, "idle");
     desktop(out.calls);
     assert.equal(launch("state", "01").state, "working");
-    assert.equal(
-      launch("open", "01").command,
-      "claude --desktop --resume S1"
-    );
+    assert.equal(launch("open", "01").command, "claude --desktop --resume S1");
     const stop = launch("stop", "01");
     assert.equal(stop.calls[0].purpose, "message");
     assert.equal(stop.calls[0].input.to, "S1");

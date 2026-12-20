@@ -38,7 +38,8 @@ import {
   modelOf,
   openPrOf,
   SETUP_SCRIPT,
-  startedRun
+  startedRun,
+  worktreePathOf
 } from "./launch-background.mjs";
 import { LANDED, quoteArg, unitRunDir } from "./next.mjs";
 import { poolOf as plannedPool } from "./schedule.mjs";
@@ -83,9 +84,7 @@ const NAME_MAX = 24;
 
 /** The session name of a worker: `w<n>-<run slug>`, cut to 24 characters. */
 export function sessionName(id, run) {
-  return `${id.toLowerCase()}-${run}`
-    .slice(0, NAME_MAX)
-    .replace(/-+$/, "");
+  return `${id.toLowerCase()}-${run}`.slice(0, NAME_MAX).replace(/-+$/, "");
 }
 
 const call = (tool, input, note) => ({
@@ -196,7 +195,10 @@ export function listWorkers(options) {
   const workers = workersOf(state);
   const open = workers.filter((w) => ["free", "assigned"].includes(w.status));
   const missing = Math.max(0, size - open.length);
-  let next = workers.reduce((n, w) => Math.max(n, Number(w.id.slice(1)) || 0), 0);
+  let next = workers.reduce(
+    (n, w) => Math.max(n, Number(w.id.slice(1)) || 0),
+    0
+  );
   const model = orchestratorModel(options, config);
   const run = slug(basename(dir));
   const calls = [];
@@ -244,7 +246,8 @@ export function recordWorker(options, env = process.env) {
     );
   const state = readState(dir);
   const config = configOf(state.config_snapshot);
-  const model = stringOption(options.model) ?? orchestratorModel(options, config);
+  const model =
+    stringOption(options.model) ?? orchestratorModel(options, config);
   const at = now(env).toISOString();
   const worker = {
     id,
@@ -264,11 +267,19 @@ export function recordWorker(options, env = process.env) {
     (s) => {
       s.pool ??= { workers: [] };
       const found = s.pool.workers.findIndex((w) => w.id === id);
-      if (found !== -1 && ["free", "assigned"].includes(s.pool.workers[found].status))
+      if (
+        found !== -1 &&
+        ["free", "assigned"].includes(s.pool.workers[found].status)
+      )
         throw new OrchestrateError(
           `Worker ${id} is ${s.pool.workers[found].status}: it is already in the pool`
         );
-      if (s.pool.workers.some((w) => w.id !== id && w.session_id === sessionId && w.status !== "lost"))
+      if (
+        s.pool.workers.some(
+          (w) =>
+            w.id !== id && w.session_id === sessionId && w.status !== "lost"
+        )
+      )
         throw new OrchestrateError(`Session ${sessionId} is already a worker`);
       if (found === -1) s.pool.workers.push(worker);
       else s.pool.workers[found] = worker;
@@ -321,7 +332,9 @@ export function assignWorker(options, env = process.env) {
       `The run is in phase ${state.phase}: children start only in phase run`
     );
   if (LANDED.has(entry?.status))
-    throw new OrchestrateError(`Unit ${id} is ${entry.status}: nothing to start`);
+    throw new OrchestrateError(
+      `Unit ${id} is ${entry.status}: nothing to start`
+    );
   if (entry?.status === "running" && entry.child?.launcher === LAUNCHER)
     throw new OrchestrateError(
       `Unit ${id} already has a live child (worker ${entry.child.worker}): wait for its report, or record it first`
@@ -363,8 +376,11 @@ export function assignWorker(options, env = process.env) {
   const base = stringOption(options.base) ?? defaultBranchOf(repo) ?? "main";
   const branch = branchOf(unit, dir);
   const held = Boolean(holder);
-  // Another worker's worktree left on the branch would make the switch fail.
-  const detached = freeBranch(state, branch, worker.worktree);
+  // Another worker's worktree, or the unit's own background worktree, left
+  // on the branch would make the switch fail.
+  const detached = freeBranch(state, branch, worker.worktree, [
+    worktreePathOf(config, dir, unit)
+  ]);
   const attempt = (entry?.attempts ?? 0) + 1;
   const others = Object.entries(state.units).filter(
     ([other, e]) => other !== id && e.status === "running"
@@ -526,7 +542,12 @@ export function clearedWorker(options, env = process.env) {
     dir,
     (s) => {
       const w = workersOf(s).find((x) => x.id === worker.id);
-      Object.assign(w, { status: "free", unit: null, clear: null, freed_at: at });
+      Object.assign(w, {
+        status: "free",
+        unit: null,
+        clear: null,
+        freed_at: at
+      });
     },
     env
   );
@@ -564,7 +585,13 @@ export function refusedCall(options, env = process.env) {
       },
       env
     );
-    return { unit: id, worker: worker.id, call: which, reason, unit_freed: false };
+    return {
+      unit: id,
+      worker: worker.id,
+      call: which,
+      reason,
+      unit_freed: false
+    };
   }
   if (entry.status !== "running" || entry.child.started_at !== child.started_at)
     throw new OrchestrateError(`Unit ${id} is not waiting on its assignment`);
@@ -711,7 +738,11 @@ export function archiveWorkers(options, env = process.env) {
       (s) => {
         for (const w of workersOf(s))
           if (archived.some((a) => a.id === w.id))
-            Object.assign(w, { status: "archived", unit: null, archived_at: at });
+            Object.assign(w, {
+              status: "archived",
+              unit: null,
+              archived_at: at
+            });
       },
       env
     );
