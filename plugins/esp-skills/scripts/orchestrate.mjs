@@ -16,8 +16,9 @@
 // init, show), graph (validation, order, repositories, intake), epic (the
 // graph of an epic index and the state of its milestones), schedule (which
 // units may run together, and the workers they need), next (the single next
-// action, its payload and the outcome) and units (the unit, wait, approval,
-// housekeeping and resume transitions).
+// action, its payload and the outcome), units (the unit, wait, approval,
+// housekeeping and resume transitions) and queue (what the units raise outside
+// their own work, in queue.jsonl and ask-orchestrator.md).
 //
 // Every command prints JSON to stdout. Exit codes: 0 ok, 1 failure or invalid
 // state, 2 usage.
@@ -27,6 +28,7 @@ import { fileURLToPath } from "node:url";
 import { cmdIntakeEpic } from "./lib/orchestrate/epic.mjs";
 import { cmdIntake } from "./lib/orchestrate/graph.mjs";
 import { cmdNext } from "./lib/orchestrate/next.mjs";
+import { cmdQueue } from "./lib/orchestrate/queue.mjs";
 import { cmdPool, cmdSchedule } from "./lib/orchestrate/schedule.mjs";
 import {
   cmdInit,
@@ -109,6 +111,13 @@ Commands:
   housekeep            Record the housekeep.mjs result of a merged unit (--unit <id>
                        --result <json|file>): the unit is housekept, the dirty checkout and
                        the rebased branches are recorded
+  queue <cmd> [<id>]   What the units raise outside their own work, in queue.jsonl, with
+                       ask-orchestrator.md regenerated on each change: add (--unit <id> --kind
+                       <kind> --title <text>: a new AO-<n>, or an update when the unit raised the
+                       same title before; a resolved one opens again), list [--status <status>]
+                       [--unit <id>] (waiting for the owner, then open, deferred and resolved),
+                       resolve <id> --by <who> --option <letter> and/or --answer <text>, and
+                       defer <id> --reason <text> [--by <who>]
   resume               Make running units resumable (--resume, same unit run directory),
                        restart the started waits with their state file, and send the units
                        awaiting a human again; their blocked dependents become pending
@@ -138,14 +147,30 @@ Options:
                             --project-dir names its checkout (default: the repository of the index)
   --record                  intake: write graph.json and the decisions
   --mode <mode>             unit start: subagent or inline (default: the mode next resolved)
-  --status <status>         unit done: merged or done; unit failed: failed or halted
+  --status <status>         unit done: merged or done; unit failed: failed or halted; queue list:
+                            waiting, open, deferred or resolved
   --pr <url>                unit done: the pull request of the unit
   --merge-commit <sha>      unit done: the merge commit
-  --reason <text>           unit failed, unit blocked: why the unit stopped
+  --reason <text>           unit failed, unit blocked: why the unit stopped; queue defer: why
+                            the item can wait
   --question <text>         unit blocked: what the human has to answer
   --result <json|file>      wait record, housekeep: the JSON output of wait-for.mjs or
                             housekeep.mjs, inline or as a file (its last JSON line)
-  --unit <id>               housekeep: the merged unit
+  --unit <id>               housekeep: the merged unit; queue add: the unit that raises the item,
+                            or orchestrator; queue list: only its items
+  --kind <kind>             queue add: question, bug, conflict, failure, risk, research or idea
+  --title <text>            queue add: the problem in one line; the same title is the same problem
+  --detail <text>           queue add: what the title leaves out, in a few sentences
+  --blocks <id>             queue add: a unit that cannot continue without it (repeatable, or
+                            comma-separated)
+  --evidence <path|url>     queue add: a file or a link that shows it (repeatable)
+  --choice <text>           queue add: an option to decide between (repeatable): a, b, c in order
+  --recommended <letter>    queue add: the recommended choice (required with --choice)
+  --default <letter>        queue add: the choice already applied while nobody answered
+  --option <letter>         queue resolve: the choice taken
+  --answer <text>           queue resolve: the answer in words
+  --by <who>                queue resolve, queue defer: owner, orchestrator or a unit ID
+                            (queue defer default: orchestrator)
   --help                    Show this help
 
 Environment:
@@ -158,6 +183,9 @@ const BOOLEAN_FLAGS = new Set([
   "no-write-back",
   "help"
 ]);
+
+/** Options that may be repeated: their value is always a list. */
+const LIST_FLAGS = new Set(["blocks", "choice", "evidence"]);
 
 export function parseArgs(argv) {
   const options = {};
@@ -174,7 +202,8 @@ export function parseArgs(argv) {
         const value = eq === -1 ? argv[++i] : arg.slice(eq + 1);
         if (value === undefined)
           throw new OrchestrateError(`--${key} requires a value`, 2);
-        options[key] = value;
+        if (LIST_FLAGS.has(key)) (options[key] ??= []).push(value);
+        else options[key] = value;
       }
     } else positional.push(arg);
   }
@@ -211,6 +240,8 @@ export function run(argv, env = process.env) {
       return { output: cmdWait(args, options, env) };
     case "housekeep":
       return { output: cmdHousekeep(options, env) };
+    case "queue":
+      return { output: cmdQueue(args, options, env) };
     case "resume":
       return { output: cmdResume(options, env) };
     case "outcome":
