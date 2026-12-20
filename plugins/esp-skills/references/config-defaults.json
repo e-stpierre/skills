@@ -37,13 +37,7 @@
     "draft": false,
     "attribution": true,
     "body_from_run": true,
-    "body_sections": [
-      "summary",
-      "milestones",
-      "decisions",
-      "review-resolution",
-      "follow-ups"
-    ]
+    "body_sections": ["summary", "changes", "decisions", "follow-ups"]
   },
   "analyze": { "output_dir": "analysis" },
   "plan": {

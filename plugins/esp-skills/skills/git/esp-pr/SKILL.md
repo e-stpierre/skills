@@ -8,7 +8,7 @@ argument-hint: "[-D|--draft] [-b|--base <branch>] [-d|--run-dir <path>]"
 
 ## Overview
 
-Create a pull request with the GitHub CLI, or update the open one of the current branch, with a title and description sized to the scope and impact of the changes and an AI attribution line at the end of the body. With a run directory and `pr.body_from_run`, the body is rendered from the run artifacts (plan milestones, medium and high risk decisions, review resolution, follow-ups) instead of being written from the diff.
+Create a pull request with the GitHub CLI, or update the open one of the current branch, with a title and description sized to the scope and impact of the changes and an AI attribution line at the end of the body. With a run directory and `pr.body_from_run`, the body is the description written from the run (its changes, the decisions that matter to the reader, the open follow-ups) instead of from the diff alone.
 
 ## Arguments
 
@@ -18,7 +18,7 @@ Read each option by its short or its long name (`-b main`, `--base main` or `--b
 
 - **`[-D|--draft]`** (optional): Create the PR as a draft. Defaults to `pr.draft` (`false`).
 - **`[-b|--base <branch>]`** (optional): Target branch of the PR. Defaults to `pr.base`, or the repository default branch when `pr.base` is `null`.
-- **`[-d|--run-dir <path>]`** (optional): Run directory of the task (from `esp-ship`). With `pr.body_from_run`, the body is rendered from its artifacts, and the PR URL is recorded in its `run.json`. Defaults to none.
+- **`[-d|--run-dir <path>]`** (optional): Run directory of the task (from `esp-ship`). With `pr.body_from_run`, the body is its `pr-body.md`, written from the run when the caller has not written it, and the PR URL is recorded in its `run.json`. Defaults to none.
 
 ### Values
 
@@ -51,8 +51,8 @@ If a command exits with code 1 (invalid config), report its error and stop. If i
 - `pr.base` (default `null`): base branch; `null` uses the repository default branch (`gh repo view --json defaultBranchRef`)
 - `pr.draft` (default `false`): open every PR as a draft
 - `pr.attribution` (default `true`): append the AI attribution line to the body
-- `pr.body_from_run` (default `true`): with `--run-dir`, build the body from the run artifacts
-- `pr.body_sections` (default `summary, milestones, decisions, review-resolution, follow-ups`): sections of a body built from the run, in order
+- `pr.body_from_run` (default `true`): with `--run-dir`, write the body from the run per pr-description.md
+- `pr.body_sections` (default `summary, changes, decisions, follow-ups`): sections of a body written from the run, in order
 - `commit.style` (default `plain`): title format, as for commits. `plain`: imperative mood, capitalized first letter, no period. `conventional`: `type(scope): subject`
 - `defaults.language` (default `en-US`): language of the PR title and body
 
@@ -93,7 +93,7 @@ gh pr create --title "<title>" --body "## Summary
 5. Write the title and body in `defaults.language`. The title follows `commit.style` (with `conventional`, the subject below becomes `type(scope): subject`):
    - **Title from the run** (with `--run-dir`): the plan title, the `title` frontmatter key of the plan that `runs.mjs plan --run-dir <path>` names, else the run title (`title` in `<path>/run.json`)
    - **Title from the diff** (otherwise): the primary change across the commits of step 4
-   - **From the run** (with `--run-dir` and `pr.body_from_run`): write a 1-2 sentence summary of why the change exists, then render the body with `node "../../../scripts/runs.mjs" pr-body --run-dir <path> --summary "<summary>" --out <path>/pr-body.md`. It applies `pr.body_sections` and `pr.attribution`.
+   - **From the run** (with `--run-dir` and `pr.body_from_run`): when `<path>/pr-body.md` exists and `node "../../../scripts/runs.mjs" pr-check --run-dir <path>` prints `valid: true`, the caller wrote it: use it as is. Otherwise write it, or correct what the check reports, per `../../../references/pr-description.md`. Done when the check prints `valid: true`.
    - **From the diff** (otherwise): pick the size category from the stat and write the body per Size Categories, ending with the attribution line unless `pr.attribution` is `false`.
 6. Look for an open PR on the current branch: `gh pr view --json url,state,isDraft`. A PR with `state` `OPEN` is the existing PR; a non-zero exit (no PR), or a closed or merged PR, means none.
 7. Create or update the PR:

@@ -67,7 +67,7 @@ A condition whose key is not in `ship.halt_on` becomes a B-Scope item: deferred 
 
 ## Risk
 
-Every decision carries a risk level. It feeds `max_risk` in `run.json` and in the steps `ship.json` records, and `esp-recap --risks`. The pull request body lists only the `medium` and `high` decisions, so a reviewer sees the choices worth a look: `low` is for the record only.
+Every decision carries a risk level. It feeds `max_risk` in `run.json` and in the steps `ship.json` records, and `esp-recap --risks`. It says how dangerous the choice is, not whether the pull request mentions it: the session that writes the description picks the decisions that matter to the reader (see [pr-description.md](./pr-description.md)) among the `medium` and `high` ones, and accounts for every `high` one. `low` is for the record only.
 
 | Risk     | Use when                                                                                                                                                                                                                             |
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -75,11 +75,11 @@ Every decision carries a risk level. It feeds `max_risk` in `run.json` and in th
 | `medium` | A choice between defensible options (every B-Decide, whatever its size), a judgment call a reviewer may disagree with, or a change with weak test coverage                                                                           |
 | `high`   | Touches security, data, public APIs, or merge and deploy behavior; every Halt and every deferral of a critical item                                                                                                                  |
 
-When in doubt between `low` and `medium`, take `medium`: a design choice logged as `low` is hidden from the pull request reviewer.
+When in doubt between `low` and `medium`, take `medium`: a design choice logged as `low` is never considered for the pull request description.
 
 ## Logging
 
-Log a decision when it is made, not at the end of the task. Every B-Decide, B-Scope, Reject and Halt is logged. A-Fix items are logged when a review or comment triggered them, so the PR body can show how each comment was resolved.
+Log a decision when it is made, not at the end of the task. Every B-Decide, B-Scope, Reject and Halt is logged. A-Fix items are logged when a review or comment triggered them, so the record shows how each comment was resolved.
 
 ```bash
 node "../scripts/runs.mjs" decision --run-dir <path> --json '{
@@ -97,7 +97,7 @@ node "../scripts/runs.mjs" decision --run-dir <path> --json '{
 
 - `source`: `agent` for choices the model made, `policy` for rules applied from config (stop conditions, deferrals), `operator` for the user's answers and corrections, and plan amendments.
 - `x-esp-class`: the class from this policy (`A-Fix`, `B-Decide`, `B-Scope`, `Reject`, `Halt`).
-- `rationale` starts with the class, then the reason.
+- `rationale` starts with the class, then the reason. Write it, and the reason each of the `alternatives` lost, so that someone outside the run understands them: the pull request description is written from them.
 - Without `--run-dir`, report the same information in the skill output instead.
 
 ## Deferred Items

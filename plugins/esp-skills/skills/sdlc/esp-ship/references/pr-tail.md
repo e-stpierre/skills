@@ -2,7 +2,7 @@
 
 The phases both tracks share once the work is committed: `pr`, `fix-review` and `merge`. Each fix round starts with a wait for the reviews and the CI checks of the head commit, run by this session as step `fix-review-wait` of the `fix-review` phase. `--no-pr` drops the tail, and `--no-merge` or `--merge-policy none` drops the merge. An adopted pull request (`--pr`) skips the `pr` phase and starts at the review wait.
 
-`base sync -> PR -> [wait (reviews + checks) <-> fix rounds] -> refresh body -> merge (esp-merge, or the human merge wait)`
+`base sync -> PR -> [wait (reviews + checks) <-> fix rounds] -> update description -> merge (esp-merge, or the human merge wait)`
 
 ## Base Sync
 
@@ -21,8 +21,9 @@ A branch not yet on `origin` needs no force-push: the Pull Request step pushes i
 `next` returns `phase: pr` with `draft`: `true` when the run was started with `--draft`, else `pr.draft`. The pull request opens as a draft or ready from the start, and esp-ship never changes it.
 
 1. `phase pr --status started`, then run the Base Sync.
-2. Spawn the `mechanical` phase subagent on `skills/git/esp-pr/SKILL.md` with `--base <base> --run-dir <run-dir>` (add `--draft` when `next.draft`). esp-pr pushes the branch itself, and with `pr.body_from_run` it builds the body from the run artifacts. On the inline track, this session may do the same steps itself instead of spawning: `git push -u origin <branch>`, `ship.mjs pr-body --out <run-dir>/pr-body.md`, then `gh pr create --base <base> --title "<title>" --body-file <run-dir>/pr-body.md` (add `--draft` when `next.draft`). `ship.mjs pr-body` renders the same body as the `runs.mjs pr-body` that esp-pr runs, from the config frozen in `ship.json`, with the plan overview or the request as the default summary.
-3. `phase pr --status done --pr <url>`, with the URL from the `Summary:` of the esp-pr reply (or from `gh pr create`).
+2. With `pr.body_from_run`, write the description in this session, which knows the run: follow [pr-description.md](../../../../references/pr-description.md) until `runs.mjs pr-check --run-dir <run-dir>` prints `valid: true`.
+3. Spawn the `mechanical` phase subagent on `skills/git/esp-pr/SKILL.md` with `--base <base> --run-dir <run-dir>` (add `--draft` when `next.draft`). esp-pr pushes the branch itself and publishes `<run-dir>/pr-body.md` as written. On the inline track, this session may do the same steps itself instead of spawning: `git push -u origin <branch>`, then `gh pr create --base <base> --title "<title>" --body-file <run-dir>/pr-body.md` (add `--draft` when `next.draft`).
+4. `phase pr --status done --pr <url>`, with the URL from the `Summary:` of the esp-pr reply (or from `gh pr create`).
 
 ## Review and Checks Wait
 
@@ -58,7 +59,7 @@ Only in `all` mode, before each fix round. This session shows the round and asks
 
 `next` returns `phase: merge` with `merge_policy` (`auto` or `human`; `none` skips the phase) and `checks` (`required` or `none-expected`).
 
-1. With `pr.body_from_run`, refresh the body: `ship.mjs pr-body --out <run-dir>/pr-body.md`, then `gh pr edit <url> --body-file <run-dir>/pr-body.md`.
+1. With `pr.body_from_run`, update the description for what the fix rounds changed, per Updating in [pr-description.md](../../../../references/pr-description.md), then, when it changed, `gh pr edit <url> --body-file <run-dir>/pr-body.md`. Skip this step for an adopted pull request: its description belongs to its author.
 2. In `all` mode, run the before-merge checkpoint (see Interactive Checkpoints in SKILL.md).
 3. `phase merge --status started`, then merge per `merge_policy`:
    - **`auto`**: spawn the `fixer` phase subagent on `skills/github/esp-merge/SKILL.md` with `--pr <pr url>`, plus `--checks none-expected` when `checks` is `none-expected`

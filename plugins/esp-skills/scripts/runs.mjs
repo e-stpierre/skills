@@ -29,12 +29,7 @@ import { parseFrontmatter } from "./lib/frontmatter.mjs";
 import { withLock } from "./lib/lock.mjs";
 import { RISK_ORDER, maxRisk } from "./lib/risk.mjs";
 import { CHECKS, TERMINAL_RUN_STATUSES } from "./lib/run-files.mjs";
-import {
-  ATTRIBUTION,
-  BODY_SECTIONS,
-  collectRunArtifacts,
-  renderPrBody
-} from "./lib/pr-body.mjs";
+import { checkPrBody, prMaterial } from "./lib/pr-body.mjs";
 
 export class RunsError extends Error {
   constructor(message, exitCode = 1) {
@@ -777,35 +772,29 @@ export function checkFile(file, kindName) {
 // Pull request body
 // ---------------------------------------------------------------------------
 
-/**
- * Pull request body built from the run artifacts (decisions.jsonl, the build
- * state.json and the esp-ship step records in ship.json), per pr.body_sections. Used by esp-pr with
- * a run directory when pr.body_from_run is on. --summary is the one free text.
- */
-export function cmdPrBody(options) {
+/** What the pull request description of the run is written from. */
+export function cmdPrMaterial(options) {
   const dir = requireRunDir(options);
-  const config = configFor(options);
-  const sections = config.pr?.body_sections ?? BODY_SECTIONS;
-  const attribution = config.pr?.attribution === false ? null : ATTRIBUTION;
-  const summary =
-    options.summary && options.summary !== true
-      ? String(options.summary)
-      : null;
-  const body = renderPrBody(collectRunArtifacts(dir), {
-    summary,
-    sections,
-    attribution
+  return { plan: latestPlan(dir), ...prMaterial(dir) };
+}
+
+/** Check <run-dir>/pr-body.md (or --body) with the run's config, else the live one. */
+export function cmdPrCheck(options) {
+  const dir = requireRunDir(options);
+  const path = options.body
+    ? resolve(expandHome(String(options.body)))
+    : join(dir, "pr-body.md");
+  if (!existsSync(path))
+    throw new RunsError(`No pull request description at ${path}`);
+  const { config } = loadConfig({
+    projectDir: options["project-dir"],
+    runDir: dir
   });
-  if (options.out) {
-    const out = resolve(expandHome(String(options.out)));
-    writeFileSync(out, body, "utf8");
-    return {
-      path: out,
-      bytes: Buffer.byteLength(body),
-      body_from_run: config.pr?.body_from_run !== false
-    };
-  }
-  return body;
+  const errors = checkPrBody(dir, readFileSync(path, "utf8"), {
+    sections: config.pr?.body_sections,
+    attribution: config.pr?.attribution !== false
+  });
+  return { path, valid: errors.length === 0, errors };
 }
 
 // ---------------------------------------------------------------------------
@@ -826,7 +815,10 @@ Commands:
                          (one line, under the lock), or --show [--milestone <id>] (includes run-wide lines)
   index                  List runs (--root, --since, --until, --last 7d, --repo, --status, --workflow,
                          --risk, --limit)
-  pr-body                Pull request body from the run artifacts (--summary <text>, --out <file>)
+  pr-material            What the pull request description is written from: plan, milestones,
+                         medium and high risk decisions and follow-ups, with their coverage keys
+  pr-check               Check <run-dir>/pr-body.md (or --body <file>) and pr-coverage.json; exits 1
+                         with the errors when the description is not valid
   check <file>           Check a run.json, decisions.jsonl or summary.md with the writers' field
                          checks (--kind run|decision|summary when the file name does not tell)
 
@@ -888,8 +880,12 @@ export function run(argv, env = process.env) {
       return { output: cmdNotes(options) };
     case "index":
       return { output: cmdIndex(options, env) };
-    case "pr-body":
-      return { output: cmdPrBody(options) };
+    case "pr-material":
+      return { output: cmdPrMaterial(options) };
+    case "pr-check": {
+      const out = cmdPrCheck(options);
+      return { output: out, exitCode: out.valid ? 0 : 1 };
+    }
     case "check": {
       if (!args[0])
         throw new RunsError(

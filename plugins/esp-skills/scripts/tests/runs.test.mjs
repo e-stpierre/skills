@@ -661,56 +661,188 @@ describe("notes", () => {
   });
 });
 
-describe("pr-body", () => {
-  test("renders the body from the run artifacts, per pr.body_sections", () => {
-    const dir = createRun();
-    cli([
-      "decision",
-      "--run-dir",
-      dir,
-      "--json",
-      JSON.stringify({
-        phase: "build",
-        source: "agent",
-        risk: "medium",
-        decision: "Use a session cookie",
-        rationale: "B-Decide"
-      })
-    ]);
-    const body = cli([
-      "pr-body",
-      "--run-dir",
-      dir,
-      "--summary",
-      "Fixes the login timeout."
-    ]).stdout;
-    assert.match(
-      body,
-      /^## Summary\n\nFixes the login timeout\.\n\n## Decisions\n\n- D001 \(medium\): Use a session cookie/
-    );
-    assert.match(body, /Generated with \[Claude Code\]/);
+describe("pr-material and pr-check", () => {
+  const ATTRIBUTION =
+    "\u{1F916} Generated with [Claude Code](https://claude.com/claude-code)";
+  const BODY = `## Summary
+
+Net worth left cash out. It counts it now.
+
+## Changes
+
+- **Reports**: the report run builds daily cash.
+
+## Decisions
+
+### Critical
+
+**Net worth includes cash**
+
+- **Chosen**: build it in the run.
+- **Rejected**: sum it on read.
+
+## Follow-ups
+
+### Bugs
+
+- Two crawls can queue the same stage.
+
+${ATTRIBUTION}
+`;
+  const COVERAGE = {
+    listed: ["D001", "build-M2#1"],
+    omitted: { D003: "Run bookkeeping", "build-M1#1": "Fixed by M2" }
+  };
+  let dir;
+
+  function write({ body = BODY, coverage = COVERAGE } = {}) {
+    writeFileSync(join(dir, "pr-body.md"), body);
+    writeFileSync(join(dir, "pr-coverage.json"), JSON.stringify(coverage));
+  }
+  function check(files) {
+    write(files);
+    const r = cli(["pr-check", "--run-dir", dir]);
+    const out = r.json();
+    assert.equal(r.code, out.valid ? 0 : 1, r.stderr);
+    return out.errors;
+  }
+
+  beforeEach(() => {
+    dir = createRun();
+    const add = (risk, decision) =>
+      cli([
+        "decision",
+        "--run-dir",
+        dir,
+        "--json",
+        JSON.stringify({
+          phase: "build",
+          source: "agent",
+          risk,
+          decision,
+          rationale: "B-Decide: one run",
+          alternatives: ["Sum on read"]
+        })
+      ]);
+    add("high", "Count cash");
+    add("low", "Spawn a builder");
+    add("high", "Halt the task");
+    add("medium", "Use a helper");
+    const bug = { type: "bug", title: "A parked run is not resumed" };
     writeFileSync(
-      join(home, "config.json"),
+      join(dir, "ship.json"),
+      JSON.stringify({
+        steps: [
+          { name: "build-M1", status: "done", discovered_items: [bug] },
+          {
+            name: "build-M2",
+            status: "done",
+            discovered_items: [{ type: "bug", title: "Two crawls" }, bug]
+          }
+        ]
+      })
+    );
+    writeFileSync(
+      join(dir, "state.json"),
+      JSON.stringify({
+        order: ["M1", "M2"],
+        milestones: { M1: { title: "One" }, M2: { title: "Two" } }
+      })
+    );
+  });
+
+  test("pr-material lists the medium and high decisions and each follow-up once", () => {
+    let out = cli(["pr-material", "--run-dir", dir]).json();
+    assert.deepEqual(
+      out.decisions.map((d) => d.key),
+      ["D001", "D003", "D004"]
+    );
+    assert.deepEqual(out.decisions[0].alternatives, ["Sum on read"]);
+    assert.deepEqual(
+      out.follow_ups.map((f) => [f.key, f.handled]),
+      [
+        ["build-M1#1", false],
+        ["build-M2#1", false]
+      ]
+    );
+    assert.equal(out.milestones[1].title, "Two");
+    write();
+    out = cli(["pr-material", "--run-dir", dir]).json();
+    assert.deepEqual(
+      [...out.decisions, ...out.follow_ups]
+        .filter((i) => !i.handled)
+        .map((i) => i.key),
+      ["D004"]
+    );
+  });
+
+  test("pr-check accepts a written description, with extra sections and code", () => {
+    assert.deepEqual(check(), []);
+    const extra = BODY.replace(
+      "## Follow-ups",
+      "## Test plan\n\n```md\n## Summary\n```\n\n## Follow-ups"
+    );
+    assert.deepEqual(check({ body: extra }), []);
+  });
+
+  test("pr-check rejects a wrong format", () => {
+    for (const [from, to, error] of [
+      ["### Critical", "### Low", /unknown sub-header "### Low"/],
+      ["### Critical\n", "", /Decisions: put every entry under/],
+      [
+        "### Critical",
+        "### Medium\n\n- A: b\n\n### Critical",
+        /in the order Critical, Major, Medium/
+      ],
+      ["### Bugs\n", "### Bugs\n\n### Tests\n", /"### Bugs" is empty/],
+      ["## Changes", "## Milestones", /## Changes is missing/],
+      ["Two crawls", "D001: two crawls", /decision ID D001/],
+      [ATTRIBUTION, "", /attribution/]
+    ])
+      assert.match(check({ body: BODY.replace(from, to) }).join("\n"), error);
+  });
+
+  test("pr-check rejects an entry left out without a reason", () => {
+    const errors = (listed, omitted) =>
+      check({ coverage: { listed, omitted } }).join("\n");
+    const all = errors([], {});
+    assert.match(all, /D001 \(high-risk decision: Count cash\)/);
+    assert.match(all, /build-M2#1 \(bug: Two crawls\)/);
+    assert.doesNotMatch(all, /D004/, "a medium decision is optional");
+    assert.match(
+      errors(COVERAGE.listed, { ...COVERAGE.omitted, D003: " " }),
+      /"D003" is omitted without a reason/
+    );
+    assert.match(
+      errors([...COVERAGE.listed, "D099"], COVERAGE.omitted),
+      /unknown key "D099"/
+    );
+    assert.match(check({ coverage: [] }).join("\n"), /pr-coverage\.json/);
+  });
+
+  test("pr-check reads the frozen config, old section names included", () => {
+    writeFileSync(
+      join(dir, "config.snapshot.json"),
       JSON.stringify({
         version: 1,
-        pr: { attribution: false, body_sections: ["decisions"] }
+        pr: {
+          attribution: false,
+          body_sections: ["summary", "milestones", "review-resolution"]
+        }
       })
     );
-    const out = cli([
-      "pr-body",
-      "--run-dir",
-      dir,
-      "--summary",
-      "x",
-      "--out",
-      join(dir, "pr-body.md")
-    ]).json();
-    assert.equal(out.body_from_run, true);
-    const written = readFileSync(join(dir, "pr-body.md"), "utf8");
-    assert.equal(
-      written,
-      "## Decisions\n\n- D001 (medium): Use a session cookie\n"
+    const body = "## Summary\n\nS\n\n## Changes\n\n- C\n";
+    assert.deepEqual(
+      check({ body, coverage: { listed: [], omitted: {} } }),
+      []
     );
+    assert.match(check().join("\n"), /Decisions is turned off/);
+  });
+
+  test("pr-check fails without a description", () => {
+    const r = cli(["pr-check", "--run-dir", dir]);
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /No pull request description/);
   });
 });
 

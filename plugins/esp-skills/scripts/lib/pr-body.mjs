@@ -1,27 +1,36 @@
-// Pull request body built from run artifacts.
+// Pull request description of a run: the material it is written from, and the
+// check of the written text.
 //
-// Shared by the workflow skills (esp-ship on both tracks, and esp-pr): the
-// body is rendered from files in the run directory, never from the
-// model's memory, so it can be refreshed before the merge and stays in sync
-// with decisions.jsonl and the step records.
+// The session writes the description (references/pr-description.md). These
+// functions never write or rewrite it: they list the recorded decisions and
+// follow-ups, and report what the text gets wrong or leaves out by accident.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const BODY_SECTIONS = [
-  "summary",
-  "milestones",
-  "decisions",
-  "review-resolution",
-  "follow-ups"
-];
+export const BODY_SECTIONS = ["summary", "changes", "decisions", "follow-ups"];
+export const COVERAGE_FILE = "pr-coverage.json";
 export const ATTRIBUTION =
   "\u{1F916} Generated with [Claude Code](https://claude.com/claude-code)";
-const RISK_RANK = { high: 0, medium: 1, low: 2 };
-const SKIPPED_DECISION_PHASES = new Set(["fix-review", "merge"]);
-// Low-risk decisions are routine choices (track, routing, spawn, review
-// gate): they stay in decisions.jsonl and are left out of the body.
-const SKIPPED_DECISION_RISKS = new Set(["low"]);
+export const DECISION_LEVELS = ["Critical", "Major", "Medium"];
+export const FOLLOW_UP_GROUPS = [
+  "Bugs",
+  "Security",
+  "Failing checks",
+  "Technical debt",
+  "Tests",
+  "Documentation",
+  "Follow-ups",
+  "Other"
+];
+const TITLES = {
+  summary: "Summary",
+  changes: "Changes",
+  decisions: "Decisions",
+  "follow-ups": "Follow-ups"
+};
+// A config frozen before 0.17.0 holds the old section names.
+const OLD_SECTIONS = { milestones: "changes" };
 
 function readJson(path) {
   try {
@@ -66,7 +75,7 @@ export function readStepResults(runDir) {
     }));
 }
 
-/** Everything the body needs, read from the run directory. */
+/** The recorded facts of a run, read from its directory. */
 export function collectRunArtifacts(runDir) {
   return {
     decisions: readJsonl(join(runDir, "decisions.jsonl")),
@@ -75,105 +84,227 @@ export function collectRunArtifacts(runDir) {
   };
 }
 
-const short = (sha) => (sha ? String(sha).slice(0, 7) : null);
-
-function milestonesSection({ build }) {
-  if (!build?.milestones || !Array.isArray(build.order)) return null;
-  const lines = build.order.map((id) => {
-    const m = build.milestones[id] ?? {};
-    const commit = short(m.commit);
-    return `- ${id}: ${m.title ?? id}${commit ? ` (${commit})` : ""}${m.status === "done" ? "" : ` - ${m.status}`}`;
-  });
-  return lines.length > 0 ? lines.join("\n") : null;
+/** Sections of pr.body_sections, with the names of older configs mapped. */
+export function bodySections(configured = BODY_SECTIONS) {
+  const names = configured.map((s) => OLD_SECTIONS[s] ?? s);
+  return [...new Set(names)].filter((s) => TITLES[s]);
 }
-
-function decisionsSection({ decisions }) {
-  const shown = decisions
-    .filter(
-      (d) =>
-        !SKIPPED_DECISION_PHASES.has(d.phase) &&
-        !SKIPPED_DECISION_RISKS.has(d.risk)
-    )
-    .map((d, index) => ({ d, index }))
-    .sort(
-      (a, b) =>
-        (RISK_RANK[a.d.risk] ?? 3) - (RISK_RANK[b.d.risk] ?? 3) ||
-        a.index - b.index
-    )
-    .map(({ d }) => {
-      const tags = [d["x-esp-class"], d.risk].filter(Boolean).join(", ");
-      return `- ${d.id}${tags ? ` (${tags})` : ""}: ${d.decision}`;
-    });
-  return shown.length > 0 ? shown.join("\n") : null;
-}
-
-function reviewResolutionSection({ steps, decisions }) {
-  const lines = [];
-  for (const { name, result } of steps) {
-    if (!/^fix-review(-\d+)?$/.test(name)) continue;
-    const o = result.outputs ?? {};
-    const where =
-      o.mode === "internal"
-        ? "Internal review"
-        : `PR review${o.pr ? ` #${o.pr}` : ""}`;
-    const counts = ["fixed", "rejected", "deferred", "open"]
-      .filter((k) => Number.isInteger(o[k]) && o[k] > 0)
-      .map((k) => `${o[k]} ${k}`);
-    const rounds = Number.isInteger(o.rounds)
-      ? `, ${o.rounds} round${o.rounds === 1 ? "" : "s"}`
-      : "";
-    lines.push(
-      `- ${where}: ${counts.length > 0 ? counts.join(", ") : "nothing to fix"}${rounds}`
-    );
-  }
-  for (const d of decisions) {
-    if (d.phase === "fix-review" && d["x-esp-class"] === "Reject")
-      lines.push(`  - Rejected (${d.id}): ${d.decision}`);
-  }
-  return lines.length > 0 ? lines.join("\n") : null;
-}
-
-function followUpsSection({ steps }) {
-  const seen = new Set();
-  const lines = [];
-  for (const { result } of steps) {
-    for (const item of result.discovered_items ?? []) {
-      const key = `${item.type}:${item.title}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      lines.push(`- ${item.type}: ${item.title}`);
-    }
-  }
-  return lines.length > 0 ? lines.join("\n") : null;
-}
-
-const RENDERERS = {
-  milestones: ["Milestones", milestonesSection],
-  decisions: ["Decisions", decisionsSection],
-  "review-resolution": ["Review Resolution", reviewResolutionSection],
-  "follow-ups": ["Follow-ups", followUpsSection]
-};
 
 /**
- * Render the body. `summary` is the only free text (written by the caller).
- * Sections other than the summary are left out when they have nothing to show.
+ * What the description is written from: the medium and high risk decisions and
+ * the follow-ups, each with the key pr-coverage.json uses. `handled` is true
+ * for an item the coverage file already lists or omits.
  */
-export function renderPrBody(
-  artifacts,
-  { summary, sections = BODY_SECTIONS, attribution = ATTRIBUTION } = {}
-) {
-  const parts = [];
-  for (const section of sections) {
-    if (section === "summary") {
-      if (summary) parts.push(`## Summary\n\n${summary.trim()}`);
+export function prMaterial(runDir) {
+  const { decisions, steps, build } = collectRunArtifacts(runDir);
+  const coverage = readJson(join(runDir, COVERAGE_FILE));
+  const handled = new Set([
+    ...(Array.isArray(coverage?.listed) ? coverage.listed : []),
+    ...Object.keys(coverage?.omitted ?? {})
+  ]);
+  const seen = new Set();
+  const followUps = [];
+  for (const { step, result } of steps) {
+    (result.discovered_items ?? []).forEach((item, index) => {
+      const same = `${item.type}:${item.title}`;
+      if (seen.has(same)) return;
+      seen.add(same);
+      const key = `${step}#${index + 1}`;
+      followUps.push({ key, handled: handled.has(key), ...item });
+    });
+  }
+  return {
+    milestones: (build?.order ?? []).map((id) => {
+      const m = build.milestones?.[id] ?? {};
+      return {
+        id,
+        title: m.title ?? id,
+        status: m.status ?? null,
+        commit: m.commit ?? null
+      };
+    }),
+    decisions: decisions
+      .filter((d) => d.risk !== "low")
+      .map((d) => ({ key: d.id, handled: handled.has(d.id), ...d })),
+    follow_ups: followUps
+  };
+}
+
+/** Headings and text of a markdown body, ignoring fenced code. */
+function outline(body) {
+  const sections = [];
+  let fence = null;
+  for (const line of body.split(/\r?\n/)) {
+    const mark = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
+    if (mark && (!fence || mark.startsWith(fence))) {
+      fence = fence ? null : mark;
+      sections.at(-1)?.lines.push("(code)");
       continue;
     }
-    const renderer = RENDERERS[section];
-    if (!renderer) continue;
-    const [title, render] = renderer;
-    const body = render(artifacts);
-    if (body) parts.push(`## ${title}\n\n${body}`);
+    if (fence) continue;
+    const heading = line.match(/^(#{2,3})\s+(.+?)\s*$/);
+    if (heading?.[1] === "##") {
+      sections.push({ title: heading[2], lines: [], groups: [] });
+      continue;
+    }
+    const section = sections.at(-1);
+    if (!section) continue;
+    if (heading) section.groups.push({ title: heading[2], lines: [] });
+    else if (line.trim() && line.trim() !== ATTRIBUTION)
+      (section.groups.at(-1) ?? section).lines.push(line);
   }
-  if (attribution) parts.push(attribution);
-  return `${parts.join("\n\n")}\n`;
+  return sections;
+}
+
+/** Errors when `titles` repeats an entry or departs from the order of `order`. */
+function orderErrors(titles, order, where) {
+  const ranks = titles.map((t) => order.indexOf(t)).filter((r) => r !== -1);
+  return ranks.some((r, i) => i > 0 && r <= ranks[i - 1])
+    ? [`${where}: expected each at most once, in the order ${order.join(", ")}`]
+    : [];
+}
+
+function groupErrors(section, allowed) {
+  const where = `## ${section.title}`;
+  const errors = orderErrors(
+    section.groups.map((g) => g.title),
+    allowed,
+    where
+  );
+  if (section.lines.length > 0 || section.groups.length === 0)
+    errors.push(`${where}: put every entry under a ### sub-header`);
+  for (const g of section.groups) {
+    if (!allowed.includes(g.title))
+      errors.push(
+        `${where}: unknown sub-header "### ${g.title}", expected one of ${allowed.join(", ")}`
+      );
+    if (g.lines.length === 0)
+      errors.push(`${where}: "### ${g.title}" is empty, remove it`);
+  }
+  return errors;
+}
+
+function coverageErrors(coverage, material, { decisions, followUps }) {
+  if (
+    !coverage ||
+    !Array.isArray(coverage.listed) ||
+    coverage.omitted === null ||
+    typeof coverage.omitted !== "object" ||
+    Array.isArray(coverage.omitted)
+  )
+    return [
+      `${COVERAGE_FILE}: expected { "listed": ["<key>"], "omitted": { "<key>": "<reason>" } }`
+    ];
+  const errors = [];
+  const { listed, omitted } = coverage;
+  const decisionKeys = new Set(material.allDecisions);
+  const followUpKeys = new Set(material.follow_ups.map((f) => f.key));
+  for (const key of [...listed, ...Object.keys(omitted)]) {
+    if (!decisionKeys.has(key) && !followUpKeys.has(key))
+      errors.push(`${COVERAGE_FILE}: unknown key "${key}"`);
+  }
+  for (const [key, reason] of Object.entries(omitted)) {
+    if (typeof reason !== "string" || !reason.trim())
+      errors.push(`${COVERAGE_FILE}: "${key}" is omitted without a reason`);
+    if (listed.includes(key))
+      errors.push(`${COVERAGE_FILE}: "${key}" is both listed and omitted`);
+  }
+  const done = new Set([...listed, ...Object.keys(omitted)]);
+  const required = [
+    ...(decisions.enabled
+      ? material.decisions
+          .filter((d) => d.risk === "high")
+          .map((d) => [d.key, `high-risk decision: ${d.decision}`])
+      : []),
+    ...(followUps.enabled
+      ? material.follow_ups.map((f) => [f.key, `${f.type}: ${f.title}`])
+      : [])
+  ];
+  for (const [key, text] of required) {
+    if (!done.has(key))
+      errors.push(`not listed and not omitted: ${key} (${text})`);
+  }
+  for (const [keys, { enabled, present, title }] of [
+    [decisionKeys, decisions],
+    [followUpKeys, followUps]
+  ]) {
+    const any = listed.some((key) => keys.has(key));
+    if (enabled && any && !present)
+      errors.push(`${COVERAGE_FILE} lists entries, but ## ${title} is missing`);
+  }
+  return errors;
+}
+
+/**
+ * Check a written description against the format and the run. Returns a list
+ * of error strings, empty when the description is valid. Extra ## sections are
+ * allowed, since a repository can ask for its own.
+ */
+export function checkPrBody(
+  runDir,
+  body,
+  { sections = BODY_SECTIONS, attribution = true } = {}
+) {
+  const errors = [];
+  const enabled = bodySections(sections);
+  const found = outline(body);
+  const get = (name) => found.find((s) => s.title === TITLES[name]);
+  errors.push(
+    ...orderErrors(
+      found.map((s) => s.title),
+      enabled.map((name) => TITLES[name]),
+      "sections"
+    )
+  );
+  for (const name of BODY_SECTIONS) {
+    const section = get(name);
+    if (!section) continue;
+    if (!enabled.includes(name))
+      errors.push(`## ${TITLES[name]} is turned off by pr.body_sections`);
+    else if (section.lines.length === 0 && section.groups.length === 0)
+      errors.push(`## ${TITLES[name]} is empty`);
+  }
+  const artifacts = collectRunArtifacts(runDir);
+  const required = ["summary"];
+  if ((artifacts.build?.order ?? []).length > 1) required.push("changes");
+  for (const name of required) {
+    if (enabled.includes(name) && !get(name))
+      errors.push(`## ${TITLES[name]} is missing`);
+  }
+  if (get("decisions"))
+    errors.push(...groupErrors(get("decisions"), DECISION_LEVELS));
+  if (get("follow-ups"))
+    errors.push(...groupErrors(get("follow-ups"), FOLLOW_UP_GROUPS));
+  for (const id of new Set(body.match(/\bD\d{3}\b/g) ?? [])) {
+    if (artifacts.decisions.some((d) => d.id === id))
+      errors.push(
+        `remove the run decision ID ${id}: a reader cannot look it up`
+      );
+  }
+  if (attribution && !body.trimEnd().endsWith(ATTRIBUTION))
+    errors.push(`the last line must be the attribution: ${ATTRIBUTION}`);
+  if (!attribution && body.includes(ATTRIBUTION))
+    errors.push("remove the attribution line: pr.attribution is false");
+  errors.push(
+    ...coverageErrors(
+      readJson(join(runDir, COVERAGE_FILE)),
+      {
+        ...prMaterial(runDir),
+        allDecisions: artifacts.decisions.map((d) => d.id)
+      },
+      {
+        decisions: {
+          title: TITLES.decisions,
+          enabled: enabled.includes("decisions"),
+          present: Boolean(get("decisions"))
+        },
+        followUps: {
+          title: TITLES["follow-ups"],
+          enabled: enabled.includes("follow-ups"),
+          present: Boolean(get("follow-ups"))
+        }
+      }
+    )
+  );
+  return errors;
 }
