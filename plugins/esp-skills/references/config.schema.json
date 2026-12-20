@@ -599,6 +599,51 @@
           "minimum": 1,
           "maximum": 4
         },
+        "autonomy": {
+          "description": "ask-all: every decision goes to the owner. ask-important: the kinds in ask_on go to the owner, the others are decided and logged. full-auto: nothing is asked.",
+          "enum": ["ask-all", "ask-important", "full-auto"]
+        },
+        "ask_on": {
+          "description": "Decision kinds that go to the owner at the ask-important level.",
+          "type": "array",
+          "items": {
+            "enum": ["scope", "product", "irreversible", "repeated-failure"]
+          },
+          "uniqueItems": true
+        },
+        "pool_spare": {
+          "description": "Spare workers opened on top of the workers the plan needs, for fixes and investigations.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_recoveries": {
+          "description": "Recoveries of one unit before it counts as a repeated failure.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "models": {
+          "description": "Model per child kind of esp-orchestrate.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "ship": { "$ref": "#/$defs/modelChoice" }
+          }
+        },
+        "quiet_minutes": {
+          "description": "Minutes without change in the transcript and the run directory before a child counts as quiet.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "launcher": {
+          "description": "auto: the worker pool when the session tools exist, else background children. desktop and background force one.",
+          "enum": ["auto", "desktop", "background"]
+        },
+        "notify": {
+          "description": "Kinds of event that send a push notification to the owner.",
+          "type": "array",
+          "items": { "enum": ["question", "critical", "finished"] },
+          "uniqueItems": true
+        },
         "wait": {
           "description": "Settings of the background waits (check and await-pr units).",
           "type": "object",

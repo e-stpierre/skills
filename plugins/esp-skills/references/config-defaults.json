@@ -156,7 +156,15 @@
   "orchestrate": {
     "repos": {},
     "unit_mode": "auto",
-    "max_parallel": 2,
+    "max_parallel": 3,
+    "autonomy": "ask-important",
+    "ask_on": ["scope", "product", "irreversible", "repeated-failure"],
+    "pool_spare": 2,
+    "max_recoveries": 2,
+    "models": { "ship": { "model": "opus" } },
+    "quiet_minutes": 45,
+    "launcher": "auto",
+    "notify": ["question", "critical", "finished"],
     "wait": { "timeout_minutes": 60, "interval_seconds": 30 },
     "housekeeping": true,
     "write_back": true

@@ -162,7 +162,15 @@ describe("schema and defaults", () => {
     assert.deepEqual(orchestrate, {
       repos: {},
       unit_mode: "auto",
-      max_parallel: 2,
+      max_parallel: 3,
+      autonomy: "ask-important",
+      ask_on: ["scope", "product", "irreversible", "repeated-failure"],
+      pool_spare: 2,
+      max_recoveries: 2,
+      models: { ship: { model: "opus" } },
+      quiet_minutes: 45,
+      launcher: "auto",
+      notify: ["question", "critical", "finished"],
       wait: { timeout_minutes: 60, interval_seconds: 30 },
       housekeeping: true,
       write_back: true
@@ -174,7 +182,14 @@ describe("schema and defaults", () => {
       { orchestrate: { max_parallel: 5 } },
       { orchestrate: { parallel: 2 } },
       { orchestrate: { repos: { skills: "/work/skills" } } },
-      { orchestrate: { wait: { timeout_minutes: 0 } } }
+      { orchestrate: { wait: { timeout_minutes: 0 } } },
+      { orchestrate: { autonomy: "auto" } },
+      { orchestrate: { ask_on: ["scope", "taste"] } },
+      { orchestrate: { launcher: "tmux" } },
+      { orchestrate: { notify: ["always"] } },
+      { orchestrate: { pool_spare: -1 } },
+      { orchestrate: { quiet_minutes: 0 } },
+      { orchestrate: { models: { ship: { model: "" } } } }
     ])
       assert.notDeepEqual(
         validate(schema, config).errors,
