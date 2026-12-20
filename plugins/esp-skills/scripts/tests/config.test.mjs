@@ -112,7 +112,7 @@ describe("schema and defaults", () => {
     assert.equal(ship.gates.test, null);
     assert.deepEqual(ship.reuse, {
       limit_tokens: 300000,
-      cost: { low: 90000, medium: 170000, high: 250000 }
+      cost: { trivial: 50000, low: 90000, medium: 170000, high: 250000 }
     });
     assert.deepEqual(ship.session, {
       limit_tokens: 350000,
