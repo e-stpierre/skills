@@ -13,7 +13,8 @@
 // interrupted run rebuilds what to do from disk.
 //
 // The logic lives in lib/orchestrate/: state (orchestrate.json, graph.json,
-// init, show), graph (validation, order, repositories, intake), next (the
+// init, show), graph (validation, order, repositories, intake), epic (the
+// graph of an epic index and the state of its milestones), next (the
 // single next action, its payload and the outcome) and units (the unit, wait,
 // approval, housekeeping and resume transitions).
 //
@@ -22,6 +23,7 @@
 
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { cmdIntakeEpic } from "./lib/orchestrate/epic.mjs";
 import { cmdIntake } from "./lib/orchestrate/graph.mjs";
 import { cmdNext } from "./lib/orchestrate/next.mjs";
 import {
@@ -55,7 +57,15 @@ Commands:
                        whose origin matches): { units, order, unresolved, decisions }. --record
                        writes graph.json, sets every unit pending, moves the run to approve (run
                        with -i off) and logs one decision per sizing choice and per non-auto
-                       merge policy. An invalid graph exits 1 with every error and writes nothing
+                       merge policy. An invalid graph exits 1 with every error and writes nothing.
+                       With --epic <index> instead, build the graph from the milestones checklist
+                       of an epic, with no model: one ship unit per row with a plan, one gate per
+                       row without, the dependencies of (needs ...), the branch and files of each
+                       plan, the mode and exclusive resources of ## Parallel Work, and the state of
+                       each unit from GitHub and its run directory (<runs.root>/<epic>-<NN>):
+                       merged, open-pr, resumable or not-started, and opened or closed for a gate.
+                       Prints { mode, units, order, next, warnings }. Needs no run directory, and
+                       writes only with --record. An unreadable row exits 1 with its line
   approve              Record the approval of the graph and the master plan: phase run
   next                 What to run now, exactly one action, read from the files only:
                        intake (no graph), checkpoint (approve-plan with -i plan or all,
@@ -93,7 +103,7 @@ Commands:
                        checkouts, and the command that resumes the run
 
 Options:
-  --run-dir <path>          Run directory (required)
+  --run-dir <path>          Run directory (required, except by intake --epic without --record)
   --project-dir <path>      init: the repository the request starts from (default: the git root);
                             sibling directories are searched for the unit repositories
   --request <text>          init: the request
@@ -108,6 +118,8 @@ Options:
   --no-housekeeping         init: skip the git housekeeping after each merge
   --no-write-back           init: skip the write-back unit
   --graph <file>            intake: the task graph (JSON)
+  --epic <index>            intake: the index of an epic (markdown), in place of --graph;
+                            --project-dir names its checkout (default: the repository of the index)
   --record                  intake: write graph.json and the decisions
   --mode <mode>             unit start: subagent or inline (default: the mode next resolved)
   --status <status>         unit done: merged or done; unit failed: failed or halted
@@ -118,7 +130,10 @@ Options:
   --result <json|file>      wait record, housekeep: the JSON output of wait-for.mjs or
                             housekeep.mjs, inline or as a file (its last JSON line)
   --unit <id>               housekeep: the merged unit
-  --help                    Show this help`;
+  --help                    Show this help
+
+Environment:
+  ESP_GH_CMD                JSON array replacing the gh command (tests)`;
 
 const BOOLEAN_FLAGS = new Set([
   "record",
@@ -160,7 +175,12 @@ export function run(argv, env = process.env) {
     case "show":
       return { output: cmdShow(options) };
     case "intake":
-      return { output: cmdIntake(options, env) };
+      return {
+        output:
+          options.epic === undefined
+            ? cmdIntake(options, env)
+            : cmdIntakeEpic(options, env)
+      };
     case "approve":
       return { output: cmdApprove(options, env) };
     case "next":

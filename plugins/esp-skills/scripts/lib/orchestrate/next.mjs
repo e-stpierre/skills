@@ -20,8 +20,8 @@ import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readJson, runDirOf } from "../ship/state.mjs";
-import { PR_KINDS, topoOrder } from "./graph.mjs";
-import { readGraph, readState } from "./state.mjs";
+import { ENGINE_KINDS, PR_KINDS, topoOrder } from "./graph.mjs";
+import { OrchestrateError, readGraph, readState } from "./state.mjs";
 
 /** The scripts directory of the plugin (wait-for.mjs, housekeep.mjs). */
 export const SCRIPTS_DIR = resolve(
@@ -392,6 +392,11 @@ export function nextAction(state, graph, env = {}, { runDir } = {}) {
       reason:
         "No task graph recorded: write the master plan and the graph, then intake --record"
     };
+  const foreign = graph.units.find((u) => !ENGINE_KINDS.includes(u.kind));
+  if (foreign)
+    throw new OrchestrateError(
+      `Unit ${foreign.id} is a ${foreign.kind} unit: next runs only ${ENGINE_KINDS.join(", ")} units`
+    );
   const dir = runDir ?? dirname(state.graph_path);
   if (state.interactive !== "off" && !state.approved)
     return approvalCheckpoint(state, graph, dir);
