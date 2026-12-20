@@ -251,6 +251,14 @@ export function listSessions(env = process.env) {
   return list;
 }
 
+/** How event texts name a child: its short ID, else "of worker W<n>" (Desktop). */
+export const childLabel = (child) =>
+  child?.id ?? `of worker ${child?.worker ?? "?"}`;
+
+/** How event keys name a child: its short ID, else its worker and attempt. */
+export const childKey = (child) =>
+  child?.id ?? `${child?.worker ?? "?"}@${child?.attempt ?? "?"}`;
+
 /** The session of a child in a list: by its short ID, else its session ID. */
 export function findSession(list, { id, sessionId } = {}) {
   return (

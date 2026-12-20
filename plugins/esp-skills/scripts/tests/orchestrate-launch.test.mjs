@@ -671,6 +671,55 @@ describe("desktop worker pool", () => {
     assert.match(brief, /attempt 2/);
   });
 
+  test("the pool refuses a unit whose background child is still live", () => {
+    setupRun([noMerge("01")]);
+    // No worker yet: the unit falls back to a background child.
+    assert.equal(begin("01").launcher, "background");
+    openWorker(1);
+    assert.throws(
+      () => begin("01", { launcher: "desktop" }),
+      /already has a live child \(a1b2c3d4, working\)/
+    );
+    assert.equal(workerOf("W1").status, "free");
+    assert.equal(readState(runDir).units["01"].child.launcher, "background");
+  });
+
+  test("a branch left in another worker's worktree is detached before the unit starts again", () => {
+    setupRun([noMerge("01")]);
+    const w1 = openWorker(1);
+    const w2 = openWorker(2);
+    desktop(begin("01").calls);
+    // The worker moved its worktree to the unit's branch, then failed.
+    git(w1, "switch", "--quiet", "-c", "bake/01");
+    finish("01", "failed");
+    // W1's session dies: it is lost, with its worktree still on the branch.
+    setSessions(listed().filter((x) => x.sessionId !== "S1"));
+
+    write(join(w1, "scratch.txt"), "left behind\n");
+    assert.throws(
+      () => begin("01"),
+      /bake\/01 is checked out in .*worker W1.*uncommitted files/
+    );
+    rmSync(join(w1, "scratch.txt"));
+    const again = begin("01");
+    assert.equal(again.worker, "W2");
+    assert.deepEqual(again.detached, ["W1"]);
+    assert.equal(git(w1, "rev-parse", "--abbrev-ref", "HEAD"), "HEAD");
+    // The branch is free: W2's worktree can take it.
+    git(w2, "switch", "--quiet", "bake/01");
+  });
+
+  test("a background child takes the branch a worker's worktree left behind", () => {
+    setupRun([noMerge("01")]);
+    const w1 = openWorker(1);
+    desktop(begin("01").calls);
+    git(w1, "switch", "--quiet", "-c", "bake/01");
+    finish("01", "failed");
+    const out = begin("01", { launcher: "background" });
+    assert.equal(out.launcher, "background");
+    assert.equal(readState(runDir).units["01"].child.branch, "bake/01");
+  });
+
   test("a worker whose session is gone is lost, and not assigned", () => {
     setupRun([noMerge("01")]);
     openWorker(1);
@@ -772,6 +821,16 @@ describe("desktop worker pool", () => {
       ["W1", "W2", "W3", "W4", "W5"]
     );
     assert.equal(empty.calls[0].tool, "mcp__ccd_session__start_session");
+    // The input start_session takes: a title, a [a-z0-9-] name up to 24
+    // characters, a background of 80 or more, and a worktree of its own.
+    const open = empty.calls[0].input;
+    assert.equal(open.initiation, "user_asked");
+    assert.equal(open.use_worktree, true);
+    assert.ok(open.title.length > 0 && open.title.length < 60);
+    assert.match(open.name, /^[a-z0-9-]{1,24}$/);
+    assert.match(open.name, /^w1-/);
+    assert.ok(open.background.length >= 80);
+    assert.ok(open.prompt.length > 0);
     openWorker(1);
     const one = launch("workers", null, { count: "2" });
     assert.equal(one.free, 1);
@@ -802,7 +861,7 @@ describe("desktop worker pool", () => {
     assert.match(end.kept[0].reason, /1 uncommitted file/);
     assert.deepEqual(end.calls, [
       {
-        tool: "mcp__ccd_session__archive_session",
+        tool: "mcp__ccd_session_mgmt__archive_session",
         purpose: "archive",
         input: { session_id: "S1" },
         note: "Worker W1"

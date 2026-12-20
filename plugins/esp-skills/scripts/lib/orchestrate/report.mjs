@@ -76,11 +76,17 @@ function shipDirOf(runDir, unit, state) {
 
 /**
  * The report of a unit: its file, else for a ship unit the ship.json of an
- * ended run (source "ship.json"), else null.
+ * ended run (source "ship.json"), else null. With `attempt` (the current
+ * one), a file of an older attempt is passed over for the ship.json.
  */
-export function reportOf(runDir, unit, state = null) {
+export function reportOf(runDir, unit, state = null, attempt = null) {
   const file = readReportFile(runDir, unit.id);
-  if (file) return file;
+  const older =
+    file &&
+    Number.isInteger(attempt) &&
+    Number.isInteger(file.attempt) &&
+    file.attempt < attempt;
+  if (file && !older) return file;
   if (unit.kind !== "ship") return null;
   const found = shipReport(shipDirOf(runDir, unit, state));
   return found ? { unit: unit.id, ...found, source: "ship.json" } : null;

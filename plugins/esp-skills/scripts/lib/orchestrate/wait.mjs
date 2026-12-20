@@ -9,9 +9,9 @@
 //   a check or await-pr wait whose wait-for.mjs state ended, and a usage limit
 //   whose reset time passed
 // - session states, every 30 seconds: a child whose transcript ends on a usage
-//   limit (limits.mjs), a background child that is gone without a report, or
-//   blocked on a permission prompt, and any child whose transcript and run
-//   directory did not change for orchestrate.quiet_minutes
+//   limit (limits.mjs), a child (background or Desktop worker) that is gone
+//   without a report, or blocked on a permission prompt, and any child whose
+//   transcript and run directory did not change for orchestrate.quiet_minutes
 // - GitHub, every 60 seconds, and only for the units that wait on it: a unit
 //   with a pull request and no running child, whose pull request was merged or
 //   closed
@@ -34,7 +34,13 @@ import { withLock } from "../lock.mjs";
 import { replaceFile } from "../replace-file.mjs";
 import { configOf, readJson, runDirOf } from "../ship/state.mjs";
 import { findSessionTranscript } from "../transcript.mjs";
-import { findSession, listSessions, mapState } from "./claude-cli.mjs";
+import {
+  childKey,
+  childLabel,
+  findSession,
+  listSessions,
+  mapState
+} from "./claude-cli.mjs";
 import { ghJson } from "./epic.mjs";
 import { renderEvents, saveEvents, short, unhandledOf } from "./events.mjs";
 import {
@@ -149,9 +155,9 @@ const shipDirOf = (dir, unit, entry) =>
  * older attempt, or one written before the unit last started, is not its.
  */
 export function currentReport(dir, unit, entry, state) {
-  const report = reportOf(dir, unit, state);
-  if (!report) return null;
   const attempt = entry?.child?.attempt ?? entry?.attempts ?? null;
+  const report = reportOf(dir, unit, state, attempt);
+  if (!report) return null;
   if (attempt !== null && Number.isInteger(report.attempt))
     if (report.attempt < attempt) return null;
   const started = Date.parse(entry?.started_at ?? "");
@@ -238,23 +244,24 @@ export function sessionSource({ dir, now, watch, quietMinutes, io }) {
   for (const id of Object.keys(children))
     if (!running.some(({ unit }) => unit.id === id)) delete children[id];
   if (running.length === 0) return { drafts: [] };
-  const list = running.some(
-    ({ entry }) => entry.child.launcher === "background"
-  )
-    ? io.listSessions()
-    : null;
+  const list = io.listSessions();
   const at = now().getTime();
   const drafts = [];
   for (const { unit, entry } of running) {
     const child = entry.child;
+    const label = childLabel(child);
+    const key = childKey(child);
     let memo = children[unit.id];
-    if (memo?.child !== child.id)
-      memo = children[unit.id] = { child: child.id };
-    let live = null;
-    if (child.launcher === "background")
-      live = mapState(
-        findSession(list, { id: child.id, sessionId: child.session_id })
-      );
+    if (memo?.child !== key) memo = children[unit.id] = { child: key };
+    // A Desktop worker has no child ID: it is found by its session ID.
+    const live = mapState(
+      findSession(
+        list,
+        child.launcher === "background"
+          ? { id: child.id, sessionId: child.session_id }
+          : { sessionId: child.session_id }
+      )
+    );
     const before = memo.state ?? null;
     memo.state = live;
     // A child cut by a usage limit is neither dead nor quiet: it waits.
@@ -266,10 +273,10 @@ export function sessionSource({ dir, now, watch, quietMinutes, io }) {
     if (live === "gone") {
       if (!currentReport(dir, unit, entry, state))
         drafts.push({
-          key: `gone:${unit.id}:${child.id}`,
+          key: `gone:${unit.id}:${key}`,
           type: "child-gone",
           unit: unit.id,
-          text: `The child ${child.id} (attempt ${child.attempt ?? "?"}) ended without a report. Next: record --unit ${unit.id} --case died`
+          text: `The child ${label} (attempt ${child.attempt ?? "?"}) ended without a report. Next: record --unit ${unit.id} --case died`
         });
       continue;
     }
@@ -277,10 +284,10 @@ export function sessionSource({ dir, now, watch, quietMinutes, io }) {
       if (before !== "needs-permission" || !memo.permission_since)
         memo.permission_since = iso(at);
       drafts.push({
-        key: `permission:${unit.id}:${child.id}:${memo.permission_since}`,
+        key: `permission:${unit.id}:${key}:${memo.permission_since}`,
         type: "permission",
         unit: unit.id,
-        text: `The child ${child.id} waits on a permission prompt. Ask the owner to answer it in that session (child open ${unit.id})`
+        text: `The child ${label} waits on a permission prompt. Ask the owner to answer it in that session (child open ${unit.id})`
       });
       continue;
     }
@@ -292,10 +299,10 @@ export function sessionSource({ dir, now, watch, quietMinutes, io }) {
     );
     if (last > 0 && at - last >= quietMinutes * 60_000)
       drafts.push({
-        key: `quiet:${unit.id}:${child.id}:${iso(last)}`,
+        key: `quiet:${unit.id}:${key}:${iso(last)}`,
         type: "quiet",
         unit: unit.id,
-        text: `The child ${child.id} changed nothing for ${Math.floor((at - last) / 60_000)} minutes (since ${iso(last)}). Next: record --unit ${unit.id} --case quiet`
+        text: `The child ${label} changed nothing for ${Math.floor((at - last) / 60_000)} minutes (since ${iso(last)}). Next: record --unit ${unit.id} --case quiet`
       });
   }
   return { drafts };

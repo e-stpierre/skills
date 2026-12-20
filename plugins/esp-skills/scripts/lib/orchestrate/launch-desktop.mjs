@@ -33,6 +33,7 @@ import {
 } from "./claude-cli.mjs";
 import {
   branchOf,
+  freeBranch,
   loadUnit,
   modelOf,
   openPrOf,
@@ -54,10 +55,10 @@ export const WORKER_STATUSES = ["free", "assigned", "lost", "archived"];
 /** The session tools of Desktop each call names; the session maps the input. */
 export const SESSION_TOOLS = {
   open: "mcp__ccd_session__start_session",
-  model: "mcp__ccd_session__set_session_model",
+  model: "mcp__ccd_session_mgmt__set_session_model",
   message: "SendMessage",
-  clear: "mcp__ccd_session__clear_session",
-  archive: "mcp__ccd_session__archive_session"
+  clear: "mcp__ccd_session_mgmt__clear_session",
+  archive: "mcp__ccd_session_mgmt__archive_session"
 };
 /** The calls a session may report as refused. */
 export const REFUSABLE_CALLS = ["model", "message", "clear"];
@@ -75,6 +76,17 @@ const slug = (text) =>
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
+
+/** Desktop limits of start_session: a title under 60, a name of [a-z0-9-] up to 24. */
+const TITLE_MAX = 59;
+const NAME_MAX = 24;
+
+/** The session name of a worker: `w<n>-<run slug>`, cut to 24 characters. */
+export function sessionName(id, run) {
+  return `${id.toLowerCase()}-${run}`
+    .slice(0, NAME_MAX)
+    .replace(/-+$/, "");
+}
 
 const call = (tool, input, note) => ({
   tool: SESSION_TOOLS[tool],
@@ -194,12 +206,15 @@ export function listWorkers(options) {
       ...call(
         "open",
         {
-          name: `${run} ${id}`,
+          title: `${run} ${id}`.slice(0, TITLE_MAX),
+          name: sessionName(id, run),
           model,
           initiation: "user_asked",
+          use_worktree: true,
+          background: `This session is worker ${id} of the pool of an esp-orchestrate run (${slash(dir)}). The orchestrator session sends it the brief of one unit at a time by message, sets its model per unit, and clears it once the unit is recorded as finished. It works only in its own worktree.`,
           prompt: `You are worker ${id} of the orchestrator run ${slash(dir)}. Take no work yet: reply READY and end your turn. Your work comes later, by message.`
         },
-        "Only on a turn the owner typed. Open it in a worktree of the repository (the app makes it)"
+        "Only on a turn the owner typed. The app opens it in a worktree of its own (use_worktree)"
       ),
       worker: id,
       then: `child started ${id} --session-id <session ID> --worktree <its worktree>`
@@ -348,6 +363,8 @@ export function assignWorker(options, env = process.env) {
   const base = stringOption(options.base) ?? defaultBranchOf(repo) ?? "main";
   const branch = branchOf(unit, dir);
   const held = Boolean(holder);
+  // Another worker's worktree left on the branch would make the switch fail.
+  const detached = freeBranch(state, branch, worker.worktree);
   const attempt = (entry?.attempts ?? 0) + 1;
   const others = Object.entries(state.units).filter(
     ([other, e]) => other !== id && e.status === "running"
@@ -423,6 +440,7 @@ export function assignWorker(options, env = process.env) {
     child,
     calls,
     lost: gone,
+    detached,
     narrowed: narrowed
       ? `The unit asked for ${asked.model}, above or not comparable with the orchestrator's ${top}: the worker got ${model}`
       : null,

@@ -205,6 +205,34 @@ export function ensureWorktree({ repo, path, branch, base }) {
   return { path, branch, from, reused: false };
 }
 
+/**
+ * Free a branch for the worktree `target`: a pool worker's worktree that is
+ * not the target and still has the branch checked out (left there by a
+ * clear, a refused call or a lost worker) is detached when it is clean, so
+ * git lets another worktree take the branch. A dirty one is a clear error.
+ * Returns the IDs of the workers detached.
+ */
+export function freeBranch(state, branch, target) {
+  if (!branch) return [];
+  const detached = [];
+  for (const w of state.pool?.workers ?? []) {
+    if (!w.worktree || !existsSync(w.worktree)) continue;
+    if (target && resolve(w.worktree) === resolve(target)) continue;
+    const on =
+      tryGit(["symbolic-ref", "--short", "-q", "HEAD"], w.worktree)?.trim() ||
+      null;
+    if (on !== branch) continue;
+    const status = tryGit(["status", "--porcelain"], w.worktree);
+    if (status === null || status.trim() !== "")
+      throw new OrchestrateError(
+        `Branch ${branch} is checked out in ${slash(w.worktree)} (worker ${w.id}), which has ${status === null ? "a git status that failed" : "uncommitted files"}: commit or discard them there, then start the unit again`
+      );
+    git(["switch", "--quiet", "--detach"], w.worktree);
+    detached.push(w.id);
+  }
+  return detached;
+}
+
 /** Run the worktree setup of milestone 02 (worktree-setup.mjs) in the worktree. */
 function setupChildWorktree({ worktree, repo, runDir, env }) {
   const res = spawnSync(
@@ -391,12 +419,10 @@ export function startChild(options, env = process.env) {
     );
   const base = stringOption(options.base) ?? defaultBranchOf(repo) ?? "main";
   const { model, effort } = modelOf(unit, config, options);
-  const worktree = ensureWorktree({
-    repo,
-    path: worktreePathOf(config, dir, unit),
-    branch: branchOf(unit, dir),
-    base
-  });
+  const path = worktreePathOf(config, dir, unit);
+  const branch = branchOf(unit, dir);
+  freeBranch(state, branch, path);
+  const worktree = ensureWorktree({ repo, path, branch, base });
   const setup = setupChildWorktree({
     worktree: worktree.path,
     repo,

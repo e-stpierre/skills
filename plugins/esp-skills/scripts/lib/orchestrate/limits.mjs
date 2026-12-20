@@ -28,6 +28,7 @@ import { closeSync, existsSync, fstatSync, openSync, readSync } from "node:fs";
 import { appendDecision, now } from "../../runs.mjs";
 import { runDirOf, stringOption } from "../ship/state.mjs";
 import { findSessionTranscript } from "../transcript.mjs";
+import { childKey, childLabel } from "./claude-cli.mjs";
 import { REPO_KINDS } from "./graph.mjs";
 import { LANDED } from "./next.mjs";
 import {
@@ -292,10 +293,10 @@ export function childLimit(child, env = process.env) {
 export function limitDraft(unit, child, limit) {
   const until = limit.until ? ` --until ${limit.until}` : "";
   return {
-    key: `limit:${unit.id}:${child.id}:${limit.at ?? limit.until ?? "?"}`,
+    key: `limit:${unit.id}:${childKey(child)}:${limit.at ?? limit.until ?? "?"}`,
     type: "usage-limit",
     unit: unit.id,
-    text: `The child ${child.id} stopped on a usage limit${limit.until ? ` that resets at ${limit.until}` : " with no reset time"}. Start nothing. Next: record --unit ${unit.id} --case usage-limit${until}`
+    text: `The child ${childLabel(child)} stopped on a usage limit${limit.until ? ` that resets at ${limit.until}` : " with no reset time"}. Start nothing. Next: record --unit ${unit.id} --case usage-limit${until}`
   };
 }
 

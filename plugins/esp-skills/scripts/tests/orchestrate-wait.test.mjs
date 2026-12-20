@@ -475,6 +475,63 @@ describe("wait", () => {
     );
   });
 
+  test("a retried ship child that ends without reporting is seen through its ship.json", async () => {
+    const second = { ...child("01"), attempt: 2 };
+    setup([unit("01")], { "01": { attempts: 2, child: second } });
+    // The report of attempt 1 is still there.
+    write(join(dir, "reports", "01.json"), {
+      unit: "01",
+      attempt: 1,
+      status: "failed",
+      summary: "Attempt 1 failed",
+      at: iso(clock.t - 60 * MIN)
+    });
+    write(join(dir, "units", "01", "ship.json"), {
+      phases: ["build", "merge"],
+      phase_status: { build: "done", merge: "done" },
+      pr: PR
+    });
+    io.sessions = [];
+    const result = await wait().promise;
+    assert.deepEqual(
+      result.events.map((e) => [e.type, e.unit]),
+      [["report", "01"]]
+    );
+    assert.match(result.events[0].text, /^merged.*\[from ship\.json\]/);
+  });
+
+  test("a Desktop worker on a permission prompt, or gone, is found by its session ID", async () => {
+    const worker = (id, n) => ({
+      launcher: "desktop",
+      worker: `W${n}`,
+      session_id: `S${n}`,
+      attempt: 2,
+      worktree: join(dir, "wt", id),
+      started_at: iso(clock.t - MIN)
+    });
+    setup([unit("01"), unit("02")], {
+      "01": { child: worker("01", 1) },
+      "02": { child: worker("02", 2) }
+    });
+    io.sessions = [
+      { id: "d1", sessionId: "S1", status: "waiting for permission" }
+    ];
+    const result = await wait().promise;
+    assert.deepEqual(
+      result.events.map((e) => [e.type, e.unit]),
+      [
+        ["permission", "01"],
+        ["child-gone", "02"]
+      ]
+    );
+    assert.match(result.events[0].text, /The child of worker W1 waits/);
+    assert.match(result.events[1].text, /The child of worker W2 \(attempt 2\)/);
+    assert.doesNotMatch(
+      result.events.map((e) => e.text).join("\n"),
+      /undefined/
+    );
+  });
+
   test("a child is quiet when neither its transcript nor its run directory changed", async () => {
     setup([unit("01")], { "01": { child: child("01", 50 * MIN) } });
     const shipDir = join(dir, "units", "01");
