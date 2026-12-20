@@ -23,6 +23,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expandHome } from "../../config.mjs";
 import { appendDecision, cmdUpdate } from "../../runs.mjs";
+import { removeCommand } from "../../worktree-setup.mjs";
 import {
   configOf,
   git,
@@ -318,6 +319,16 @@ const clip = (text, max = 500) =>
   text.length > max ? `${text.slice(0, max - 3)}...` : text;
 
 /**
+ * The same for an error with command output: its first line (what failed) and
+ * its end (the cause).
+ */
+function clipError(text, max = 500) {
+  if (text.length <= max) return text;
+  const head = clip(text.split(/\r?\n/, 1)[0], max / 2);
+  return `${head}\n...${text.slice(head.length + 4 - max)}`;
+}
+
+/**
  * Set up the task worktree (worktree-setup.mjs, with the frozen config of the
  * run) and record a small result in ship.json (`workspace.setup`). The branch
  * and the worktree are recorded before this runs, so a failure leaves them in
@@ -356,7 +367,8 @@ function setupTaskWorktree(dir, state, env) {
     : {
         status: "failed",
         step: out?.error?.step ?? null,
-        error: clip(
+        log: out?.error?.log ?? null,
+        error: clipError(
           out?.error?.message ??
             (res.error?.message ||
               res.stderr.trim() ||
@@ -372,7 +384,12 @@ function setupTaskWorktree(dir, state, env) {
   );
   if (!ok)
     throw new ShipError(
-      `Worktree setup failed${record.step ? ` at ${record.step}` : ""}: ${record.error}. The worktree ${state.worktree} is kept: fix the cause and run the branch phase again to continue the setup`,
+      [
+        `Worktree setup failed${record.step ? ` at ${record.step}` : ""}: ${record.error}`,
+        ...(record.log ? [`Full output: ${record.log}`] : []),
+        `The worktree ${state.worktree} is kept: fix the cause and run the branch phase again to continue the setup. The run reads worktrees.setup from its frozen config, so correct a wrong command or path in ${state.config_snapshot ?? "config.snapshot.json of the run"} (and in the project configuration, for later runs)`,
+        `To drop the worktree instead: ${removeCommand(state.worktree, state.repo_dir)}`
+      ].join("\n"),
       1
     );
   return record;

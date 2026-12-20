@@ -445,6 +445,32 @@ describe("worktree setup", () => {
     );
   });
 
+  test("the error keeps the end of the output, and names the files", () => {
+    const file = join(tmp, "long.cjs");
+    writeFileSync(
+      file,
+      `for (let i = 0; i < 300; i++) console.log("progress line " + i);
+console.log("THE REAL ERROR");
+process.exit(3);`
+    );
+    withAssets({ link: ["assets"], run: [`node "${file}"`] });
+    init("--worktree");
+    const failed = ship("workspace", "--branch", "feature/oauth");
+    assert.equal(failed.code, 1);
+    const { error, log } = state().workspace.setup;
+    assert.ok(error.length <= 500);
+    for (const text of [failed.stderr, error]) {
+      assert.match(text, /long\.cjs"` failed \(exit code 3\)/);
+      assert.match(text, /THE REAL ERROR/);
+      assert.ok(!text.includes("progress line 98\n"));
+    }
+    assert.match(readFileSync(log, "utf8"), /progress line 98\r?\n/);
+    assert.ok(failed.stderr.includes(log));
+    // The setup reads the frozen config, and git alone must not remove it.
+    assert.ok(failed.stderr.includes(state().config_snapshot));
+    assert.match(failed.stderr, /worktree-setup\.mjs" --remove/);
+  });
+
   test("a repository without a setup behaves as before", () => {
     init("--worktree");
     const out = workspace("--branch", "feature/oauth");

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import {
   existsSync,
   lstatSync,
@@ -8,6 +9,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -450,6 +452,35 @@ child.unref();`
 describe("removeWorktree", () => {
   const remove = (extra = {}) =>
     removeWorktree({ worktree, projectDir: repo, ...extra });
+  const LOCKED = /^esp-skills worktree setup: /;
+
+  /** The reason of the lock of the worktree, or null when it has none. */
+  const lockText = () => {
+    const file = join(repo, ".git", "worktrees", "task", "locked");
+    return existsSync(file) ? readFileSync(file, "utf8").trim() : null;
+  };
+
+  /**
+   * A command that links as a package install does: node_modules/@x/lib leads
+   * to a folder outside the worktree, node_modules/inner to one inside.
+   */
+  const linkingCommand = () => {
+    const exclude = join(repo, ".git", "info", "exclude");
+    mkdirSync(dirname(exclude), { recursive: true });
+    writeFileSync(exclude, "node_modules\n");
+    const outside = join(tmp, "outside", "lib");
+    write(tmp, "outside/lib/src/i.js");
+    const run = nodeCommand(
+      "links.cjs",
+      `const { mkdirSync, symlinkSync } = require("node:fs");
+const { resolve } = require("node:path");
+mkdirSync("node_modules/@x", { recursive: true });
+mkdirSync("node_modules/.store/dep", { recursive: true });
+symlinkSync(${JSON.stringify(outside)}, "node_modules/@x/lib", "junction");
+symlinkSync(resolve("node_modules/.store/dep"), "node_modules/inner", "junction");`
+    );
+    return { outside, run };
+  };
 
   test("unlinks first: the shared files stay in the main checkout", () => {
     write(repo, "assets/a.bin");
@@ -516,4 +547,215 @@ describe("removeWorktree", () => {
     assert.equal(existsSync(worktree), false);
     assert.equal(read(repo, "assets/a.bin"), "assets/a.bin\n");
   });
+
+  test("links made by a command are unlinked, and what they lead to stays", () => {
+    const { outside, run } = linkingCommand();
+    write(repo, "assets/a.bin");
+    configure({ link: ["assets"], run: [run] });
+    setUp();
+    assert.equal(
+      read(worktree, "node_modules/@x/lib/src/i.js"),
+      "outside/lib/src/i.js\n"
+    );
+
+    const result = remove();
+    assert.equal(result.ok, true, result.error);
+    // git for Windows also fails on node_modules/inner, once it has deleted
+    // the folder that link leads to. Elsewhere git removes a link as a link.
+    assert.deepEqual(
+      result.unlinked.sort(),
+      WINDOWS
+        ? ["assets", "node_modules/@x/lib", "node_modules/inner"]
+        : ["assets"]
+    );
+    assert.equal(existsSync(worktree), false);
+    assert.equal(read(outside, "src/i.js"), "outside/lib/src/i.js\n");
+    assert.equal(read(repo, "assets/a.bin"), "assets/a.bin\n");
+  });
+
+  test("a kept worktree gets every link back, the ones of commands too", () => {
+    const { outside, run } = linkingCommand();
+    configure({ run: [run] });
+    setUp();
+    write(worktree, "wip.txt");
+    const result = remove();
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.unlinked, []);
+    assert.ok(
+      lstatSync(join(worktree, "node_modules/@x/lib")).isSymbolicLink()
+    );
+    assert.equal(
+      read(worktree, "node_modules/@x/lib/src/i.js"),
+      "outside/lib/src/i.js\n"
+    );
+    assert.equal(remove({ force: true }).ok, true);
+    assert.equal(read(outside, "src/i.js"), "outside/lib/src/i.js\n");
+  });
+
+  test("a tracked folder replaced by a link keeps the worktree", () => {
+    write(repo, "docs/guide.md");
+    gitIn(repo, "add", "docs");
+    gitIn(repo, "commit", "-qm", "docs");
+    gitIn(worktree, "merge", "-q", "--ff-only", "main");
+    const outside = join(tmp, "outside");
+    write(outside, "guide.md", read(worktree, "docs/guide.md"));
+    rmSync(join(worktree, "docs"), { recursive: true });
+    symlinkSync(outside, join(worktree, "docs"), "junction");
+
+    assert.equal(remove().ok, false);
+    assert.ok(lstatSync(join(worktree, "docs")).isSymbolicLink());
+    assert.equal(remove({ force: true }).ok, true);
+    assert.equal(read(outside, "guide.md"), "docs/guide.md\n");
+  });
+
+  test(
+    "a folder that cannot be read stops the removal before git",
+    { skip: !WINDOWS },
+    () => {
+      const { outside, run } = linkingCommand();
+      write(repo, "assets/a.bin");
+      configure({ link: ["assets"], run: [run] });
+      setUp();
+      write(worktree, "node_modules/closed/x.js");
+      const closed = join(worktree, "node_modules", "closed");
+      const acl = (...args) =>
+        assert.equal(spawnSync("icacls", [closed, ...args]).status, 0);
+      acl("/deny", "*S-1-1-0:(RD)");
+      let result;
+      try {
+        result = remove({ force: true });
+      } finally {
+        acl("/remove:d", "*S-1-1-0");
+      }
+      assert.equal(result.ok, false);
+      assert.match(result.error, /^Could not unlink .*closed/);
+      assert.deepEqual(result.unlinked, []);
+      assert.equal(read(worktree, "README.md"), "README.md\n");
+      assert.equal(read(worktree, "assets/a.bin"), "assets/a.bin\n");
+      assert.match(lockText(), LOCKED);
+      assert.equal(remove({ force: true }).ok, true);
+      assert.equal(read(outside, "src/i.js"), "outside/lib/src/i.js\n");
+    }
+  );
+
+  test("git alone cannot remove a worktree with links", () => {
+    write(repo, "assets/a.bin");
+    configure({ link: ["assets"] });
+    setUp();
+    for (const force of [[], ["--force"]]) {
+      const r = spawnSync("git", ["worktree", "remove", ...force, worktree], {
+        cwd: repo,
+        encoding: "utf8"
+      });
+      assert.notEqual(r.status, 0);
+      assert.match(r.stderr, /worktree-setup\.mjs" --remove --worktree/);
+    }
+    assert.equal(read(repo, "assets/a.bin"), "assets/a.bin\n");
+    assert.equal(read(worktree, "assets/a.bin"), "assets/a.bin\n");
+
+    // A kept worktree is locked again, with the same reason.
+    const reason = lockText();
+    write(worktree, "wip.txt");
+    assert.equal(remove().ok, false);
+    assert.equal(lockText(), reason);
+    assert.equal(remove({ force: true }).ok, true);
+  });
+
+  test("the lock is there before the first link, and only for links", () => {
+    configure({ link: ["assets"], run: [countCommand()] });
+    setUp();
+    assert.equal(lockText(), null);
+
+    // The link cannot be created: its parent is a file. The lock came first.
+    write(repo, "data/sub/a.bin");
+    write(worktree, "data", "a file\n");
+    configure({ link: ["data/sub"] });
+    setUpFails();
+    assert.match(lockText(), LOCKED);
+
+    rmSync(join(worktree, "data"));
+    assert.deepEqual(setUp().linked, ["data/sub"]);
+    const reason = lockText();
+    write(repo, "assets/a.bin");
+    configure({ link: ["data/sub", "assets"] });
+    const again = setUp();
+    assert.deepEqual(again.linked, ["assets"]);
+    assert.deepEqual(again.warnings, []);
+    assert.equal(lockText(), reason);
+    assert.equal(remove().ok, true);
+  });
+
+  test("a lock of the user stays, and blocks the removal", () => {
+    write(repo, "assets/a.bin");
+    configure({ link: ["assets"] });
+    gitIn(repo, "worktree", "lock", "--reason", "mine", worktree);
+    assert.match(setUp().warnings[0], /already locked.*mine/);
+    for (const force of [false, true]) {
+      const result = remove({ force });
+      assert.equal(result.ok, false);
+      assert.deepEqual(result.unlinked, []);
+      assert.match(result.error, /locked.*mine/);
+      assert.equal(lockText(), "mine");
+      assert.equal(read(worktree, "assets/a.bin"), "assets/a.bin\n");
+    }
+    gitIn(repo, "worktree", "unlock", worktree);
+    assert.equal(remove().ok, true);
+    assert.equal(read(repo, "assets/a.bin"), "assets/a.bin\n");
+  });
+
+  test("a locked worktree whose folder is gone is removed from git", () => {
+    write(repo, "assets/a.bin");
+    configure({ link: ["assets"] });
+    setUp();
+    rmSync(worktree, { recursive: true });
+    gitIn(repo, "worktree", "prune");
+    assert.match(gitIn(repo, "worktree", "list"), /task/);
+    assert.deepEqual(remove(), { ok: true, unlinked: [], error: null });
+    assert.doesNotMatch(gitIn(repo, "worktree", "list"), /task/);
+    assert.equal(read(repo, "assets/a.bin"), "assets/a.bin\n");
+  });
+
+  test("a folder that is not a linked worktree is not touched", () => {
+    write(repo, "assets/a.bin");
+    const plain = join(repo, "plain");
+    mkdirSync(plain);
+    symlinkSync(join(repo, "assets"), join(plain, "link"), "junction");
+    for (const path of [repo, plain]) {
+      const result = remove({ worktree: path, force: true });
+      assert.equal(result.ok, false);
+      assert.deepEqual(result.unlinked, []);
+    }
+    assert.ok(lstatSync(join(plain, "link")).isSymbolicLink());
+  });
+
+  test(
+    "a removal that git leaves half done does not link again",
+    { skip: !WINDOWS },
+    async () => {
+      write(repo, "assets/a.bin");
+      configure({ link: ["assets"] });
+      setUp();
+      const child = spawn(
+        process.execPath,
+        ["-e", "console.log(1); setInterval(() => {}, 1000)"],
+        { cwd: worktree, stdio: ["ignore", "pipe", "ignore"] }
+      );
+      const exited = once(child, "exit");
+      let result;
+      try {
+        await once(child.stdout, "data");
+        result = remove();
+      } finally {
+        child.kill();
+        await exited;
+      }
+      assert.equal(result.ok, false);
+      assert.equal(result.leftover, true);
+      assert.deepEqual(result.unlinked, ["assets"]);
+      assert.match(result.error, /no longer a worktree.*can be deleted/s);
+      assert.equal(existsSync(join(worktree, "assets")), false);
+      assert.doesNotMatch(gitIn(repo, "worktree", "list"), /task/);
+      assert.equal(read(repo, "assets/a.bin"), "assets/a.bin\n");
+    }
+  );
 });

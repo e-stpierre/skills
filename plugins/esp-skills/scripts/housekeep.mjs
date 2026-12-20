@@ -486,8 +486,9 @@ Steps:
   1. A dirty checkout returns status skipped (reason dirty) and changes nothing
   2. git fetch origin <base>, switch to <base>, fast-forward to origin/<base>
      (a base with local commits is reported, not forced)
-  3. Each --worktree: removed after its setup links are unlinked, with git worktree remove (no --force), only for a linked
-     worktree of this repository under worktrees.root
+  3. Each --worktree: its links are unlinked and the lock of its setup is
+     dropped, then git worktree remove (no --force), only for a linked worktree
+     of this repository under worktrees.root. A lock of yours keeps it
   4. --branch with --pr: git branch -D, only when gh pr view reports the pull
      request MERGED with that head, the local tip is in the pull request, and
      the branch is not checked out elsewhere
