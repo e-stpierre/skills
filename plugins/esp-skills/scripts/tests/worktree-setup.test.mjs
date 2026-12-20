@@ -608,6 +608,41 @@ symlinkSync(resolve("node_modules/.store/dep"), "node_modules/inner", "junction"
     assert.equal(read(outside, "guide.md"), "docs/guide.md\n");
   });
 
+  for (const flag of ["--skip-worktree", "--assume-unchanged"])
+    test(
+      `a junction in place of a tracked link is unlinked (${flag})`,
+      { skip: !WINDOWS },
+      () => {
+        // Without symbolic links, git checks a tracked one out as a text file.
+        gitIn(repo, "config", "core.symlinks", "false");
+        write(tmp, "target.txt", "../../outside");
+        const blob = gitIn(repo, "hash-object", "-w", join(tmp, "target.txt"));
+        const entry = `120000,${blob},shared`;
+        gitIn(repo, "update-index", "--add", "--cacheinfo", entry);
+        gitIn(repo, "commit", "-qm", "link");
+        gitIn(worktree, "merge", "-q", "--ff-only", "main");
+        const outside = join(tmp, "outside");
+        write(outside, "a.txt");
+        rmSync(join(worktree, "shared"));
+        symlinkSync(outside, join(worktree, "shared"), "junction");
+
+        // git sees the change, and keeps the worktree.
+        assert.equal(remove().ok, false);
+        assert.equal(read(worktree, "shared/a.txt"), "a.txt\n");
+
+        gitIn(worktree, "update-index", flag, "shared");
+        assert.equal(gitIn(worktree, "status", "--porcelain"), "");
+        const result = remove();
+        assert.equal(read(outside, "a.txt"), "a.txt\n");
+        assert.deepEqual(result, {
+          ok: true,
+          unlinked: ["shared"],
+          error: null
+        });
+        assert.equal(existsSync(worktree), false);
+      }
+    );
+
   test(
     "a folder that cannot be read stops the removal before git",
     { skip: !WINDOWS },
@@ -661,8 +696,8 @@ symlinkSync(resolve("node_modules/.store/dep"), "node_modules/inner", "junction"
     assert.equal(remove({ force: true }).ok, true);
   });
 
-  test("the lock is there before the first link, and only for links", () => {
-    configure({ link: ["assets"], run: [countCommand()] });
+  test("the lock is there before the first link, and not without one", () => {
+    configure({ link: ["assets"], run: [] });
     setUp();
     assert.equal(lockText(), null);
 
@@ -683,6 +718,50 @@ symlinkSync(resolve("node_modules/.store/dep"), "node_modules/inner", "junction"
     assert.deepEqual(again.warnings, []);
     assert.equal(lockText(), reason);
     assert.equal(remove().ok, true);
+  });
+
+  test("on Windows, the lock is there before the first command too", () => {
+    const { outside, run } = linkingCommand();
+    const lockFile = join(repo, ".git", "worktrees", "task", "locked");
+    const check = nodeCommand(
+      "check.cjs",
+      `require("node:fs").writeFileSync("seen.log",
+  String(require("node:fs").existsSync(${JSON.stringify(lockFile)})));`
+    );
+    configure({ run: [check, run] });
+    assert.deepEqual(setUp().warnings, []);
+    assert.equal(read(worktree, "seen.log"), String(WINDOWS));
+    if (WINDOWS) {
+      const git = () =>
+        spawnSync("git", ["worktree", "remove", worktree], {
+          cwd: repo,
+          encoding: "utf8"
+        });
+      assert.notEqual(git().status, 0);
+      // Commands that ran before are skipped, but their links are still there.
+      gitIn(repo, "worktree", "unlock", worktree);
+      setUp();
+      assert.match(lockText(), LOCKED);
+      assert.match(git().stderr, /worktree-setup\.mjs" --remove --worktree/);
+    } else assert.equal(lockText(), null);
+    assert.equal(read(outside, "src/i.js"), "outside/lib/src/i.js\n");
+    assert.equal(remove().ok, true);
+    assert.equal(existsSync(worktree), false);
+    assert.equal(read(outside, "src/i.js"), "outside/lib/src/i.js\n");
+  });
+
+  test("a setup that runs again puts a missing lock back", () => {
+    write(repo, "assets/a.bin");
+    configure({ link: ["assets"] });
+    setUp();
+    const reason = lockText();
+    gitIn(repo, "worktree", "unlock", worktree);
+    const again = setUp();
+    assert.deepEqual(again.linked, []);
+    assert.deepEqual(again.warnings, []);
+    assert.equal(lockText(), reason);
+    assert.equal(remove().ok, true);
+    assert.equal(read(repo, "assets/a.bin"), "assets/a.bin\n");
   });
 
   test("a lock of the user stays, and blocks the removal", () => {

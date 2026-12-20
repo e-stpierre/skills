@@ -23,8 +23,9 @@
 // The main checkout already ignores it, so nothing changes there.
 //
 // On Windows, `git worktree remove` enters a junction and deletes the shared
-// files. A worktree is locked before its first link is created, so git refuses
-// to remove or prune it, and removeWorktree (--remove) is the way to do it.
+// files. A worktree is locked before its first link is created, and on Windows
+// before its first command, which may create links too. git then refuses to
+// remove or prune it, and removeWorktree (--remove) is the way to do it.
 
 import { spawn, spawnSync } from "node:child_process";
 import {
@@ -326,6 +327,27 @@ function planLinks(ctx) {
   return links;
 }
 
+/**
+ * Lock the worktree when it has or gets a link of the setup. On Windows, its
+ * commands count too: an install can make a junction, which git enters.
+ */
+function ensureLocked(ctx, linking) {
+  const { state, setup } = ctx;
+  const runs = (setup.run ?? []).length > 0 || state.commands.length > 0;
+  if (!linking && state.links.length === 0 && !(WINDOWS && runs)) return;
+  const lock = lockOf(ctx.gitDir);
+  if (lock === null)
+    lockWorktree(
+      ctx.projectDir,
+      ctx.worktree,
+      lockReason(ctx.worktree, ctx.projectDir)
+    );
+  else if (!lock.startsWith(LOCK_PREFIX))
+    ctx.result.warnings.push(
+      `the worktree is already locked${lock ? ` (${lock})` : ""}: once unlocked, remove it only with worktree-setup.mjs --remove`
+    );
+}
+
 /** Create the links the worktree does not have, after locking it. */
 function linkPaths(ctx, links) {
   const wanted = links.filter(({ path }) => {
@@ -341,19 +363,7 @@ function linkPaths(ctx, links) {
     ctx,
     wanted.map((l) => l.path)
   );
-  if (wanted.length > 0) {
-    const lock = lockOf(ctx.gitDir);
-    if (lock === null)
-      lockWorktree(
-        ctx.projectDir,
-        ctx.worktree,
-        lockReason(ctx.worktree, ctx.projectDir)
-      );
-    else if (!lock.startsWith(LOCK_PREFIX))
-      ctx.result.warnings.push(
-        `the worktree is already locked${lock ? ` (${lock})` : ""}: once unlocked, remove it only with worktree-setup.mjs --remove`
-      );
-  }
+  ensureLocked(ctx, wanted.length > 0);
   for (const { path, folder } of wanted) {
     const target = join(ctx.worktree, path);
     const source = join(ctx.projectDir, path);
@@ -577,11 +587,14 @@ export async function setupWorktree(
 // Removal
 // ---------------------------------------------------------------------------
 
-/** The tracked symbolic links of a worktree. */
+/**
+ * The tracked symbolic links of a worktree, without the ones whose changes git
+ * hides: tag `S` (--skip-worktree) or a lowercase one (--assume-unchanged).
+ */
 function trackedLinks(root) {
   return new Set(
-    splitNul(git(root, ["ls-files", "-s", "-z"]))
-      .filter((line) => line.startsWith("120000 "))
+    splitNul(git(root, ["ls-files", "-s", "-v", "-z"]))
+      .filter((line) => /^[A-RT-Z] 120000 /.test(line))
       .map((line) => line.slice(line.indexOf("\t") + 1))
   );
 }
@@ -623,8 +636,9 @@ function findLinks(root) {
  * recorded and, on Windows, every other one: git enters a junction there. It
  * then deletes what a junction to the outside leads to, and fails halfway on
  * one to a folder of the worktree that it already deleted. A tracked link is
- * left to git, which would see its absence as a change; with `force` that does
- * not matter, and a junction may have replaced it.
+ * left to git, which would see its absence as a change. With `force`, or when
+ * git hides its changes, that does not matter, and a junction may have replaced
+ * it.
  */
 function linksToRemove(root, gitDir, force) {
   const paths = new Set();
@@ -779,9 +793,10 @@ const USAGE = `Usage: worktree-setup.mjs --worktree <path> --project-dir <repo> 
 Prepares a linked worktree from the main checkout of its repository: copies the
 ignored files that ${INCLUDE_FILE} matches, links the paths of
 worktrees.setup.link, then runs the commands of worktrees.setup.run inside the
-worktree. A worktree with links is locked (git worktree lock): git alone could
-delete the linked files, so remove it with --remove. What the worktree already
-has is kept, and a command that succeeded does not run again.
+worktree. A worktree with links is locked (git worktree lock), and on Windows
+also one with commands, which may make links: git alone could delete the linked
+files, so remove it with --remove. What the worktree already has is kept, and a
+command that succeeded does not run again.
 
 Options:
   --worktree <path>       Linked worktree to prepare (required)
