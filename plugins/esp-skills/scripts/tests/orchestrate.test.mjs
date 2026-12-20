@@ -308,7 +308,32 @@ describe("init", () => {
     assert.equal(s.settings.write_back, false);
   });
 
+  test("autonomy, launcher and only hold for the run, and stay unset without them", () => {
+    userConfig({ orchestrate: { autonomy: "ask-all", launcher: "desktop" } });
+    const s = init(
+      "--autonomy",
+      "full-auto",
+      "--launcher",
+      "background",
+      "--only",
+      "03-05, 07"
+    );
+    assert.equal(s.settings.autonomy, "full-auto");
+    assert.equal(s.settings.launcher, "background");
+    assert.equal(s.settings.only, "03-05,07");
+    assert.deepEqual(checkState(s), []);
+  });
+
+  test("a run with no autonomy, launcher or only keeps the config ones", () => {
+    const s = init();
+    for (const key of ["autonomy", "launcher", "only"])
+      assert.equal(key in s.settings, false, key);
+  });
+
   for (const [args, message] of [
+    [["--request", "x", "--autonomy", "yolo"], /--autonomy must be one of/],
+    [["--request", "x", "--launcher", "tmux"], /--launcher must be one of/],
+    [["--request", "x", "--only", "03--05"], /--only takes unit IDs/],
     [[], /init needs --request/],
     [["--request", "x", "--unit-mode", "remote"], /--unit-mode must be one of/],
     [["--request", "x", "--interactive", "some"], /--interactive must be one/],

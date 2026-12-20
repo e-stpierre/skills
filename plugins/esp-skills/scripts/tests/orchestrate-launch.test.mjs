@@ -817,6 +817,15 @@ describe("desktop worker pool", () => {
       ).launcher,
       "background"
     );
+    // The launcher of the run (init --launcher) sits between the two.
+    assert.deepEqual(
+      launcherOf({ orchestrate: { launcher: "desktop" } }, {}, "background"),
+      { launcher: "background", why: "the launcher of the run" }
+    );
+    assert.equal(
+      launcherOf({}, { launcher: "desktop" }, "background").launcher,
+      "desktop"
+    );
     assert.throws(
       () => launcherOf({}, { launcher: "tmux" }),
       (err) => err.exitCode === 2

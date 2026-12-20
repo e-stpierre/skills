@@ -467,7 +467,7 @@ export function startChild(options, env = process.env) {
     alone: others.length === 0,
     resume,
     pr: openPrOf(unit, entry, resume),
-    autonomy: config.orchestrate?.autonomy
+    autonomy: state.settings.autonomy ?? config.orchestrate?.autonomy
   });
   const name =
     stringOption(options.name) ??

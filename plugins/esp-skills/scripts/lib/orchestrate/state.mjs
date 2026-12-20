@@ -53,6 +53,16 @@ export const UNIT_STATUSES = [
 ];
 /** Upper bound of max_parallel (the orchestrate.max_parallel schema). */
 export const MAX_PARALLEL_LIMIT = 4;
+/** The levels of orchestrate.autonomy, and of init --autonomy. */
+export const AUTONOMY_LEVELS = ["ask-all", "ask-important", "full-auto"];
+/** The values of orchestrate.launcher, and of init and child start --launcher. */
+export const LAUNCHERS = ["auto", "desktop", "background"];
+/**
+ * init --only: unit IDs and ranges of IDs, comma-separated (`03-05`, `02,04`).
+ * An ID holds no `-`, so a range is two IDs around one.
+ */
+const ONLY_PATTERN =
+  /^[A-Za-z0-9_.]+(?:-[A-Za-z0-9_.]+)?(?:,[A-Za-z0-9_.]+(?:-[A-Za-z0-9_.]+)?)*$/;
 
 export { INTERACTIVE_MODES, MERGE_POLICIES };
 
@@ -126,6 +136,19 @@ export function checkState(state) {
     )
       errors.push(
         "settings.wait: expected { timeout_minutes, interval_seconds } integers >= 1"
+      );
+    if (s.autonomy !== undefined && !AUTONOMY_LEVELS.includes(s.autonomy))
+      errors.push(
+        `settings.autonomy: expected one of ${AUTONOMY_LEVELS.join(", ")}`
+      );
+    if (s.launcher !== undefined && !LAUNCHERS.includes(s.launcher))
+      errors.push(`settings.launcher: expected one of ${LAUNCHERS.join(", ")}`);
+    if (
+      s.only !== undefined &&
+      !(typeof s.only === "string" && ONLY_PATTERN.test(s.only))
+    )
+      errors.push(
+        "settings.only: expected unit IDs or ranges, comma-separated (03-05,07)"
       );
   }
   if (!isObject(state?.units)) errors.push("units: expected an object");
@@ -260,8 +283,23 @@ function initOptions(options) {
     maxRounds:
       options["max-rounds"] === undefined
         ? null
-        : positiveInt(options["max-rounds"], "max-rounds")
+        : positiveInt(options["max-rounds"], "max-rounds"),
+    autonomy: choiceOf(options.autonomy, AUTONOMY_LEVELS, "autonomy"),
+    launcher: choiceOf(options.launcher, LAUNCHERS, "launcher"),
+    only: onlyOf(options.only)
   };
+}
+
+/** The --only of init, checked, or null. */
+function onlyOf(value) {
+  const given = stringOption(value)?.replace(/\s+/g, "");
+  if (!given) return null;
+  if (!ONLY_PATTERN.test(given))
+    throw new OrchestrateError(
+      `--only takes unit IDs or ranges, comma-separated (03-05,07), got ${value}`,
+      2
+    );
+  return given;
 }
 
 /**
@@ -308,7 +346,11 @@ export function cmdInit(options, env = process.env) {
       wait: {
         timeout_minutes: orch.wait?.timeout_minutes ?? 60,
         interval_seconds: orch.wait?.interval_seconds ?? 30
-      }
+      },
+      // Set for this run only: without them, the config snapshot decides.
+      ...(opts.autonomy ? { autonomy: opts.autonomy } : {}),
+      ...(opts.launcher ? { launcher: opts.launcher } : {}),
+      ...(opts.only ? { only: opts.only } : {})
     },
     phase: "intake",
     approved: false,

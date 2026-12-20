@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { poolOf, scheduleOf } from "../lib/orchestrate/schedule.mjs";
+import { poolOf, scheduleOf, scopeOf } from "../lib/orchestrate/schedule.mjs";
 
 const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -315,6 +315,54 @@ describe("schedule", () => {
     assert.deepEqual(starts(out), []);
     const opened = new Set(["taste"]);
     assert.deepEqual(starts(schedule(units, statuses, { opened })), ["d"]);
+  });
+});
+
+describe("only", () => {
+  const units = () => [
+    ship("01"),
+    ship("02"),
+    ship("03"),
+    ship("04"),
+    ship("05"),
+    other("fix-1", "fix", { files: ["src/fix.js"] })
+  ];
+  const scheduleOnly = (only, statuses = {}) =>
+    scheduleOf(
+      {
+        settings: { max_parallel: 4, only },
+        units: Object.fromEntries(
+          units().map((u) => [u.id, { status: statuses[u.id] ?? "pending" }])
+        )
+      },
+      { units: units() }
+    );
+
+  test("ranges and IDs in checklist order, loosely named, keep the fixes", () => {
+    const graph = { units: units() };
+    assert.equal(scopeOf(graph, null), null);
+    assert.deepEqual([...scopeOf(graph, "M2-3,5")].sort(), [
+      "02",
+      "03",
+      "05",
+      "fix-1"
+    ]);
+    assert.deepEqual([...scopeOf(graph, "04-02")].sort(), [
+      "02",
+      "03",
+      "04",
+      "fix-1"
+    ]);
+    assert.deepEqual([...scopeOf(graph, "09")], ["fix-1"]);
+  });
+
+  test("units outside never start, and a running one still counts", () => {
+    const out = scheduleOnly("02-03");
+    assert.deepEqual(starts(out), ["fix-1", "02", "03"]);
+    assert.deepEqual(out.outside, ["01", "04", "05"]);
+    const busy = scheduleOnly("02", { "04": "running", "01": "merged" });
+    assert.deepEqual(busy.running, ["04"]);
+    assert.deepEqual(busy.outside, ["03", "05"]);
   });
 });
 

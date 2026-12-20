@@ -72,7 +72,8 @@ Commands:
   init                 Create orchestrate.json (--request <text> --project-dir <path>) and freeze
                        the config to config.snapshot.json, the snapshot every unit's esp-ship
                        --parent-run starts from. Settings come from the options, else the
-                       orchestrate config section. A second call prints the state
+                       orchestrate config section; --autonomy, --launcher and --only hold
+                       for this run only, and brief prints them. A second call prints the state
   show                 Print orchestrate.json with the recorded graph (null before intake)
   intake               Validate a task graph (--graph <file>): unique IDs, kinds, depends_on
                        targets, cycles, owner/name repositories, the fields of each kind and
@@ -98,8 +99,8 @@ Commands:
                        (an ask-and-wait item of the queue blocks it), files (a shared file, or
                        a missing **Files** list), resource, sequential, limit (max_parallel
                        children) or usage-limit. A waiting unit names what it needs. gates:
-                       closed, waiting for the owner
-  pool                 The workers a graph needs: min(max_parallel, peak) + pool_spare, where
+                       closed, waiting for the owner. outside: the units --only leaves out
+  pool                The workers a graph needs: min(max_parallel, peak) + pool_spare, where
                        the peak is the most ship units that may run together. Prints the units
                        behind the peak, why it is below max_parallel (reason), the units a
                        missing **Files** list keeps from overlapping (missing_files) and the
@@ -258,6 +259,11 @@ Options:
                             (default: fix-review.max_rounds)
   --no-housekeeping         init: skip the git housekeeping after each merge
   --no-write-back           init: skip the write-back unit
+  --autonomy <level>        init: ask-all, ask-important or full-auto, for this run
+                            (default: orchestrate.autonomy)
+  --only <ids>              init: the units of this run, as IDs and ranges in checklist order,
+                            comma-separated (03-05,07). The others never start, and the run
+                            ends when these are terminal. Fix and investigate units are kept
   --graph <file>            intake: the task graph (JSON)
   --epic <index>            The index of an epic (markdown), in place of --graph (intake) or of
                             --run-dir (pool);
@@ -311,7 +317,8 @@ Options:
   --by <who>                queue resolve, queue defer: owner, orchestrator or a unit ID
                             (queue defer default: orchestrator); unit retry: owner, required for
                             a unit that used up its recoveries
-  --launcher <launcher>     child start: auto, desktop or background (default: orchestrate.launcher)
+  --launcher <launcher>     init: the launcher of the run; child start: auto, desktop or
+                            background (default: the run's, else orchestrate.launcher)
   --session-tools           child start: the session has the Desktop session tools (auto -> desktop)
   --permission-mode <mode>  child start, refused: the permission mode of the orchestrator session
   --orchestrator-model <m>  child start, workers: the model of the orchestrator, the
@@ -357,6 +364,7 @@ const KNOWN_OPTIONS = new Set([
   "action",
   "answer",
   "attempt",
+  "autonomy",
   "branch",
   "brief",
   "by",
@@ -378,6 +386,7 @@ const KNOWN_OPTIONS = new Set([
   "merge-policy",
   "mode",
   "needs",
+  "only",
   "option",
   "pr",
   "project-dir",

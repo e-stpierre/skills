@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
@@ -146,6 +152,35 @@ describe("brief", () => {
     assert.match(text, /max_parallel 3, pool_spare 2, max_recoveries 2/);
     assert.match(text, /usage limit until 2026-03-02T12:00:00.000Z/);
     assert.match(text, /M01: usage-limit/);
+  });
+
+  test("the run settings are printed, and units outside --only end the run", () => {
+    setup(
+      [ship(1), ship(2), ship(3)],
+      {
+        M01: { status: "merged", pr: "https://x/pr/1" },
+        M02: { status: "merged", pr: "https://x/pr/2" },
+        M03: { status: "pending" }
+      },
+      {}
+    );
+    const settings = (extra) => {
+      const path = join(dir, "orchestrate.json");
+      const s = JSON.parse(readFileSync(path, "utf8"));
+      Object.assign(s.settings, extra);
+      writeFileSync(path, JSON.stringify(s));
+    };
+    settings({ autonomy: "full-auto", launcher: "background", only: "1-2" });
+    const text = brief();
+    assert.match(text, /autonomy full-auto/);
+    assert.match(text, /launcher background, only 1-2/);
+    assert.match(text, /outcome: every unit is terminal/);
+    const out = outcome();
+    assert.equal(out.status, "merged");
+    assert.match(
+      out.not_landed.find((u) => u.id === "M03").why,
+      /outside --only 1-2/
+    );
   });
 
   test("handled events are left out, and a run with no graph asks for intake", () => {

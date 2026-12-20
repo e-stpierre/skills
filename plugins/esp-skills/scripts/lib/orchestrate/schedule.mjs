@@ -31,6 +31,42 @@ import {
 const unique = (list) => [...new Set(list)];
 
 // ---------------------------------------------------------------------------
+// Scope (init --only)
+// ---------------------------------------------------------------------------
+
+/** An ID compared loosely: `M3`, `3` and `03` are the same milestone. */
+const looseId = (id) =>
+  String(id)
+    .toLowerCase()
+    .replace(/^m(?=\d)/, "")
+    .replace(/^0+(?=\d)/, "");
+
+/**
+ * The units of the graph that `only` (init --only: IDs and ranges of IDs in
+ * checklist order, comma-separated) keeps, or null when the run has no
+ * --only. The fix and investigate units the session adds are always kept. A
+ * bound that names no unit keeps nothing.
+ */
+export function scopeOf(graph, only) {
+  if (!only) return null;
+  const units = graph.units;
+  const indexOf = (id) => units.findIndex((u) => looseId(u.id) === looseId(id));
+  const kept = new Set(units.filter(isRepair).map((u) => u.id));
+  for (const part of only.split(",")) {
+    const [from, to = from] = part.split("-");
+    const a = indexOf(from);
+    const b = indexOf(to);
+    if (a === -1 || b === -1) continue;
+    for (let i = Math.min(a, b); i <= Math.max(a, b); i++)
+      kept.add(units[i].id);
+  }
+  return kept;
+}
+
+/** True when the unit is outside the --only of the run. */
+export const isOutside = (scope, id) => scope !== null && !scope.has(id);
+
+// ---------------------------------------------------------------------------
 // Pairs
 // ---------------------------------------------------------------------------
 
@@ -156,6 +192,7 @@ const isRepair = (unit) => ["fix", "investigate"].includes(unit.kind);
  * - waiting: the units with a dependency left (`needs`)
  * - gates: the closed gates that wait only for the owner
  * - stopped: the units that failed, are stuck or wait for a human
+ * - outside: the units left out by the --only of the run, never started
  * `opened` holds the gates ticked since the graph was recorded, and `queue` the
  * items of the queue: one that must wait for the owner (`ask-and-wait`) holds
  * the units it blocks. A usage limit is read from `usage_limit: { until }` of
@@ -174,7 +211,14 @@ export function scheduleOf(
   const limited = limitHolds(state.usage_limit, at);
   const awaited = awaitedItems(queue);
   const max = state.settings.max_parallel;
-  const left = graph.units.filter((u) => !landed(u.id));
+  const scope = scopeOf(graph, state.settings.only);
+  const unlanded = graph.units.filter((u) => !landed(u.id));
+  // A unit outside --only never starts; one already running still counts.
+  const left = unlanded.filter(
+    (u) =>
+      !isOutside(scope, u.id) ||
+      ["running", "waiting"].includes(entryOf(u.id).status)
+  );
   const children = left.filter((u) => entryOf(u.id).status === "running");
   const out = {
     mode: graph.mode ?? "auto",
@@ -184,7 +228,8 @@ export function scheduleOf(
     held: [],
     waiting: [],
     gates: [],
-    stopped: []
+    stopped: [],
+    outside: unlanded.filter((u) => !left.includes(u)).map((u) => u.id)
   };
   const ready = [];
   for (const unit of left) {
@@ -444,7 +489,11 @@ export function cmdPool(options, env = process.env) {
     });
   }
   const { state, graph } = recordedRun(options);
-  return poolOf(graph, (id) => LANDED.has(state.units[id]?.status), {
+  // A unit outside --only needs no worker, like a landed one.
+  const scope = scopeOf(graph, state.settings.only);
+  const done = (id) =>
+    LANDED.has(state.units[id]?.status) || isOutside(scope, id);
+  return poolOf(graph, done, {
     max: state.settings.max_parallel,
     spare: configOf(state.config_snapshot).orchestrate.pool_spare
   });

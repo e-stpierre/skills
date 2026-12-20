@@ -1,5 +1,5 @@
 interface:
   display_name: "ESP Orchestrate"
-  short_description: "Take a change that spans several pull requests to merged code"
+  short_description: "Run an epic to merged pull requests through child sessions"
 policy:
-  allow_implicit_invocation: false
+  allow_implicit_invocation: true

@@ -23,9 +23,14 @@ import {
   textOf,
   updateItem
 } from "./queue.mjs";
-import { OrchestrateError, readGraph, readState } from "./state.mjs";
+import {
+  AUTONOMY_LEVELS,
+  OrchestrateError,
+  readGraph,
+  readState
+} from "./state.mjs";
 
-export const AUTONOMY_LEVELS = ["ask-all", "ask-important", "full-auto"];
+export { AUTONOMY_LEVELS };
 /** The important kinds, which orchestrate.ask_on chooses from. */
 export const IMPORTANT_KINDS = [
   "scope",

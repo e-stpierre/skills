@@ -26,7 +26,13 @@ import {
 } from "./next.mjs";
 import { readQueue } from "./queue.mjs";
 import { REPEATED } from "./recover.mjs";
-import { limitHolds, openedGates, scheduleOf } from "./schedule.mjs";
+import {
+  isOutside,
+  limitHolds,
+  openedGates,
+  scheduleOf,
+  scopeOf
+} from "./schedule.mjs";
 import { readGraph, readState, updateState } from "./state.mjs";
 import { cmdOutcome as cmdEngineOutcome, isSessionGraph } from "./units.mjs";
 
@@ -118,6 +124,8 @@ export function briefOf(dir, state, graph, env = process.env) {
       pool_spare: config.pool_spare,
       max_recoveries: config.max_recoveries,
       merge_policy: state.settings.merge_policy,
+      launcher: state.settings.launcher ?? config.launcher ?? "auto",
+      only: state.settings.only ?? null,
       usage_limit: limit
     },
     progress: null,
@@ -216,9 +224,12 @@ export function briefOf(dir, state, graph, env = process.env) {
       action: "wait",
       note: `usage limit${limit.until ? ` until ${limit.until}` : ""}`
     });
+  const scope = scopeOf(graph, state.settings.only);
   if (
     next.length === 0 &&
-    graph.units.every((u) => TERMINAL.has(statuses[u.id]))
+    graph.units
+      .filter((u) => !isOutside(scope, u.id))
+      .every((u) => TERMINAL.has(statuses[u.id]))
   )
     next.push({ action: "outcome", note: "every unit is terminal" });
   else if (next.length === 0)
@@ -244,7 +255,7 @@ export function renderBrief(brief, cap) {
   const out = [
     `# Orchestrator brief: ${short(brief.epic ?? brief.request, 100)}`,
     `Phase ${brief.phase}, mode ${s.mode}, autonomy ${s.autonomy} (ask on ${s.ask_on.join(", ")})`,
-    `Settings: max_parallel ${s.max_parallel}, pool_spare ${s.pool_spare}, max_recoveries ${s.max_recoveries}, merge ${s.merge_policy}${s.usage_limit ? `, usage limit until ${s.usage_limit.until ?? "unknown"}` : ""}`
+    `Settings: max_parallel ${s.max_parallel}, pool_spare ${s.pool_spare}, max_recoveries ${s.max_recoveries}, merge ${s.merge_policy}, launcher ${s.launcher}${s.only ? `, only ${s.only}` : ""}${s.usage_limit ? `, usage limit until ${s.usage_limit.until ?? "unknown"}` : ""}`
   ];
   const p = brief.progress;
   if (p) {
@@ -350,7 +361,12 @@ const RISKS = ["high", "medium", "low"];
 export function sessionOutcomeOf(dir, state, graph, env = process.env) {
   const opened = openedGates(state, graph);
   const statuses = statusesOf(state, graph, opened);
-  const finished = graph.units.every((u) => TERMINAL.has(statuses[u.id]));
+  const scope = scopeOf(graph, state.settings.only);
+  const outside = (u) =>
+    isOutside(scope, u.id) && !["running", "waiting"].includes(statuses[u.id]);
+  const finished = graph.units
+    .filter((u) => !outside(u))
+    .every((u) => TERMINAL.has(statuses[u.id]));
   const byId = new Map(graph.units.map((u) => [u.id, u]));
   const landed = [];
   const notLanded = [];
@@ -370,13 +386,15 @@ export function sessionOutcomeOf(dir, state, graph, env = process.env) {
         status,
         why:
           entry.reason ??
-          (dep
-            ? `dependency ${dep.id} is ${dep.status}`
-            : needs.length > 0
-              ? `waits for ${needs.join(", ")}`
-              : u.kind === "gate"
-                ? "the gate is closed"
-                : `not started (${status})`),
+          (outside(u)
+            ? `outside --only ${state.settings.only}`
+            : dep
+              ? `dependency ${dep.id} is ${dep.status}`
+              : needs.length > 0
+                ? `waits for ${needs.join(", ")}`
+                : u.kind === "gate"
+                  ? "the gate is closed"
+                  : `not started (${status})`),
         recovery: entry.recovery?.action ?? null
       });
     }
@@ -388,7 +406,16 @@ export function sessionOutcomeOf(dir, state, graph, env = process.env) {
   }
   const queue = readQueue(dir);
   return {
-    status: finished ? runStatus(statuses) : "running",
+    // Units outside --only were never meant to land in this run.
+    status: finished
+      ? runStatus(
+          Object.fromEntries(
+            graph.units
+              .filter((u) => !outside(u))
+              .map((u) => [u.id, statuses[u.id]])
+          )
+        )
+      : "running",
     finished,
     request: state.request,
     summary: `${landed.length} of ${graph.units.length} units landed`,

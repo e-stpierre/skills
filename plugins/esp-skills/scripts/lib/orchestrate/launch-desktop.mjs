@@ -42,7 +42,7 @@ import {
   worktreePathOf
 } from "./launch-background.mjs";
 import { LANDED, quoteArg, unitRunDir } from "./next.mjs";
-import { poolOf as plannedPool } from "./schedule.mjs";
+import { isOutside, poolOf as plannedPool, scopeOf } from "./schedule.mjs";
 import {
   MAX_PARALLEL_LIMIT,
   OrchestrateError,
@@ -214,7 +214,11 @@ export function listWorkers(options) {
       throw new OrchestrateError(
         `No graph.json in ${dir}: run "orchestrate.mjs intake --record" first`
       );
-    size = plannedPool(graph, (id) => LANDED.has(state.units[id]?.status), {
+    // A unit outside --only needs no worker, like a landed one.
+    const scope = scopeOf(graph, state.settings.only);
+    const done = (id) =>
+      LANDED.has(state.units[id]?.status) || isOutside(scope, id);
+    size = plannedPool(graph, done, {
       max: Math.min(state.settings.max_parallel, MAX_PARALLEL_LIMIT),
       spare: config.orchestrate?.pool_spare ?? 2
     }).workers;
@@ -427,7 +431,7 @@ export function assignWorker(options, env = process.env) {
     alone: others.length === 0,
     resume,
     pr: openPrOf(unit, entry, resume),
-    autonomy: config.orchestrate?.autonomy,
+    autonomy: state.settings.autonomy ?? config.orchestrate?.autonomy,
     prelude: prelude({ worker, held, branch, base, repo, dir })
   });
   const calls = [
