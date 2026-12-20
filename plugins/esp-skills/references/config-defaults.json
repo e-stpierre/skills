@@ -21,7 +21,11 @@
     }
   },
   "runs": { "root": "~/.esp-skills/runs", "retention_days": 90 },
-  "worktrees": { "root": "~/.esp-skills/worktrees", "cleanup": "on-merge" },
+  "worktrees": {
+    "root": "~/.esp-skills/worktrees",
+    "cleanup": "on-merge",
+    "setup": { "link": [], "run": [], "timeout_minutes": 15 }
+  },
   "branch": {
     "pattern": "{category}/{issue}_{name}",
     "pattern_without_issue": "{category}/{name}",

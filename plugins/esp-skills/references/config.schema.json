@@ -72,7 +72,35 @@
       "additionalProperties": false,
       "properties": {
         "root": { "type": "string", "minLength": 1 },
-        "cleanup": { "enum": ["on-merge", "on-finish", "never"] }
+        "cleanup": { "enum": ["on-merge", "on-finish", "never"] },
+        "setup": {
+          "description": "What a new worktree needs before work starts: paths linked from the main checkout, commands run inside the worktree, and the time allowed for them.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "link": {
+              "description": "Paths relative to the repository root (for example node_modules or .env) linked into the worktree. An absolute path, a Windows drive, UNC or backslash form, or a path that leaves the repository (..) is refused.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^(?![A-Za-z]:)(?!/)(?!.*\\\\)(?!(?:.*/)?\\.\\.(?:/|$)).+$",
+                "x-reason": "expected a path relative to the repository root that stays inside it (no absolute, drive, UNC or backslash form, no .. segment)"
+              },
+              "uniqueItems": true
+            },
+            "run": {
+              "description": "Commands run in order inside the worktree.",
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "timeout_minutes": {
+              "description": "Minutes allowed for the whole setup.",
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
       }
     },
     "branch": {
