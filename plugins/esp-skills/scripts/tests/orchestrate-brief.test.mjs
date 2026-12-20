@@ -1,0 +1,239 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, test } from "node:test";
+import { BRIEF_LIMIT } from "../lib/orchestrate/brief.mjs";
+import { addItem, updateItem } from "../lib/orchestrate/queue.mjs";
+import { writeGraph, writeNewState } from "../lib/orchestrate/state.mjs";
+import { run } from "../orchestrate.mjs";
+
+const AT = "2026-03-02T08:00:00.000Z";
+const ENV = { ESP_RUNS_NOW: AT };
+const N = 42;
+const idOf = (n) => `M${String(n).padStart(2, "0")}`;
+
+let dir;
+
+const ship = (n, extra = {}) => ({
+  id: idOf(n),
+  kind: "ship",
+  title: `Bake the ${n}th loaf of the long bakery milestone title`,
+  repo: "o/bakery",
+  repo_dir: "/bakery",
+  depends_on: n > 1 ? [idOf(n - 1)] : [],
+  files: [`src/loaf-${n}.js`],
+  files_missing: [],
+  resources: [],
+  ...extra
+});
+
+function setup(units, entries, extra = {}) {
+  writeFileSync(join(dir, "run.json"), "{}");
+  writeNewState(dir, {
+    state_format: 1,
+    workflow: "esp-orchestrate",
+    request: "Open the bakery",
+    phase: "run",
+    interactive: "off",
+    approved: true,
+    settings: {
+      unit_mode: "auto",
+      max_parallel: 3,
+      merge_policy: "auto",
+      max_rounds: 3,
+      housekeeping: true,
+      write_back: true,
+      wait: { timeout_minutes: 60, interval_seconds: 30 }
+    },
+    units: entries,
+    waits: {},
+    stop: null,
+    ...extra
+  });
+  writeGraph(dir, { epic: null, mode: "auto", units });
+}
+
+const brief = () => run(["brief", "--run-dir", dir], ENV).output;
+const outcome = () => run(["outcome", "--run-dir", dir], ENV).output;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "esp-brief-"));
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+/** A busy run: 42 units, 10 landed, 3 running, held units, questions, events. */
+function busyRun() {
+  const units = Array.from({ length: N }, (_, i) =>
+    ship(i + 1, { depends_on: [], files: ["src/shared.js"] })
+  );
+  // The units 11 to 13 run on their own files; the rest share one file.
+  for (const n of [11, 12, 13]) units[n - 1].files = [`src/own-${n}.js`];
+  const entries = {};
+  units.forEach((u, i) => {
+    if (i < 10) entries[u.id] = { status: "merged", pr: `https://x/pr/${i}` };
+    else if (i < 13) entries[u.id] = { status: "running" };
+    else entries[u.id] = { status: "pending" };
+  });
+  entries[idOf(20)] = {
+    status: "failed",
+    reason: "the gates failed twice",
+    recoveries: 1,
+    recovery: { case: "verification", action: "investigate", at: AT }
+  };
+  setup(units, entries);
+  for (let i = 0; i < 14; i++) {
+    const { item } = addItem(
+      dir,
+      {
+        unit: idOf(11),
+        kind: "question",
+        title: `Which flour ${i}?`,
+        detail: null,
+        evidence: [],
+        choices: [
+          { key: "a", text: "rye" },
+          { key: "b", text: "wheat" }
+        ],
+        recommended: "a",
+        applied: null,
+        blocks: []
+      },
+      ENV
+    );
+    updateItem(dir, item.id, (it) => {
+      it.status = "waiting";
+    });
+  }
+  writeFileSync(
+    join(dir, "events.jsonl"),
+    Array.from({ length: 12 }, (_, i) =>
+      JSON.stringify({ at: AT, type: "report", unit: idOf(11), text: `e${i}` })
+    ).join("\n")
+  );
+}
+
+describe("brief", () => {
+  test("a 42-milestone busy run stays under the limit and says what it cut", () => {
+    busyRun();
+    const text = brief();
+    assert.ok(text.length < BRIEF_LIMIT, `${text.length} characters`);
+    assert.match(text, /10 of 42 landed \(not listed\)/);
+    assert.match(text, /Running \(3\)/);
+    assert.match(text, /M11 .*\[running\]/);
+    assert.match(text, /Held \(\d+\)/);
+    assert.match(text, /M14: limit with M11/);
+    assert.match(text, /Questions waiting for the owner \(14\)/);
+    assert.match(text, /\.\.\. \d+ more not shown/);
+    assert.match(text, /Unhandled events \(12\)/);
+    assert.match(text, /M20 failed: the gates failed twice \[verification\]/);
+    assert.match(text, /Next allowed actions/);
+    assert.match(text, /ask-owner: 14 question\(s\) wait, from AO-1/);
+    assert.match(text, /unit add --kind investigate --blocks M20/);
+    assert.doesNotMatch(text, /M01 /);
+  });
+
+  test("the settings and the usage limit are printed", () => {
+    setup(
+      [ship(1)],
+      { M01: { status: "pending" } },
+      {
+        usage_limit: { until: "2026-03-02T12:00:00.000Z" }
+      }
+    );
+    const text = brief();
+    assert.match(text, /autonomy ask-important \(ask on /);
+    assert.match(text, /max_parallel 3, pool_spare 2, max_recoveries 2/);
+    assert.match(text, /usage limit until 2026-03-02T12:00:00.000Z/);
+    assert.match(text, /M01: usage-limit/);
+  });
+
+  test("handled events are left out, and a run with no graph asks for intake", () => {
+    setup(
+      [ship(1)],
+      { M01: { status: "running" } },
+      {
+        events_handled_at: AT
+      }
+    );
+    writeFileSync(
+      join(dir, "events.jsonl"),
+      `${JSON.stringify({ at: AT, type: "report", text: "old" })}\n` +
+        `${JSON.stringify({ at: "2026-03-02T09:00:00.000Z", type: "report", text: "new" })}\n`
+    );
+    const text = brief();
+    assert.match(text, /Unhandled events \(1\)/);
+    assert.match(text, /new/);
+    assert.doesNotMatch(text, /old/);
+  });
+});
+
+describe("outcome", () => {
+  test("lists what landed, what did not and why, decisions by risk and deferred items", () => {
+    const units = [ship(1), ship(2), ship(3)];
+    setup(units, {
+      M01: { status: "merged", pr: "https://x/pr/1" },
+      M02: { status: "failed", reason: "CI broke" },
+      M03: { status: "pending" }
+    });
+    writeFileSync(
+      join(dir, "decisions.jsonl"),
+      [
+        { id: "D001", risk: "high", decision: "Dropped the glaze" },
+        { id: "D002", risk: "low", decision: "Used rye" }
+      ]
+        .map((d) => JSON.stringify(d))
+        .join("\n")
+    );
+    const { item } = addItem(
+      dir,
+      {
+        unit: "M02",
+        kind: "idea",
+        title: "Sell bread",
+        detail: null,
+        evidence: [],
+        choices: [],
+        recommended: null,
+        applied: null,
+        blocks: []
+      },
+      ENV
+    );
+    run(
+      ["queue", "defer", item.id, "--reason", "later", "--run-dir", dir],
+      ENV
+    );
+    const out = outcome();
+    assert.equal(out.status, "partial");
+    assert.deepEqual(
+      out.landed.map((u) => u.id),
+      ["M01"]
+    );
+    assert.deepEqual(
+      out.not_landed.map((u) => [u.id, u.status, u.why]),
+      [
+        ["M02", "failed", "CI broke"],
+        ["M03", "blocked", "dependency M02 is failed"]
+      ]
+    );
+    assert.deepEqual(out.decisions.high, [
+      { id: "D001", decision: "Dropped the glaze" }
+    ]);
+    assert.equal(out.decisions.low.length, 1);
+    assert.deepEqual(
+      out.deferred.map((d) => [d.id, d.reason]),
+      [[item.id, "later"]]
+    );
+  });
+
+  test("a graph of engine units keeps the old outcome", () => {
+    setup(
+      [{ id: "a", kind: "build", title: "A", repo: "o/r", depends_on: [] }],
+      { a: { status: "merged" } }
+    );
+    const out = outcome();
+    assert.equal(out.status, "merged");
+    assert.equal(out.units[0].id, "a");
+  });
+});

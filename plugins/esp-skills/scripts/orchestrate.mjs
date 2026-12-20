@@ -27,6 +27,7 @@
 
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { cmdBrief, cmdOutcome } from "./lib/orchestrate/brief.mjs";
 import { cmdAnswer, cmdDecide } from "./lib/orchestrate/decide.mjs";
 import { cmdIntakeEpic } from "./lib/orchestrate/epic.mjs";
 import { cmdIntake } from "./lib/orchestrate/graph.mjs";
@@ -46,7 +47,6 @@ import {
 import {
   cmdApprove,
   cmdHousekeep,
-  cmdOutcome,
   cmdResume,
   cmdUnit,
   cmdWait
@@ -151,10 +151,17 @@ Commands:
                        not running), message (running) or correction (already landed) for each
                        unit the item touches, and none when the work already follows it. where
                        is the one that needs the most work. Logs a decision
+  brief                The whole run in a short text (under 6,000 characters), for a session
+                       with no memory: settings, progress (finished units counted, not
+                       listed), running children, held and stopped units with their reasons,
+                       events not handled, questions waiting for the owner, and the next
+                       allowed actions from the scheduler, the queue and the recoveries. Each
+                       list is cut at a limit and says how many were left out
   resume               Make running units resumable (--resume, same unit run directory),
                        restart the started waits with their state file, and send the units
                        awaiting a human again; their blocked dependents become pending
-  outcome              Outcome of the run: merged, partial, awaiting-human, halted or failed
+  outcome              For a graph of session units: what landed, what did not and why, the
+                       decisions by risk and the deferred items. Else the outcome of the run: merged, partial, awaiting-human, halted or failed
                        (running until every unit is terminal), one entry per unit, the dirty
                        checkouts, and the command that resumes the run
 
@@ -304,6 +311,8 @@ export function run(argv, env = process.env) {
       return { output: cmdDecide(options, env) };
     case "answer":
       return { output: cmdAnswer(options, env) };
+    case "brief":
+      return { output: cmdBrief(options, env) };
     case "resume":
       return { output: cmdResume(options, env) };
     case "outcome":

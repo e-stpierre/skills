@@ -351,7 +351,7 @@ function recordedRun(options) {
  * The gates the owner ticked in the epic index since intake. The index is
  * read again only while a gate is closed.
  */
-function openedGates(state, graph) {
+export function openedGates(state, graph) {
   const closed = graph.units.filter(
     (u) => u.kind === "gate" && !LANDED.has(state.units[u.id]?.status)
   );
