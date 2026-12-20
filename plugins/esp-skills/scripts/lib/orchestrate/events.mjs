@@ -11,7 +11,8 @@
 // rewrites the file under its lock.
 //
 // Event types: report, queue, child-gone, permission, quiet, wait-done,
-// pr-merged, pr-closed, limit-reset and check-failing.
+// pr-merged, pr-closed, usage-limit, limit-reset, critical-cleared and
+// check-failing.
 
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -30,7 +31,9 @@ export const EVENT_TYPES = [
   "wait-done",
   "pr-merged",
   "pr-closed",
+  "usage-limit",
   "limit-reset",
+  "critical-cleared",
   "check-failing"
 ];
 export const EVENTS_COMMANDS = ["list", "done"];

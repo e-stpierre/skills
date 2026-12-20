@@ -8,12 +8,15 @@
 //   the ship.json of an ended esp-ship run), a new or raised-again queue item,
 //   a check or await-pr wait whose wait-for.mjs state ended, and a usage limit
 //   whose reset time passed
-// - session states, every 30 seconds: a background child that is gone without
-//   a report, or blocked on a permission prompt, and any child whose
-//   transcript and run directory did not change for orchestrate.quiet_minutes
+// - session states, every 30 seconds: a child whose transcript ends on a usage
+//   limit (limits.mjs), a background child that is gone without a report, or
+//   blocked on a permission prompt, and any child whose transcript and run
+//   directory did not change for orchestrate.quiet_minutes
 // - GitHub, every 60 seconds, and only for the units that wait on it: a unit
 //   with a pull request and no running child, whose pull request was merged or
 //   closed
+// - checks, every 60 seconds: the check command of each open critical stop,
+//   until it passes (limits.mjs)
 //
 // Each event is saved in events.jsonl (events.mjs) before it is printed, and
 // stays unhandled until `events done <id>`: a new wait returns the unhandled
@@ -34,13 +37,25 @@ import { findSessionTranscript } from "../transcript.mjs";
 import { findSession, listSessions, mapState } from "./claude-cli.mjs";
 import { ghJson } from "./epic.mjs";
 import { renderEvents, saveEvents, short, unhandledOf } from "./events.mjs";
+import {
+  childLimit,
+  criticalSource,
+  limitDraft,
+  limitResetDraft,
+  runCheck
+} from "./limits.mjs";
 import { ACTIVE, LANDED, unitRunDir } from "./next.mjs";
 import { ORCHESTRATOR, readQueue } from "./queue.mjs";
 import { reportOf } from "./report.mjs";
 import { OrchestrateError, readGraph, readState } from "./state.mjs";
 
 /** How often each kind of source is read, in milliseconds. */
-export const INTERVALS = { local: 5_000, sessions: 30_000, github: 60_000 };
+export const INTERVALS = {
+  local: 5_000,
+  sessions: 30_000,
+  github: 60_000,
+  checks: 60_000
+};
 /** Events less than this apart come out together. */
 export const BATCH_MS = 10_000;
 /** A batch never holds its first event longer than this. */
@@ -51,7 +66,7 @@ export const MAX_TIMEOUT_MINUTES = 119;
 export const DEFAULT_QUIET_MINUTES = 45;
 /** Failures in a row of one source before they become an event. */
 export const FAILING_AFTER = 5;
-const SOURCES = ["local", "sessions", "github"];
+const SOURCES = ["local", "sessions", "github", "checks"];
 /** Files read under a run directory to know when it last changed. */
 const WALK_MAX = 2000;
 
@@ -205,14 +220,8 @@ export function localSource({ dir, now }) {
       text: `The ${wait.kind} wait ended ${file.status}. Next: wait record ${id} with its output`
     });
   }
-  const until = state.usage_limit?.until;
-  if (until && Date.parse(until) <= now().getTime())
-    drafts.push({
-      key: `limit-reset:${until}`,
-      type: "limit-reset",
-      unit: null,
-      text: `The usage limit reset at ${until}: the stopped units can resume`
-    });
+  const reset = limitResetDraft(state, now());
+  if (reset) drafts.push(reset);
   return { drafts };
 }
 
@@ -248,6 +257,12 @@ export function sessionSource({ dir, now, watch, quietMinutes, io }) {
       );
     const before = memo.state ?? null;
     memo.state = live;
+    // A child cut by a usage limit is neither dead nor quiet: it waits.
+    const limit = io.limitOf(child);
+    if (limit) {
+      drafts.push(limitDraft(unit, child, limit));
+      continue;
+    }
     if (live === "gone") {
       if (!currentReport(dir, unit, entry, state))
         drafts.push({
@@ -334,7 +349,8 @@ export function githubSource({ dir, io }) {
 export const DEFAULT_SOURCES = {
   local: localSource,
   sessions: sessionSource,
-  github: githubSource
+  github: githubSource,
+  checks: criticalSource
 };
 
 // ---------------------------------------------------------------------------
@@ -396,6 +412,8 @@ export async function waitForEvents(dir, opts = {}) {
     listSessions: () => listSessions(env),
     gh: (args) => ghJson(args, env),
     transcriptChange: (child) => transcriptChange(child, env),
+    limitOf: (child) => childLimit(child, env),
+    runCheck: (check) => runCheck(check, env),
     ...opts.io
   };
   const timeoutMinutes = opts.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES;
@@ -495,9 +513,7 @@ export async function waitForEvents(dir, opts = {}) {
         text: `Heartbeat: no event in ${Math.round((at - startedAt) / 60_000)} minutes. Run wait again`
       });
     const wake = Math.min(
-      due.local,
-      due.sessions,
-      due.github,
+      ...SOURCES.map((s) => due[s]),
       last === null ? deadline : last + batchMs
     );
     await sleep(Math.max(0, wake - at));

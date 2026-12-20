@@ -19,8 +19,9 @@
 // action, its payload and the outcome), units (the unit, wait, approval,
 // housekeeping and resume transitions), queue (what the units raise outside
 // their own work, in queue.jsonl and ask-orchestrator.md), decide (the
-// autonomy level, and where an answer of the owner goes) and recover (what a
-// child that ended means for its unit, and the next step).
+// autonomy level, and where an answer of the owner goes), recover (what a
+// child that ended means for its unit, and the next step) and limits (usage
+// limits and the critical stops only the owner can lift).
 //
 // Every command prints JSON to stdout. Exit codes: 0 ok, 1 failure or invalid
 // state, 2 usage.
@@ -38,6 +39,7 @@ import {
   CHILD_OPTIONS,
   cmdChild
 } from "./lib/orchestrate/launch.mjs";
+import { cmdCritical, cmdLimit } from "./lib/orchestrate/limits.mjs";
 import { cmdNext } from "./lib/orchestrate/next.mjs";
 import { cmdQueue } from "./lib/orchestrate/queue.mjs";
 import {
@@ -151,8 +153,10 @@ Commands:
                        (saved in events.jsonl first). Exits on a child report, a new queue item,
                        a child gone or quiet (orchestrate.quiet_minutes), a permission prompt, an
                        ended check or await-pr wait, a merged or closed pull request of a unit
-                       that waits on GitHub, and a usage limit that reset. Local files every 5
-                       seconds, sessions every 30, GitHub every 60; events less than 10 seconds
+                       that waits on GitHub, a child stopped by a usage limit (from its
+                       transcript, with the reset time), a usage limit that reset, and a critical
+                       stop whose check passed. Local files every 5 seconds, sessions every 30,
+                       GitHub and critical checks every 60; events less than 10 seconds
                        apart come out together, unhandled events at once. A new wait replaces
                        the previous one. With no event before --timeout-minutes, one heartbeat
                        line
@@ -212,6 +216,16 @@ Commands:
                        refused clear keeps the worker out of the pool; a refused model or
                        message gives the unit a background child) and archive (the workers with
                        nothing uncommitted, at the end of the run)
+  critical <cmd> [<id>]  What only the owner can fix (billing, an expired login, a missing secret):
+                       add --units <id> --action <text> [--cause billing|login|secret|other]
+                       [--needs none|ci|github|all] [--check <command>] [--cwd <dir>] records a
+                       stop CS-<n> and prints the push. Besides its units, it holds the units that
+                       need what is missing: ci (billing: units whose pull request runs checks),
+                       github (login: units that push), all or none (default from the cause).
+                       wait runs the check every minute until it passes. list; clear <id> [--by
+                       <who>] lifts it and sends its units again, with no recovery counted
+  limit clear          Lift the usage limit, as after a message of the owner when the limit gave
+                       no reset time. Prints the units that resume
 
 Options:
   --run-dir <path>          Run directory (required, except by intake --epic without --record
@@ -295,10 +309,17 @@ Options:
   --worktree <path>         child started: the worktree the app made for the worker
   --call <call>             child refused: model, message or clear
   --count <n>               child workers: the pool size (default: what the plan needs)
+  --units <id>              critical add: a unit the stop names (repeatable, or comma-separated)
+  --action <text>           critical add: what the owner must do
+  --cause <cause>           critical add: billing, login, secret or other (default)
+  --needs <needs>           critical add: none, ci, github or all (default: from the cause)
+  --check <command>         critical add: a command that passes once the stop is fixed
+  --cwd <dir>               critical add: where the check runs (default: the project directory)
   --help                    Show this help
 
 Environment:
-  ESP_GH_CMD                JSON array replacing the gh command (tests)`;
+  ESP_GH_CMD                JSON array replacing the gh command (tests)
+  ESP_TIME_ZONE             The time zone of a limit message that names none (default: this machine)`;
 
 const BOOLEAN_FLAGS = new Set([
   "record",
@@ -310,19 +331,23 @@ const BOOLEAN_FLAGS = new Set([
 ]);
 
 /** Options that may be repeated: their value is always a list. */
-const LIST_FLAGS = new Set(["blocks", "choice", "evidence", "files"]);
+const LIST_FLAGS = new Set(["blocks", "choice", "evidence", "files", "units"]);
 
 /** Every option a command or a module of lib/orchestrate/ reads. */
 const KNOWN_OPTIONS = new Set([
   ...BOOLEAN_FLAGS,
   ...LIST_FLAGS,
   ...CHILD_OPTIONS,
+  "action",
   "answer",
   "attempt",
   "branch",
   "brief",
   "by",
   "case",
+  "cause",
+  "check",
+  "cwd",
   "default",
   "detail",
   "epic",
@@ -336,6 +361,7 @@ const KNOWN_OPTIONS = new Set([
   "merge-commit",
   "merge-policy",
   "mode",
+  "needs",
   "option",
   "pr",
   "project-dir",
@@ -439,6 +465,10 @@ export function run(argv, env = process.env) {
       return { output: cmdOutcome(options, env) };
     case "child":
       return { output: cmdChild(args, options, env) };
+    case "critical":
+      return { output: cmdCritical(args, options, env) };
+    case "limit":
+      return { output: cmdLimit(args, options, env) };
     default:
       throw new OrchestrateError(`Unknown command: ${command}\n\n${USAGE}`, 2);
   }
