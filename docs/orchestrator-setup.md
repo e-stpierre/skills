@@ -59,15 +59,15 @@ A long run compacts its context many times. Nothing is lost, since each turn sta
 
 ## Keeping the PC Awake
 
-The orchestrator and its workers run on the PC. Remote Control reconnects after a sleep once the machine is awake and online again, but nothing runs while it sleeps, and a phone cannot start a session on a sleeping PC. The menu names below are the operating system ones, not the Claude Code documentation: they are not confirmed against an official page and vary by version.
+The orchestrator and its workers run on the PC. Remote Control reconnects after a sleep once the machine is awake and online again, but nothing runs while it sleeps, and a phone cannot start a session on a sleeping PC. The menu names below are the operating system ones, not the Claude Code documentation. Each row has the date it was checked against the support page of the system vendor, and a row marked "not confirmed" names something no page confirmed: look for it on your own screen. Menus vary by version.
 
-| System  | Setting to change                                                                                                                    | Value                                  |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------- |
-| Windows | Settings > System > Power & battery > Screen, sleep & hibernate timeouts: the "sleep after" rows, plugged in and on battery          | Never                                  |
-| Windows | Control Panel > Hardware and Sound > Power Options > "Choose what closing the lid does", for a laptop                                | Do nothing, when plugged in            |
-| Windows | The screen timeout in the same page                                                                                                  | Any: a display that is off is fine     |
-| macOS   | System Settings > Battery > Options, or Energy on a desktop Mac: the option that prevents automatic sleeping when the display is off | On, when on the power adapter          |
-| macOS   | A closed lid sleeps a laptop, unless it is on power with an external display; or run `caffeinate -i` in a terminal for the run       | Keep the lid open, or use `caffeinate` |
+| System  | Setting to change                                                                                                                                                                                               | Value                                  | Checked       |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | ------------- |
+| Windows | Settings > System > Power & battery > "Screen, sleep & hibernate timeouts": "Make my device sleep after", plugged in and on battery                                                                             | Never                                  | 2026-12-20    |
+| Windows | Control Panel > System and Security > Power Options > "Choose what closing the lid does" (a laptop only): "When I close the lid", in the On battery and Plugged in columns, then "Save changes"                 | Do nothing, when plugged in            | 2026-12-20    |
+| Windows | "Turn my screen off after", in the same page as the sleep timeouts                                                                                                                                              | Any: a display that is off is fine     | 2026-12-20    |
+| macOS   | Laptop: System Settings > Battery > Options, "Prevent automatic sleeping on power adapter when the display is off". Desktop Mac: System Settings > Energy, "Prevent automatic sleeping when the display is off" | On                                     | 2026-12-20    |
+| macOS   | A closed lid sleeps a laptop, unless it is on power with an external display; or run `caffeinate -i` in a terminal for the run                                                                                  | Keep the lid open, or use `caffeinate` | not confirmed |
 
 Keep the PC on power, and keep the network on. A display that sleeps is fine: the machine must not.
 
@@ -163,11 +163,14 @@ An epic can also run as a ralph loop, which is the documented fallback. Only one
 
 ## Checked Sources
 
-All checked on 2026-12-20 (the Claude Code documentation at `code.claude.com/docs/en`):
+All checked on 2026-12-20. The first four are in the Claude Code documentation at `code.claude.com/docs/en`:
 
 - Desktop: the Remote Control dropdown, permission modes and the Folders list
 - Remote Control: starting a session from the phone, and mobile push notifications
 - Settings reference: `autoCompactWindow`, `remoteControlAtStartup`, `agentPushNotifEnabled`, `inputNeededNotifEnabled` and `permissions.defaultMode`
 - Permission modes: the modes and the Auto mode availability
+- Windows sleep (support.microsoft.com, "Power settings in Windows 11"): the screen and sleep timeouts, plugged in and on battery
+- Windows lid (support.microsoft.com, "Shut down, sleep, or hibernate your PC"): "Choose what closing the lid does" and "When I close the lid"
+- macOS sleep (support.apple.com, Mac User Guide, "Set sleep and wake settings"): the options that prevent automatic sleeping on a laptop and on a desktop Mac. The closed lid with power and an external display, and `caffeinate`, are not confirmed by a page
 
 The code of the plugin settles the orchestrator side: the `esp-orchestrate` skill and its `orchestrate.*` configuration keys.

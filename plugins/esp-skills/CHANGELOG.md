@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.18.0
+
+- `esp-orchestrate` is now a session loop: one Claude Code session on Desktop or the phone reads the run with `brief` on every turn, starts each ready unit as a child session (a pool of reusable Desktop workers, or background sessions), sleeps in `orchestrate.mjs wait` until something happens, and answers a failure with a recovery or a decision instead of a stop. Its options are `--autonomy`, `--max-parallel`, `--launcher`, `--only` and `--resume`. It takes an epic, a prompt or document that fits one pull request, a larger request that first becomes an epic, or open pull requests across repositories
+- The engine behind it: the epic graph (`intake --epic`), `schedule` and `pool`, the queue with `decide` and `answer`, `record` and `unit add|retry`, child briefs and reports, usage-limit and critical-stop handling, and `resume` after a crash or a reboot. `orchestrate.max_parallel` defaults to `3` and effort `XS` maps to a `trivial` complexity. Scripts reject an unknown option and exit 2 instead of ignoring it
+- Worktree setup: `worktrees.setup` and `.worktreeinclude` prepare each new worktree (copied files, linked folders, commands), and every worktree removal goes through `worktree-setup.mjs --remove`, which unlinks first (`git worktree remove` can delete the files behind a link on Windows)
+- Epics carry an optional `## Parallel Work` section (`**Mode**`, then the exclusive resources by milestone). Milestones overlap only when they are independent, their `**Files**` lists are disjoint and no resource is shared
+- `esp-epic` writes for the orchestrator first: the question rounds ask for resources, ignored files and owner gates, the index gets its `## Parallel Work` section, the written index is read with `intake --epic` and `pool --epic`, and the report shows the parallel limit and the milestones that cannot overlap. The ralph loop prompt stays as the fallback runner
+- Epic lock: `esp-orchestrate` takes `<runs.root>/.locks/epic-<slug>.json`, and the new `orchestrate.mjs lock --epic <index>` reports it (JSON, exit 1 while a live orchestrator holds the epic, or when the session list cannot be read). The ralph loop prompt runs it first in every iteration. A prompt written before this version never runs it: stop that loop before you start the orchestrator
+- New setup guide, `docs/orchestrator-setup.md`: the Desktop and phone settings, keeping the PC awake, a first run, and the fallback loop
+- Breaking: the unit modes of the previous orchestrator are removed: the `build` unit kind, plan approval, `orchestrate.unit_mode` and `orchestrate.write_back` (both are now ignored when a config or a snapshot is read), the `next`, `approve` and `housekeep` commands, and the `unit start|done|failed|blocked` commands of `orchestrate.mjs`. Housekeeping runs inside `record` and `resume`. A run started by an older version cannot be resumed: start a new one
+
 ## 0.17.0
 
 - The session writes the pull request description of a run, and no script generates it: a summary, the changes by theme, the decisions that matter to the reader under `Critical`, `Major` and `Medium` with their alternatives, and the open follow-ups by category. Entries are checked against the final commits, so fixed follow-ups and reversed decisions are dropped (`references/pr-description.md`)
