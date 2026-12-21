@@ -157,7 +157,7 @@ If a file you want gone is already tracked, `git rm --cached <path>` stops track
 
 An epic can also run as a ralph loop, which is the documented fallback. Only one of the two may work an epic at a time, and the orchestrator holds an epic lock while it runs.
 
-- **A new loop prompt** runs `orchestrate.mjs lock --epic <index>` at the start of each iteration. The command prints JSON and exits 1 while a live orchestrator session holds the epic, naming the session and the run, and exits 0 otherwise. On 1, the loop ends. The orchestrator can then run the epic without a second writer
+- **A new loop prompt** runs `orchestrate.mjs lock --epic <index>` at the start of each iteration. The command prints JSON and exits 1 while a live orchestrator session holds the epic, naming the session and the run, and exits 0 otherwise. The loop goes on only on exit 0 with `held` `false`. It ends on 1, and on any result that is not a check (another exit code, no JSON, or an installed plugin too old to know the command), with a note that says why. The orchestrator can then run the epic without a second writer
 - **An older loop prompt** predates this check and never runs it. Stop that loop before you start the orchestrator on its epic, then start the orchestrator. To keep using the loop on that epic, write its prompt again with `esp-epic`, so that it checks the lock
 - A lock check with no readable session list counts as held, so a broken listing stops the loop until you look at it
 

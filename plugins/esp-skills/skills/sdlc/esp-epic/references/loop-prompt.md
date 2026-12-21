@@ -74,9 +74,14 @@ Before anything else, in every iteration, run from the repository root:
 node "{{orchestrate_script}}" lock --epic {{index_path}}
 ```
 
-When that path does not exist, find `orchestrate.mjs` in the installed esp-skills plugin (its `scripts/` folder) and use it. When you cannot find it, end the loop (see [Loop Signals](#loop-signals)) with a note saying the lock could not be checked: never skip the check.
+When that path does not exist, find `orchestrate.mjs` in the newest installed version of the esp-skills plugin (its `scripts/` folder) and use it. Never skip the check.
 
-The command prints JSON and exits 0 when no orchestrator holds the epic (`held` is `false`, also for a `stale` lock whose session is gone). It exits 1 while one does (`held` is `true`, with the `session_id` and `run_dir`), and also when the session list cannot be read (`reason` says why). On exit 1, end the loop with a one-line note naming the session and the run (see [Loop Signals](#loop-signals)). Never work the epic beside an orchestrator.
+The command prints JSON. Go on only when it exits 0 with `held` `false` (also for a `stale` lock, whose session is gone). Any other result ends the loop with a one-line note (see [Loop Signals](#loop-signals)):
+
+- **Held** (exit 1 with `held` `true`): an orchestrator holds the epic, or the session list cannot be read (`reason` says why). The note names the `session_id` and the `run_dir`, with the `reason` when there is one
+- **Not checked** (no script found, another exit code, no JSON, or a script that does not know `lock --epic`): the note says the lock could not be checked, with the error
+
+Never work the epic beside an orchestrator.
 
 ## Find the Milestone
 
@@ -143,7 +148,7 @@ A blocked milestone stops the loop: the next milestone never starts before this 
 
 ## Loop Signals
 
-Stop the iteration without a signal after a merged milestone that is not the last, or when esp-ship paused on its session budget. End the loop only when every milestone of the index has a merged pull request, when `{{base}}` does not hold the index yet, when an orchestrator holds the epic (see [Check the Epic Lock](#check-the-epic-lock): write the one-line note before the signal), or when a milestone is blocked and recorded (see [Milestone Blocked](#milestone-blocked)), or an open `Merge blocked` entry already names the current milestone. To end the loop, output:
+Stop the iteration without a signal after a merged milestone that is not the last, or when esp-ship paused on its session budget. End the loop only when every milestone of the index has a merged pull request, when `{{base}}` does not hold the index yet, when an orchestrator holds the epic or its lock could not be checked (see [Check the Epic Lock](#check-the-epic-lock): write the one-line note before the signal), or when a milestone is blocked and recorded (see [Milestone Blocked](#milestone-blocked)), or an open `Merge blocked` entry already names the current milestone. To end the loop, output:
 
 ```json
 { "ralph_complete": true, "promise": "COMPLETED" }

@@ -1,6 +1,6 @@
 # Loop Plan
 
-A ralph loop runs many fresh agents, one per iteration, and each one knows only the prompt, the files and the run notes. The plan it works from must answer what a new agent would otherwise guess: which unit is next, what done means, which rules bind every unit, and what was already decided. This file is the structure esp-epic writes and esp-ralph checks before it builds a prompt, and how a plan that falls short is adapted. An epic (one pull request per milestone, shipped by esp-ship) runs on agentic-forge's ralph loop, whose iterations can spawn esp-ship's subagents; esp-ralph runs the other loop plans, whose units one agent does alone.
+A ralph loop runs many fresh agents, one per iteration, and each one knows only the prompt, the files and the run notes. The plan it works from must answer what a new agent would otherwise guess: which unit is next, what done means, which rules bind every unit, and what was already decided. This file is the structure esp-epic writes and esp-ralph checks before it builds a prompt, and how a plan that falls short is adapted. An epic (one pull request per milestone, shipped by esp-ship) is shipped by esp-orchestrate first, with agentic-forge's ralph loop as the fallback: the child sessions of the one and the iterations of the other can spawn esp-ship's subagents. esp-ralph runs the other loop plans, whose units one agent does alone.
 
 Paths here are relative to this file's directory, the plugin's `references/`: resolve them to absolute paths before running a command.
 
@@ -15,7 +15,7 @@ A loop plan is an index, with its milestones either in the index or in one sub-p
 - **Goal**: one paragraph on what the work delivers and the end state that closes it
 - **How the plan is organized**: what one milestone is (one unit, and in an epic one pull request), the ID scheme (`M<n>`, `T<n>`), and where IDs may appear (plans, commits, pull requests; never code)
 - **Working a milestone**: the numbered steps every iteration follows, from the branch to the merge, naming the delivery skill (esp-ship in an epic), the full gates and the review round
-- **Branches and pull requests** (when units are pull requests): one branch per milestone, the order rule (the previous one merged first), and what never happens (a merge with a failing check)
+- **Branches and pull requests** (when units are pull requests): one branch per milestone, the order rule (a milestone starts once every milestone it needs is merged; the previous one merged first only in a `sequential` index), and what never happens (a merge with a failing check)
 - **Milestones**: the tracker, a checklist in order with the dependencies of each item, linking each sub-plan
 - **Parallel Work** (optional): what is true of the work for the orchestrator (see below). Without it, milestones run in order only when the index says so
 - **Decisions**: the choices that bind every milestone, which agents never edit. In an epic with a design (see [requirement-docs.md](requirement-docs.md)), each one cites the `D<n>` or `P<n>` decision it comes from, and the design holds its rationale
