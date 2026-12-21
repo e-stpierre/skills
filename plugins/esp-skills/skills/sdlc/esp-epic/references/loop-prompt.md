@@ -6,6 +6,10 @@ Paths here are relative to this file's directory: resolve them to absolute paths
 
 ## Runner
 
+The orchestrator (the esp-orchestrate skill on the index) is the first choice to ship an epic. This prompt is the fallback, for a machine or a session where the orchestrator cannot run. Only one of the two runs on an epic at a time.
+
+The prompt has no case for an owner gate (a checklist row with no plan document): when the index has one, the report says that the loop cannot pass it.
+
 The prompt runs on agentic-forge's `ralph-loop` workflow (`af run ralph-loop`), which starts each iteration as a top-level `claude -p` session and ends the loop on a completion promise. A top-level session can spawn subagents, which esp-ship needs for its builders and verifiers. The esp-ralph skill is not a runner for an epic: its iterations are subagents of a workflow, which cannot spawn subagents, so esp-ship would build every task of a milestone in one context.
 
 ## Filling Rules
@@ -36,6 +40,8 @@ The prompt runs on agentic-forge's `ralph-loop` workflow (`af run ralph-loop`), 
 
 ````text
 <!--
+Fallback runner: the first choice is the esp-orchestrate skill on {{index_path}}. Never run both at the same time.
+
 Run from {{repo_path}} with agentic-forge's ralph-loop workflow. One iteration ships one whole milestone through esp-ship, from its branch to its merged pull request. Re-run the same command to continue: the loop resumes from the state on GitHub and in the esp-ship run directories.
 
 af run ralph-loop --var "max_iterations={{max_iterations}}" --var "completion_promise=COMPLETED" --var "task=Read {{prompt_path}} (relative to the repository root) in full and follow it."
