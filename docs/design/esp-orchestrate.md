@@ -144,7 +144,7 @@ One parent run, with each unit's run nested inside it:
 
 ## State and Resume
 
-`scripts/orchestrate.mjs` is the only writer of `orchestrate.json` and `graph.json`, like `ship.mjs` for `ship.json`. `brief` prints the whole run in a short text, with the next allowed actions, so every turn starts from the files and a compaction loses nothing. A lock (`lock take`) keeps one orchestrator per run and per epic.
+`scripts/orchestrate.mjs` is the only writer of `orchestrate.json` and `graph.json`, like `ship.mjs` for `ship.json`. `brief` prints the whole run in a short text, with the next allowed actions, so every turn starts from the files and a compaction loses nothing. A lock (`lock take`) keeps one orchestrator per run and per epic, and `lock --epic <index>` tells a ralph loop whether an orchestrator holds the epic.
 
 `--resume` rebuilds the run after a restart: `resume --session-id <id>` takes the locks, keeps the children still alive, lands the units whose pull request merged meanwhile, and sends the others again where their files say they stopped. A wait marked started restarts with its state file, keeping its deadline.
 

@@ -6,6 +6,10 @@ Paths here are relative to this file's directory: resolve them to absolute paths
 
 ## Runner
 
+The orchestrator (the esp-orchestrate skill on the index) is the first choice to ship an epic. This prompt is the fallback, for a machine or a session where the orchestrator cannot run. Only one of the two runs on an epic at a time.
+
+The prompt has no case for an owner gate (a checklist row with no plan document): when the index has one, the report says that the loop cannot pass it.
+
 The prompt runs on agentic-forge's `ralph-loop` workflow (`af run ralph-loop`), which starts each iteration as a top-level `claude -p` session and ends the loop on a completion promise. A top-level session can spawn subagents, which esp-ship needs for its builders and verifiers. The esp-ralph skill is not a runner for an epic: its iterations are subagents of a workflow, which cannot spawn subagents, so esp-ship would build every task of a milestone in one context.
 
 ## Filling Rules
@@ -14,6 +18,7 @@ The prompt runs on agentic-forge's `ralph-loop` workflow (`af run ralph-loop`), 
 - Write the index and plan paths relative to the repository root, and the run directory root as an absolute path
 - When the repository's task documents carry frontmatter (as its docs conventions or the existing plans show), give the prompt the same frontmatter, with the type the repository uses for prompts
 - Name skills as Claude Code invokes them, with the plugin namespace (`esp-skills:esp-ship`): the runner's sessions are Claude Code sessions
+- Resolve `{{orchestrate_script}}` to an absolute path. The path of an installed plugin changes with its version, so the prompt tells the iteration to find `orchestrate.mjs` in the installed esp-skills plugin when that path is missing
 - The run directory of milestone `<NN>` is `<runs-root>/<epic-slug>-<NN>`, where `<runs-root>` is `runs.root` of the config resolved to an absolute path
 
 ## Slots
@@ -25,6 +30,7 @@ The prompt runs on agentic-forge's `ralph-loop` workflow (`af run ralph-loop`), 
 - **`{{max_iterations}}`**: the number of milestones not done, plus about a quarter for resumed iterations, at least `5`
 - **`{{runs_root}}`**: `runs.root` as an absolute path
 - **`{{epic_slug}}`**: the slug of the epic folder, without its date
+- **`{{orchestrate_script}}`**: the absolute path of the plugin's `orchestrate.mjs`, resolved from `../../../../scripts/orchestrate.mjs` at fill time (the prompt runs in a session that has no skill directory)
 - **`{{base}}`**: the branch every milestone starts from and merges into (`pr.base`, else the default branch)
 - **`{{ship_flags}}`**: the esp-ship options settled in the question rounds (see Loop Settings in SKILL.md), long names, without `--branch` and `--run-dir`
 - **`{{gates}}`**: the push gate esp-ship runs (the repository's `.esp-skills/config.json` or the gates esp-ship finds), and what CI runs on the pull request
@@ -36,6 +42,8 @@ The prompt runs on agentic-forge's `ralph-loop` workflow (`af run ralph-loop`), 
 
 ````text
 <!--
+Fallback runner: the first choice is the esp-orchestrate skill on {{index_path}}. Never run both at the same time.
+
 Run from {{repo_path}} with agentic-forge's ralph-loop workflow. One iteration ships one whole milestone through esp-ship, from its branch to its merged pull request. Re-run the same command to continue: the loop resumes from the state on GitHub and in the esp-ship run directories.
 
 af run ralph-loop --var "max_iterations={{max_iterations}}" --var "completion_promise=COMPLETED" --var "task=Read {{prompt_path}} (relative to the repository root) in full and follow it."
@@ -57,6 +65,23 @@ Read only what you need to orchestrate; the esp-ship builders read the plan, its
 2. **The plan's header**: its title and the branch it names.
 
 The design and the questions document beside the index are for esp-ship's builders and for the owner: read them only to record or resolve a blocked milestone.
+
+## Check the Epic Lock
+
+Before anything else, in every iteration, run from the repository root:
+
+```bash
+node "{{orchestrate_script}}" lock --epic {{index_path}}
+```
+
+When that path does not exist, find `orchestrate.mjs` in the newest installed version of the esp-skills plugin (its `scripts/` folder) and use it. Never skip the check.
+
+The command prints JSON. Go on only when it exits 0 with `held` `false` (also for a `stale` lock, whose session is gone). Any other result ends the loop with a one-line note (see [Loop Signals](#loop-signals)):
+
+- **Held** (exit 1 with `held` `true`): an orchestrator holds the epic, or the session list cannot be read (`reason` says why). The note names the `session_id` and the `run_dir`, with the `reason` when there is one
+- **Not checked** (no script found, another exit code, no JSON, or a script that does not know `lock --epic`): the note says the lock could not be checked, with the error
+
+Never work the epic beside an orchestrator.
 
 ## Find the Milestone
 
@@ -123,7 +148,7 @@ A blocked milestone stops the loop: the next milestone never starts before this 
 
 ## Loop Signals
 
-Stop the iteration without a signal after a merged milestone that is not the last, or when esp-ship paused on its session budget. End the loop only when every milestone of the index has a merged pull request, when `{{base}}` does not hold the index yet, or when a milestone is blocked and recorded (see [Milestone Blocked](#milestone-blocked)), or an open `Merge blocked` entry already names the current milestone. To end the loop, output:
+Stop the iteration without a signal after a merged milestone that is not the last, or when esp-ship paused on its session budget. End the loop only when every milestone of the index has a merged pull request, when `{{base}}` does not hold the index yet, when an orchestrator holds the epic or its lock could not be checked (see [Check the Epic Lock](#check-the-epic-lock): write the one-line note before the signal), or when a milestone is blocked and recorded (see [Milestone Blocked](#milestone-blocked)), or an open `Merge blocked` entry already names the current milestone. To end the loop, output:
 
 ```json
 { "ralph_complete": true, "promise": "COMPLETED" }

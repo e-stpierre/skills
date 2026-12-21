@@ -16,7 +16,7 @@ Arguments work like a standard CLI: discrete values are named options with a sho
 - `/esp-skills:esp-merge --pr 42` - Merge PR 42 once its checks, threads, reviews and branch protection allow it, with the method the repo allows
 - `/esp-skills:esp-review --target "PR 123"` - Review a pull request across correctness, security, tests and conventions, with classified findings
 - `/esp-skills:esp-prd Let users save a search and get notified of new results` - Define a product requirement (a bug, a story, an epic or a product) as a PRD, with question rounds in plain language, its decisions and a questions document
-- `/esp-skills:esp-epic docs/tasks/2026-12-08_saved-searches/prd-saved-searches.md` - Design and plan a multi-PR epic from a PRD: the technical design, one plan per pull request and the loop prompt that ships them
+- `/esp-skills:esp-epic docs/tasks/2026-12-08_saved-searches/prd-saved-searches.md` - Design and plan a multi-PR epic from a PRD: the technical design, one plan per pull request, and an index that `esp-orchestrate` reads first, with a ralph loop prompt as the fallback
 - `/esp-skills:esp-plan --type feature Add OAuth login` - Plan a feature as parseable milestones in a run directory
 - `/esp-skills:esp-ship Fix the off-by-one in the pager` - Ship a small prompt to a merged PR in one session (the inline track), moving to milestones when it is not small
 - `/esp-skills:esp-ship https://github.com/o/r/issues/31` - Ship an issue: triage picks the inline track or a generated plan from its size
@@ -30,6 +30,13 @@ Arguments work like a standard CLI: discrete values are named options with a sho
 - `/esp-skills:esp-analyze --type security` - Analyze the codebase for security issues
 - `/esp-skills:esp-qna How does OAuth 2.0 work?` - Get a concise answer without code changes
 - `/esp-skills:esp-config set --key pr.draft true` - Change a configuration default
+
+### Choosing a Skill
+
+- **`esp-ship`**: one pull request, or one milestone of a plan: a prompt, an issue, a plan or a task list, built, reviewed and merged in one session
+- **`esp-orchestrate`**: an epic, a larger request or several pull requests (possibly in several repositories): one child session per unit, started from a Claude Code session on Desktop or the phone. Claude Code only. Set it up with the [orchestrator setup guide](../../docs/orchestrator-setup.md)
+- **`esp-epic`**: design and plan work that spans several pull requests. It writes an epic ready for `esp-orchestrate` first, and a ralph loop prompt as the fallback runner
+- **`esp-ralph`**: a task list (an improvement backlog, a findings document), one task per iteration, run as a background workflow. Not a runner for an epic
 
 ### Install
 
@@ -107,6 +114,7 @@ Codex shipping stays `Degraded` until the pause-and-resume check of a later rele
 
 ## Documentation
 
+- **[Orchestrator Setup](../../docs/orchestrator-setup.md)** - Prepare a PC and a phone for `esp-orchestrate`: the Desktop and phone settings, keeping the PC awake, a first run, versioning the run files and the fallback loop
 - **[Cost and Tokens](../../docs/cost-and-tokens.md)** - Where the tokens of a long run go, and the patterns that keep them low
 
 ## Agents
@@ -152,17 +160,17 @@ Subagents spawned by the workflow skills. Each ends with a short markdown reply 
 
 ### SDLC
 
-| Skill                         | Description                                                                             |
-| ----------------------------- | --------------------------------------------------------------------------------------- |
-| `/esp-skills:esp-prd`         | **Beta** - Define or refine a product requirement as a PRD, with its open questions     |
-| `/esp-skills:esp-plan`        | **Beta** - Create or amend a machine-readable implementation plan                       |
-| `/esp-skills:esp-ship`        | **Beta** - Any task to merged PR: inline, or as verified milestones                     |
-| `/esp-skills:esp-orchestrate` | **Beta** - An epic or a multi-PR change to merged code, through child sessions          |
-| `/esp-skills:esp-epic`        | **Beta** - Design and plan a multi-PR epic: design, one plan per PR and the loop prompt |
-| `/esp-skills:esp-ralph`       | **Beta** - Run a task list as a ralph loop workflow, one task per iteration             |
-| `/esp-skills:esp-recap`       | **Beta** - Recap runs, report their risks, or answer with sources                       |
-| `/esp-skills:esp-retro`       | **Beta** - Retro of runs and sessions: context budget, tokens, durations, errors        |
-| `/esp-skills:esp-analyze`     | **Beta** - Analyze codebase for bugs, debt, docs, security, or style                    |
+| Skill                         | Description                                                                               |
+| ----------------------------- | ----------------------------------------------------------------------------------------- |
+| `/esp-skills:esp-prd`         | **Beta** - Define or refine a product requirement as a PRD, with its open questions       |
+| `/esp-skills:esp-plan`        | **Beta** - Create or amend a machine-readable implementation plan                         |
+| `/esp-skills:esp-ship`        | **Beta** - Any task to merged PR: inline, or as verified milestones                       |
+| `/esp-skills:esp-orchestrate` | **Beta** - An epic or a multi-PR change to merged code, through child sessions            |
+| `/esp-skills:esp-epic`        | **Beta** - Design and plan a multi-PR epic: design, one plan per PR, ready to orchestrate |
+| `/esp-skills:esp-ralph`       | **Beta** - Run a task list as a ralph loop workflow, one task per iteration               |
+| `/esp-skills:esp-recap`       | **Beta** - Recap runs, report their risks, or answer with sources                         |
+| `/esp-skills:esp-retro`       | **Beta** - Retro of runs and sessions: context budget, tokens, durations, errors          |
+| `/esp-skills:esp-analyze`     | **Beta** - Analyze codebase for bugs, debt, docs, security, or style                      |
 
 ### Runtime
 
@@ -424,6 +432,7 @@ In this example, `.env` is copied into the worktree, `assets/` (a large folder o
 - **Windows**: a folder is linked with a junction, and a linked file is copied, because a file link needs extra rights
 - **Commands**: each `run` entry is a shell command that runs inside the worktree, one after the other, under one time limit of `timeout_minutes` for all of them (default `15`; a command running past it is stopped with its child processes). The output goes to `esp-worktree-setup.log` in the git directory of the worktree, not in the worktree
 - **Failure**: a failed setup stops the run before any work, with the failed command, the end of its output and the path of the log in the error. The worktree is kept, and a resume (or running the branch phase again) continues at the failed command. A command that succeeded does not run again. The run reads `worktrees.setup` from its frozen config: to correct a wrong command or path, edit `config.snapshot.json` in the run directory, and `.esp-skills/config.json` for later runs
+- **In an orchestrator run**: each child worktree reads `.worktreeinclude` and `worktrees.setup` as committed on the base branch, over the frozen config of the run, so a setup that one milestone merges prepares the worktrees of the next ones. To correct a committed command or path, merge the fix into the base branch
 - **Where it applies**: only worktrees are set up. A branch in the main checkout and an existing branch checked out there have nothing to set up
 - **Not shareable**: a worktree shares files, not running resources. Fixed ports, the GPU and local databases cannot be used by two worktrees at the same time. The `## Parallel Work` section of an epic index declares them per milestone (`- 03: gpu`, `- 05, 06: shared database, port 5173`), so `esp-orchestrate` does not run those milestones together
 
@@ -537,6 +546,7 @@ node scripts/orchestrate.mjs outcome --run-dir <run>
 - **Waking**: `orchestrate.mjs wait` sleeps in the background with no tokens spent until something happens: a report, a dead or quiet child, a permission prompt, a usage limit, a merged or closed pull request, a raised item, a finished wait
 - **Recovery and decisions**: `record` reads what a child came to and returns the response: resume, a fix or an investigation, a decision, a question to the owner, or a critical stop. `--autonomy` picks who decides; at `ask-important`, a question never holds work: its default is applied and a later answer is applied where the work stands. A stopped unit blocks only its dependents, the run ends `partial`, and a merged unit is never reverted
 - **Waits**: `scripts/wait-for.mjs` polls in the background with no tokens spent: `command --run <cmd>` until it exits 0, or `pr --repo <owner/name> --head <branch>` (or `--author`, with `--base` and a `--title` regex) until a matching PR exists. `--state <file>` keeps the deadline across restarts, and a reached deadline hands the unit to the owner
+- **Epic lock**: `lock take --session-id <id>` takes the run lock and, for an epic, the epic lock (`<runs.root>/.locks/epic-<slug>.json`), so no second orchestrator and no new ralph loop iteration works the epic. `lock --epic <index>` reports it (see [Epics](#epics))
 - **Housekeeping**: when `record` (or `resume`) lands a merged unit, it runs `scripts/housekeep.mjs` in the same call: it fast-forwards the base, removes the worktrees of the run (a background child's, the unit's esp-ship run's) and deletes the merged local branch. It never pushes or forces, keeps a Desktop worker's worktree and branch, and leaves a dirty checkout alone, named in the `outcome` (`orchestrate.housekeeping: false` skips it)
 
 ```bash
@@ -628,16 +638,20 @@ A request goes from the product question to merged code through three documents,
 
 ### Epics
 
-`esp-epic` designs and plans work that spans several pull requests for an outer ralph loop that ships one pull request per iteration with esp-ship: `inputs -> explore -> question rounds -> design -> outline -> write index, plans, prompt -> validate -> [review -> question rounds] -> report`. It starts from a PRD, a design, a request, source documents (a review report, an analysis) or an existing epic (`--epic`, to update or realign it).
+`esp-epic` designs and plans work that spans several pull requests for `esp-orchestrate` first, and for an outer ralph loop as the fallback, which ships one pull request per iteration with esp-ship: `inputs -> explore -> question rounds -> design -> outline -> write index, plans, prompt -> validate -> [review -> question rounds] -> report`. It starts from a PRD, a design, a request, source documents (a review report, an analysis) or an existing epic (`--epic`, to update or realign it).
 
 - **Design**: `design-<slug>.md` holds the technical calls; the index and the plans cite its decisions by ID. A PRD's product decisions are settled, its questions for engineering are asked, and every requirement is covered, deferred or decided against. `--design-only` stops after the design and its review, so it can be approved before the plan is written
 
 - **Context**: explorer subagents, one per focus (each area the epic touches, the repository conventions and gates, a long source document, the state of an existing epic, the web when versions matter), on the `explorer` model
 - **Alignment**: question rounds with a recommended option first, as many as the request leaves open: none for a clear request, twenty or more for an unclear one. The answers become dated decisions in the design (or the PRD for a product decision), the open questions go to the questions document, and the outline of milestones is approved before the documents are written
-- **Documents**: in a dated folder beside the repository's task folders, `00_<slug>.md` (the index, per the shared loop plan structure), `<NN>_<milestone>.md` (one plan per pull request, whose task list esp-ship imports as is) and `prompt-<slug>-loop.md` (the loop prompt, which finds the next milestone from GitHub and fixed esp-ship run directories, so a cut iteration resumes). The milestone plans hold no loop or git instructions: the prompt owns the flow. Every plan passes `plan.mjs import` before the skill ends
+- **Documents**: in a dated folder beside the repository's task folders, `00_<slug>.md` (the index, per the shared loop plan structure), `<NN>_<milestone>.md` (one plan per pull request, whose task list esp-ship imports as is) and `prompt-<slug>-loop.md` (the loop prompt, which finds the next milestone from GitHub and fixed esp-ship run directories, so a cut iteration resumes). The milestone plans hold no loop or git instructions: the runner owns the flow (the orchestrator, or the loop prompt). Every plan passes `plan.mjs import` before the skill ends
 - **Review**: one reviewer subagent on the session model reads the documents as an iteration would and reports inconsistencies, gaps, wrong premises, sizing and loop risks; the A-Fix findings are applied and the others asked (`--skip-review` skips it)
 
-The terms: an epic is the folder, a milestone is one plan and one pull request (one esp-ship run, one loop iteration), and a task is one commit built by one esp-ship builder. The prompt is written for agentic-forge's `ralph-loop` (`af run ralph-loop`, the command in its header): each iteration is a top-level `claude -p` session, so esp-ship spawns its builders and verifiers in fresh contexts. The esp-ralph skill is not a runner for an epic, since its iterations cannot spawn subagents.
+- **Parallel work**: the index can carry an optional `## Parallel Work` section: a `**Mode**` line (`auto` or `sequential`), then one list item per group of milestones with its exclusive resources (`- 03: gpu`, `- 05, 06: shared database, port 5173`). Milestones overlap only when none depends on the other, their `**Files**` lists are disjoint and present, and they share no resource. The section holds what is true of the work, never how many children run: that stays in the configuration. A sequential epic is as valid as a parallel one
+- **Validation**: before it ends, the skill reads the index with `orchestrate.mjs intake --epic` and `pool --epic`, so an index the orchestrator cannot read is not delivered, and reports the parallel limit, the worker count and the milestones that cannot overlap, each with its reason
+- **Epic lock**: only one runner works an epic at a time. `esp-orchestrate` takes an epic lock under `runs.root`, and the loop prompt starts each iteration with `orchestrate.mjs lock --epic <index>`: the command prints JSON and exits 1 while a live orchestrator holds the epic (also when the session list cannot be read). The loop goes on only when the check says the lock is free, and ends when it is held or could not be checked. The check runs only at the start of an iteration, so stop a running loop, at once or when its iteration ends, before starting the orchestrator. A prompt written before the check never runs it: write it again with `esp-epic` to keep using the loop
+
+The terms: an epic is the folder, a milestone is one plan and one pull request (one esp-ship run, one loop iteration), and a task is one commit built by one esp-ship builder. The prompt, the fallback runner, is written for agentic-forge's `ralph-loop` (`af run ralph-loop`, the command in its header): each iteration is a top-level `claude -p` session, so esp-ship spawns its builders and verifiers in fresh contexts. The esp-ralph skill is not a runner for an epic, since its iterations cannot spawn subagents.
 
 ### Codex
 
@@ -1005,7 +1019,7 @@ node scripts/codex.mjs doctor
 - `[-t|--track <track>]` - `inline` or `orchestrated`, instead of the triage choice
 - `[-L|--plan-mode <mode>]` - `auto`, `skip` (no planning model) or `always` (default: `ship.plan_mode`)
 - `[-R|--review <mode>]` - `auto`, `internal`, `pr`, `both` or `none` (default: `ship.review_mode`)
-- `[-a|--model <alias>]` - Builder model for every milestone (`opus`, `sonnet`, `haiku`, `fable`)
+- `[-a|--model <model>]` - Builder model for every milestone: a tier (`trivial`, `low`, `medium`, `high`), an alias (`opus`, `sonnet`, `haiku`, `fable`) or a harness model name
 - `[-m|--max-rounds <n>]` - PR fix rounds (default: `fix-review.max_rounds`)
 - `[-r|--reviewers <name>...]` - Reviewers to wait for and fix (default: `fix-review.wait.default_reviewers`)
 - `[-i|--interactive <mode>]` - `off`, `plan` (approve the plan or the inline approach) or `all` (also review findings, PR rounds and merge) (default: `defaults.interactive`)
@@ -1077,7 +1091,7 @@ node scripts/codex.mjs doctor
 - `[-a|--autonomy <level>]` - `ask-all`, `ask-important` (the kinds in `orchestrate.ask_on` go to the owner, with the default applied meanwhile) or `full-auto` (default: `orchestrate.autonomy`)
 - `[-l|--max-parallel <n>]` - Children running at once, `1` to `4` (default: `orchestrate.max_parallel`)
 - `[-L|--launcher <launcher>]` - `auto`, `desktop` (a pool of Desktop workers) or `background` (background sessions) (default: `orchestrate.launcher`)
-- `[-O|--only <range>]` - The milestones of an epic this run takes, as IDs and ranges in checklist order (`03-05`, `M2-M4,M7`); needs an epic
+- `[-O|--only <range>]` - The milestones of an epic this run takes, as IDs and ranges in checklist order, comma-separated (`03-05`, `M2-M4,M7`); the others never start. Kept for the epic a request leads to, dropped with a warning when the request ends as one pull request
 - `[request]` - What to take to merged code: an epic index, a document or task list, a prompt, a GitHub issue or pull request URL (required unless resuming)
 
 **Examples:**
@@ -1145,8 +1159,8 @@ node scripts/codex.mjs doctor
 - `[-s|--skip-review]` - Skip the reviewer subagent and its question rounds
 - `[-D|--design-only]` - Write and review the design and its questions document, then stop before the plan
 - `[-e|--epic <path>]` - An existing epic index to update or realign; done milestones stay unchanged
-- `[-o|--output <dir>]` - Folder of a new epic (default: the folder of the PRD or design, else a dated folder beside the repository's task folders, confirmed first)
-- `[context]` - The request: a PRD, a design, free text, document paths, an issue, or a mix
+- `[-o|--output <dir>]` - Folder of a new epic (default: the folder of the PRD or design, else a dated folder beside the repository's task folders, confirmed first; ignored with `--epic`)
+- `[context]` - The request: a PRD, a design, free text, document paths, an issue, or a mix (required unless `--epic`)
 
 **Examples:**
 
@@ -1165,8 +1179,11 @@ node scripts/codex.mjs doctor
 # Plan from a prompt into a given folder, without the review step
 /esp-skills:esp-epic --skip-review --output docs/tasks/2026-12-06_sync Add offline editing and server sync to the todo app
 
-# Plan an epic, then run its loop prompt with agentic-forge from the repository root
+# Plan an epic, then ship it with the orchestrator
 /esp-skills:esp-epic Rework the importer into a plugin system, one PR per importer
+/esp-skills:esp-orchestrate docs/tasks/2026-12-07_importer-plugins/00_importer-plugins.md
+
+# The fallback: run its loop prompt with agentic-forge from the repository root (it checks the epic lock first)
 af run ralph-loop --var "max_iterations=8" --var "completion_promise=COMPLETED" --var "task=Read docs/tasks/2026-12-07_importer-plugins/prompt-importer-plugins-loop.md (relative to the repository root) in full and follow it."
 
 # Realign an existing epic with new decisions and add a milestone
@@ -1179,9 +1196,9 @@ af run ralph-loop --var "max_iterations=8" --var "completion_promise=COMPLETED" 
 
 - `[-y|--yes]` - Launch without the review step (always on in a headless session)
 - `[-P|--prompt <file>]` - Launch this prompt file as it is: no detection, no building, no review
-- `[-m|--max-iterations <n>]` - Most iterations of this launch (default: `ralph.max_iterations`)
-- `[-a|--model <alias>]` - Model of every iteration (`opus`, `sonnet`, `haiku`, `fable`; default: the session model)
-- `[-e|--effort <level>]` - Reasoning effort of every iteration (`low` to `max`)
+- `[-m|--max-iterations <n>]` - Most iterations of this launch (default: `ralph.max_iterations`, `25`)
+- `[-a|--model <model>]` - Model of every iteration: an alias (`opus`, `sonnet`, `haiku`, `fable`) or a tier (`trivial`, `low`, `medium`, `high`) that maps to one (default: the session model)
+- `[-e|--effort <level>]` - Reasoning effort of every iteration: `low`, `medium`, `high`, `xhigh` or `max` (default: the agent's own)
 - `[-d|--run-dir <path>]` - Reuse a run and its `prompt.md` and `notes.md`, to relaunch after a stop
 - `[source]` - A document that tracks its own work (an improvement backlog, a findings document), an esp-plan plan, or a free-text task
 

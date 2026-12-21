@@ -1,5 +1,5 @@
 interface:
   display_name: "ESP Epic"
-  short_description: "Plan a multi-PR epic and its ralph loop prompt"
+  short_description: "Plan a multi-PR epic, ready to orchestrate"
 policy:
   allow_implicit_invocation: true

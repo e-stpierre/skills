@@ -51,7 +51,7 @@ import {
   GRAPH_COMMANDS
 } from "./lib/orchestrate/recover.mjs";
 import { cmdReport } from "./lib/orchestrate/report.mjs";
-import { cmdLock, cmdResume } from "./lib/orchestrate/resume.mjs";
+import { cmdLock, cmdLockEpic, cmdResume } from "./lib/orchestrate/resume.mjs";
 import { cmdPool, cmdSchedule } from "./lib/orchestrate/schedule.mjs";
 import {
   cmdInit,
@@ -188,6 +188,12 @@ Commands:
                        (<runs.root>/.locks/epic-<slug>.json), each naming the session. A lock
                        of another live session is refused, one whose session is gone is taken
                        over. show; release --session-id <id>
+  lock --epic <index>  Whether an orchestrator holds the epic (no sub-command, no run directory;
+                       [--project-dir <path>] picks the config that gives runs.root). Prints
+                       { epic, held, session_id, run_dir, taken_at, path }: exit 1 with held true
+                       while a live session holds the lock, and when the session list cannot be
+                       read (reason says why); exit 0 with held false when there is no lock, or
+                       with stale true when its session is gone. The ralph loop runs it first
   outcome              What landed, what did not and why, the decisions by risk, the deferred
                        and open items, the checkouts housekeeping left dirty and its other
                        issues, and the command that resumes the run. status: merged, partial,
@@ -448,6 +454,8 @@ export function run(argv, env = process.env) {
     case "resume":
       return { output: cmdResume(options, env) };
     case "lock":
+      if (args.length === 0 && options.epic !== undefined)
+        return cmdLockEpic(options, env);
       return { output: cmdLock(args, options, env) };
     case "outcome":
       return { output: cmdOutcome(options, env) };

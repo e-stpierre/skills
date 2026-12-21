@@ -256,8 +256,12 @@ export function freeBranch(state, branch, target, paths = []) {
   return detached;
 }
 
-/** Run the worktree setup of milestone 02 (worktree-setup.mjs) in the worktree. */
-function setupChildWorktree({ worktree, repo, runDir, env }) {
+/**
+ * Run the worktree setup (worktree-setup.mjs) in the worktree. It reads the
+ * setup of the latest base, since an earlier unit of the run may have merged
+ * it after the config was frozen.
+ */
+function setupChildWorktree({ worktree, repo, base, runDir, env }) {
   const res = spawnSync(
     process.execPath,
     [
@@ -267,7 +271,9 @@ function setupChildWorktree({ worktree, repo, runDir, env }) {
       "--project-dir",
       repo,
       "--run-dir",
-      runDir
+      runDir,
+      "--config-ref",
+      latestBase(repo, base)
     ],
     { encoding: "utf8", env, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }
   );
@@ -454,6 +460,7 @@ export function startChild(options, env = process.env) {
   const setup = setupChildWorktree({
     worktree: worktree.path,
     repo,
+    base,
     runDir: dir,
     env
   });

@@ -10,7 +10,7 @@ Adds offline editing and server sync to the todo app. The phase ends when two de
 
 ### Working a Milestone
 
-1. Create the document's branch from the latest `main`, once the previous milestone is merged
+1. Create the document's branch from the latest `main`, once every milestone it needs is merged
 2. Deliver it with the esp-ship skill: each task becomes one verified commit
 3. The full gates run once before the push: `pnpm check`, `pnpm typecheck`, `pnpm test`
 4. One bot review round, then the merge. A milestone that halts stops the loop and adds an entry to [Open Questions](#open-questions)
@@ -18,7 +18,7 @@ Adds offline editing and server sync to the todo app. The phase ends when two de
 ## Branches and Pull Requests
 
 - One branch per milestone, named in its document, never reused
-- No milestone starts before the previous one is merged
+- A milestone starts once every milestone it needs is merged, as its `(needs ...)` row says
 - Never merge with a failing check or a dismissed review
 
 ## Milestones
@@ -26,6 +26,15 @@ Adds offline editing and server sync to the todo app. The phase ends when two de
 - [x] 01 Local store: `01_local-store.md`
 - [ ] 02 Sync protocol: `02_sync-protocol.md` (needs 01)
 - [ ] 03 Conflict resolution: `03_conflict-resolution.md` (needs 02)
+- [ ] 04 Offline indicator: `04_offline-indicator.md` (needs 01)
+
+## Parallel Work
+
+**Mode**: `auto`
+
+Milestones 02 and 04 need only 01, so their order is free, but both start the dev server: they run one after the other, never together. The exclusive resources:
+
+- 02, 04: dev server, port 5173
 
 ## Decisions
 

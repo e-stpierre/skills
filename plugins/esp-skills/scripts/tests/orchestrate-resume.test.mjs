@@ -15,6 +15,7 @@ import { childBrief } from "../lib/orchestrate/brief-child.mjs";
 import { openPrOf } from "../lib/orchestrate/launch-background.mjs";
 import {
   cmdLock,
+  cmdLockEpic,
   cmdResume,
   epicLockPath,
   runLockPath
@@ -567,6 +568,104 @@ describe("locks", () => {
       shown.locks.map((l) => l.held),
       [null, null]
     );
+  });
+
+  describe("lock --epic", () => {
+    const index = "/repo/_docs/tasks/2026-03-02_bakery/index.md";
+    const check = (io, options = {}) =>
+      cmdLockEpic({ epic: index, "project-dir": tmp, ...options }, env, { io });
+    const epicEnv = () => {
+      // The runs root comes from the project config, as for a fresh intake.
+      write(join(tmp, ".esp-skills", "config.json"), {
+        runs: { root: runsRoot }
+      });
+    };
+    const hold = (session) =>
+      write(epicLockPath(runsRoot, "bakery"), {
+        session_id: session,
+        run_dir: "/other/run",
+        taken_at: STARTED
+      });
+
+    test("a live session holding the epic exits 1 and names the run", () => {
+      epicEnv();
+      hold("orch-1");
+      const sessions = [{ sessionId: "orch-1", status: "busy" }];
+      const { output, exitCode } = check(fakeIo({ sessions }).io);
+      assert.equal(exitCode, 1);
+      assert.equal(output.held, true);
+      assert.equal(output.epic, "bakery");
+      assert.equal(output.session_id, "orch-1");
+      assert.equal(output.run_dir, "/other/run");
+      assert.equal(output.taken_at, STARTED);
+      assert.equal(output.path, epicLockPath(runsRoot, "bakery"));
+    });
+
+    test("no lock is not held", () => {
+      epicEnv();
+      const { output, exitCode } = check(fakeIo().io);
+      assert.equal(exitCode, 0);
+      assert.equal(output.held, false);
+      assert.equal(output.session_id, null);
+      assert.equal(output.stale, undefined);
+    });
+
+    test("a lock whose session is gone is stale", () => {
+      epicEnv();
+      hold("orch-1");
+      const { output, exitCode } = check(
+        fakeIo({ sessions: [{ sessionId: "orch-1", state: "done" }] }).io
+      );
+      assert.equal(exitCode, 0);
+      assert.equal(output.held, false);
+      assert.equal(output.stale, true);
+      assert.equal(output.session_id, "orch-1");
+    });
+
+    test("sessions that cannot be listed count as held", () => {
+      epicEnv();
+      hold("orch-1");
+      const { output, exitCode } = check(fakeIo({ listError: "no claude" }).io);
+      assert.equal(exitCode, 1);
+      assert.equal(output.held, true);
+      assert.match(output.reason, /cannot be listed.*no claude/);
+    });
+
+    test("the lock that a fresh start takes is the one it finds", () => {
+      epicEnv();
+      const slugged = { index, slug: "bakery", title: "Bakery" };
+      setup({ units: [ship("01")], epic: slugged });
+      take("orch-1", fakeIo().io);
+      const sessions = [{ sessionId: "orch-1", status: "idle" }];
+      const { output, exitCode } = check(fakeIo({ sessions }).io);
+      assert.equal(exitCode, 1);
+      assert.equal(output.run_dir, dir);
+    });
+
+    test("the CLI exits 1 through the fake session list", () => {
+      epicEnv();
+      hold("orch-1");
+      const sessionsFile = join(tmp, "sessions.json");
+      write(sessionsFile, [
+        { id: "c1", sessionId: "orch-1", state: "working" }
+      ]);
+      write(join(tmp, "scenario.json"), { sessions: sessionsFile });
+      const cliEnv = {
+        ...env,
+        ESP_CLAUDE_CMD: JSON.stringify([process.execPath, FAKE_CLAUDE]),
+        ESP_FAKE_CLAUDE: join(tmp, "scenario.json")
+      };
+      const result = run(
+        ["lock", "--epic", index, "--project-dir", tmp],
+        cliEnv
+      );
+      assert.equal(result.exitCode, 1);
+      assert.equal(result.output.held, true);
+    });
+
+    test("it needs an index", () => {
+      assert.throws(() => cmdLockEpic({}, env), /needs an index/);
+    });
   });
 
   test("take and release need --session-id", () => {

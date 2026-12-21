@@ -353,6 +353,40 @@ describe("rows and mode", () => {
       [["oven"], ["oven", "port 5173"]]
     );
   });
+
+  test("the example index gives the expected graph", () => {
+    const example = readFileSync(
+      join(HERE, "..", "..", "references", "examples", "loop-plan-index.md"),
+      "utf8"
+    );
+    const names = [
+      "01_local-store",
+      "02_sync-protocol",
+      "03_conflict-resolution",
+      "04_offline-indicator"
+    ];
+    const index = epic(
+      "",
+      Object.fromEntries(
+        names.map((n) => [
+          `${n}.md`,
+          planText(`feature/${n.replace("_", "-")}`, [`src/${n}.js`])
+        ])
+      )
+    );
+    writeFileSync(index, example);
+    const out = intake(index);
+    assert.equal(out.mode, "auto");
+    assert.deepEqual(
+      out.units.map((u) => [u.id, u.depends_on, u.resources]),
+      [
+        ["01", [], []],
+        ["02", ["01"], ["dev server", "port 5173"]],
+        ["03", ["02"], []],
+        ["04", ["01"], ["dev server", "port 5173"]]
+      ]
+    );
+  });
 });
 
 describe("an unreadable epic", () => {

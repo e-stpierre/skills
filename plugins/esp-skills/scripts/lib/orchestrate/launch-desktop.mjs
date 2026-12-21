@@ -341,7 +341,7 @@ function prelude({ worker, held, branch, base, repo, dir }) {
     "",
     `1. \`git -C ${wt} status --porcelain\` must print nothing. Else change nothing, and report \`failed\` with the files left uncommitted.`,
     `2. ${move}`,
-    `3. \`node ${pathArg(SETUP_SCRIPT)} --worktree ${wt} --project-dir ${pathArg(repo)} --run-dir ${pathArg(dir)}\` must print status done.`
+    `3. \`node ${pathArg(SETUP_SCRIPT)} --worktree ${wt} --project-dir ${pathArg(repo)} --run-dir ${pathArg(dir)} --config-ref origin/${quoteArg(base)}\` must print status done.`
   ];
 }
 

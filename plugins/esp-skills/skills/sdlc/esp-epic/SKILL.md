@@ -1,6 +1,6 @@
 ---
 name: esp-epic
-description: Technical design and epic plan for an agentic-forge ralph loop that ships one pull request per iteration with esp-ship. Use to design and plan work that spans several pull requests, from a PRD or a request, or to update an existing epic.
+description: Technical design and epic plan, one pull request per milestone, for esp-orchestrate to ship (or a ralph loop as the fallback). Use to design and plan work that spans several pull requests, from a PRD or a request, or to update an existing epic.
 argument-hint: "[-s|--skip-review] [-D|--design-only] [-e|--epic <path>] [-o|--output <dir>] [context]"
 ---
 
@@ -8,7 +8,7 @@ argument-hint: "[-s|--skip-review] [-D|--design-only] [-e|--epic <path>] [-o|--o
 
 ## Overview
 
-Design and plan a body of work too large for one pull request as an epic: a technical design with the architecture and the technical decisions, an index with the order and the rules every milestone follows, one plan document per milestone (one pull request each, with a task list esp-ship imports as is), and the loop prompt that ships the milestones one per iteration through the esp-ship skill, run by agentic-forge's ralph loop, whose iterations are top-level sessions that can spawn esp-ship's subagents (see [loop-prompt.md](references/loop-prompt.md)). It starts from a PRD written by the esp-prd skill, a design, or any request. Explorer subagents gather the context, question rounds settle the technical calls and the split with the user, and a reviewer subagent checks the written documents before a last round of questions.
+Design and plan a body of work too large for one pull request as an epic: a technical design with the architecture and the technical decisions, an index with the order, the parallel work and the rules every milestone follows, one plan document per milestone (one pull request each, with a task list esp-ship imports as is), and a loop prompt. The epic is written for the esp-orchestrate skill first, which reads the index as is and ships each milestone in its own session. The loop prompt is the fallback runner: agentic-forge's ralph loop ships one milestone per iteration (see [loop-prompt.md](references/loop-prompt.md)). It starts from a PRD written by the esp-prd skill, a design, or any request. Explorer subagents gather the context, question rounds settle the technical calls and the split with the user, and a reviewer subagent checks the written documents before a last round of questions.
 
 `inputs -> explore -> question rounds -> design -> [design only: review -> report] -> outline -> write index, plans, prompt -> validate -> [review -> question rounds] -> report`
 
@@ -43,10 +43,12 @@ If the line above holds no arguments or an unreplaced placeholder, read them fro
 ## Core Principles
 
 - This session orchestrates and writes: explorers and the reviewer return reports, and only this session edits the epic documents
-- The design holds the technical calls; the index holds the order and the rules of the loop. A decision lives in one document (see Decisions in requirement-docs.md), and the index and the plans cite it by ID
+- The epic is for the orchestrator first: an index its reader refuses is never delivered. It holds what is true of the work (dependencies, files, exclusive resources, owner gates); the autonomy and the number of children of a run stay in the configuration
+- Parallel work is allowed, never a goal: never split a milestone or drop a dependency to gain it
+- The design holds the technical calls; the index holds the order and the rules of the milestones. A decision lives in one document (see Decisions in requirement-docs.md), and the index and the plans cite it by ID
 - A PRD's product decisions are settled: build on them, and ask again only when the code contradicts one or makes it far more costly (see Conflicts in Question Rounds)
 - Every milestone plan is self-contained: an agent that reads only the index and that plan, with the files it cites, can ship it. Each task carries its evidence (paths, findings, decisions) and its acceptance criteria
-- One milestone is one pull request, shipped by one esp-ship run: its tasks fit esp-ship's milestone budget, and its task list passes `plan.mjs import` as written
+- One milestone with a plan is one pull request, shipped by one esp-ship run: its tasks fit esp-ship's milestone budget, and its task list passes `plan.mjs import` as written
 - The owner decides scope and direction: ask what only the owner can settle, decide the rest with the recommended option. Open questions never block: the documents state what stays undecided, and the questions document holds every open question
 - Follow the repository's conventions for task documents (folder, naming, frontmatter, the docs skill and the markdown skill it requires) and the esp-markdown skill for every document
 - Run every script as a shell command. Paths are relative to this skill's directory (a reference file's paths are relative to that file). Resolve a path to an absolute one before running a command with it: commands run from the user's repository. A bare script name (`plan.mjs`) is the plugin's script, `../../../scripts/<name>` from this directory
@@ -56,10 +58,11 @@ If the line above holds no arguments or an unreplaced placeholder, read them fro
 ### Terms
 
 - **Epic**: one folder: the design, the index, the milestone plans, the loop prompt, the questions document, and the PRD when there is one
-- **Milestone**: one plan of the epic, shipped as one pull request by one esp-ship run, in one loop iteration
+- **Milestone**: one plan of the epic, shipped as one pull request by one esp-ship run
+- **Owner gate**: a checklist row with no plan document, for what only the owner can do (an approval, a purchase, a login). The owner opens it by ticking it
 - **Task**: one `T<n>` package of a milestone plan, built by one esp-ship builder subagent as one verified commit (esp-ship imports each task as one step of its own plan, which its scripts call a milestone)
 
-The milestone plans hold no loop or git instructions: the loop prompt owns the flow, from the branch to the merge.
+The milestone plans hold no loop or git instructions: the runner (the orchestrator, or the loop prompt) owns the flow, from the branch to the merge.
 
 ### Configuration
 
@@ -90,12 +93,23 @@ Run them as [question-rounds.md](../../../references/question-rounds.md) says, f
 - **The PRD's questions for engineering**: every open question of the questions document with `**For**: engineering`
 - **Conflicts**: a PRD requirement or decision the code contradicts or makes far more costly, asked as B-Scope. A product answer becomes a `P<n>` decision appended to the PRD
 - **The plan**: the output folder (see Output Folder), problems the explorers found, improvements worth proposing, and, unless `--design-only`, the split and order of milestones and the loop settings (see Loop Settings)
+- **Exclusive resources**: what two milestones cannot use at the same time (the GPU, a fixed port, a shared database), and which milestones use it
+- **Ignored files**: what the work needs in a new worktree that git does not track (`.env`, large assets, installed packages), and whether each is copied, linked or installed
+- **Owner gates**: what only the owner can do, and the milestones that wait for it
 
-An open question that a milestone depends on is settled before the loop starts when it can be. When it cannot, pick one with the owner: order the milestone last and let the loop stop there, add a spike milestone that answers it, or build on an assumed decision that a question in the questions document asks the owner to confirm.
+An open question that a milestone depends on is settled before the first milestone starts when it can be. When it cannot, pick one with the owner: order the milestone last and let the run stop there, add a spike milestone that answers it, or build on an assumed decision that a question in the questions document asks the owner to confirm.
+
+**Run by a `plan` child of an orchestrator run** (its brief names the run and gives a `queue add` command): ask nothing in this session and use no question tool, at any step (rounds, output folder, outline, review). Take each decision at the autonomy level the brief states, and send each open one to the queue with the brief's command, as a question with its options and the default you applied:
+
+```bash
+node <orchestrate.mjs of the brief> queue add --run-dir <run> --unit <unit> --kind question --title '<question, one line>' --detail '<evidence>' --choice '<option a>' --choice '<option b>' --recommended a --default a
+```
+
+Leave out `--blocks`: the work continues on the default, and the documents record it as an `assumed` decision (see Recording in question-rounds.md). Only a question with no safe default takes `--blocks <unit>`, and ends the work as the brief says.
 
 ### Loop Settings
 
-Settle these in the question rounds, recommending the repository's config values, and write them into the index's working rules and the loop prompt:
+Settle these in the question rounds, recommending the repository's config values, and write them into the index's working rules and the loop prompt. The autonomy and the number of children of an orchestrator run are not among them:
 
 - **esp-ship options** of every milestone: the review mode (`--review`), the reviewers (`--reviewers`), the fix rounds (`--max-rounds`) and the merge policy (`--merge-policy`)
 - **Test scope**: what a task's validation runs, and what only the push gate, CI or the owner runs
@@ -109,7 +123,7 @@ A new epic writes into the folder of the PRD or design given as `[context]`, bes
 - `questions-<slug>.md`: the open questions, shared with the PRD when there is one
 - `00_<slug>.md`: the index
 - `<NN>_<milestone-slug>.md`: one plan per milestone, numbered in checklist order from `01`
-- `prompt-<slug>-loop.md`: the loop prompt
+- `prompt-<slug>-loop.md`: the loop prompt, the fallback runner
 - `prd-<slug>.md` and the source documents the epic closes, when there are any and the user wants them kept beside it
 
 ### Updating an Epic
@@ -135,10 +149,28 @@ Update the loop prompt when a setting changed, and its `max_iterations` for the 
    - Done when every focus has reported, and each fact the plans need has a path or a source.
 5. **Align with the user**: run question rounds (see Question Rounds). With a design given as `[context]`, its decisions are settled like a PRD's. Done when no open point would change the design or a plan, or every one is in the questions document, or recorded as assumed in a non-interactive session.
 6. **Write the design**: read [design-template.md](references/design-template.md) and write `design-<slug>.md`, or update the design given as `[context]` or found in the folder. Remove every question the rounds answered from `questions-<slug>.md`, and add the ones left open (create the document when the folder has none). Done when every technical answer of the question rounds is in the design, every PRD requirement is covered, deferred or decided against in its Requirement Coverage, and every open point is in the questions document. With `--design-only`, validate the design as step 10 does for the design, review it (step 11, design only), and report (step 12).
-7. **Outline**: split the work into milestones: one pull request each, in one area of the code, with at most `max_milestones` tasks (about eight is the target), ordered so each one leaves the project working, with real dependencies only. Put shared groundwork in an early milestone, and a milestone that waits on an open question last or behind its spike. Present the outline (number, title, branch, dependencies, task count, the requirements each covers) and ask the user to approve or adjust it, unless the request already fixed the split. Done when the outline is approved or fixed by the request.
-8. **Write the index and the plans**: read [loop-plan.md](../../../references/loop-plan.md) and its two examples, and the earlier epics of the repository when the conventions explorer found any. Write the index (goal and sources with links to the PRD and the design, how the folder is organized, working a milestone with the loop settings, branches and pull requests, the milestones checklist with the order rules and a dependency graph when it branches, the decisions that bind every milestone each citing its `D<n>` or `P<n>`, deferred items, verified facts with their date, open questions as a link to the questions document, references), then one plan per milestone (branch, end state, required reading with the design, technical decisions citing their `D<n>`, the task checklist, one section per task with every field loop-plan.md lists, and the `R<n>` each task delivers). Each `**Validation**` line follows the test scope. Done when every milestone of the outline has its plan, and every requirement of the PRD and every finding of the sources is covered by a task, deferred in the index, or decided against.
-9. **Write the loop prompt**: read [loop-prompt.md](references/loop-prompt.md) and fill its template into `prompt-<slug>-loop.md`. Done when it holds no `{{` and every slot has content.
-10. **Validate**: run the Checks of loop-plan.md on the index and every plan not done, and fix each plan until its import (check 3) prints `valid: true` with at most `max_milestones` milestones. Check the design and the questions document: every decision has its ID and date, every ID a plan or the index cites exists, the questions document holds only open questions and its `**Next ID**` is above every ID used. Check that every relative link resolves. Done when every check passes on every document.
+7. **Outline**: split the work into milestones: one pull request each, in one area of the code, with at most `max_milestones` tasks (about eight is the target), ordered so each one leaves the project working, with real dependencies only. Put shared groundwork in an early milestone, and a milestone that waits on an open question last or behind its spike.
+   - **Worktree setup**: when the repository has none and the answers show the work needs one (see Ignored files), the first milestone adds it (`.worktreeinclude` and `worktrees.setup`, see [Worktree Setup](../../../README.md#worktree-setup)) and every later one needs it: the orchestrator reads the setup from the base branch for each new worktree. A repository that has a setup, or needs none, gets no such milestone.
+   - **Owner gates**: a gate holds every milestone below it in the checklist, so place it as low as its dependents allow.
+   - Present the outline (number, title, branch, dependencies, exclusive resources, task count, the requirements each covers, the gates) and ask the user to approve or adjust it, unless the request already fixed the split. Done when the outline is approved or fixed by the request.
+8. **Write the index and the plans**: read [loop-plan.md](../../../references/loop-plan.md) and its two examples, and the earlier epics of the repository when the conventions explorer found any. Write the index (goal and sources with links to the PRD and the design, how the folder is organized, working a milestone with the loop settings, branches and pull requests, the milestones checklist with the order rules and a dependency graph when it branches, the parallel work, the decisions that bind every milestone each citing its `D<n>` or `P<n>`, deferred items, verified facts with their date, open questions as a link to the questions document, references), then one plan per milestone (branch, end state, required reading with the design, technical decisions citing their `D<n>`, the task checklist, one section per task with every field loop-plan.md lists, and the `R<n>` each task delivers). Each `**Validation**` line follows the test scope.
+   - **`## Parallel Work`**: always write it, from the answers: the `**Mode**` line, then the exclusive resources by milestone. With `auto`, no other line of the index states a strict order. A pair of independent milestones that shares files has its reason here, in a sentence.
+   - **Task files**: `**Files**` on every task, with the files or folders it changes: a missing list keeps its milestone from running beside any other.
+   - **Owner gate rows**: `- [ ] **<what the owner does>** (needs <numbers>)`, with no link. Without `(needs ...)`, the gate waits on every row above it.
+   - Done when every milestone of the outline has its plan or its gate row, the index has its `## Parallel Work`, and every requirement of the PRD and every finding of the sources is covered by a task, deferred in the index, or decided against.
+9. **Write the loop prompt**, the fallback runner: read [loop-prompt.md](references/loop-prompt.md) and fill its template into `prompt-<slug>-loop.md`. Done when it holds no `{{` and every slot has content.
+10. **Validate**: run the Checks of loop-plan.md on the index and every plan not done, and fix each plan until its import (check 3) prints `valid: true` with at most `max_milestones` milestones. Check the design and the questions document: every decision has its ID and date, every ID a plan or the index cites exists, the questions document holds only open questions and its `**Next ID**` is above every ID used. Check that every relative link resolves. Then read the epic as the orchestrator does (both commands write nothing; not with `--design-only`):
+
+    ```bash
+    node "../../../scripts/orchestrate.mjs" intake --epic <index> --project-dir <repo-root>
+    node "../../../scripts/orchestrate.mjs" pool --epic <index> --project-dir <repo-root>
+    ```
+
+    - **`intake`**: fix each error it lists (`line <n>: ...`, a line of the index) and run it again until it exits 0. Then check that `mode`, and the `depends_on` and `resources` of each unit, match the outline, and add the `**Files**` of every task in the `files_missing` of a unit not merged.
+    - **`pool`**: keep for the report the milestones that can run together (`units`, `peak`), the parallel limit (`max_parallel`), the workers (`workers`, with `pool_spare` spare ones), the `reason` when the peak is below the limit, and each pair in `apart` with its shared `files` or `resources`. `missing_files` must be empty. A pair in `apart` is reported, not fixed: change the split only when the owner agrees.
+    - **Environment failure** (no `origin` remote, `gh` missing or not signed in): not an error of the index. The report says that the orchestrator did not read the index, and why, with no parallel limit or worker count.
+    - Done when every check passes on every document, and both commands exit 0 or the report names the environment failure.
+
 11. **Review** (unless `--skip-review`): read [review.md](references/review.md) and delegate the review to one subagent with a fresh context window and the session model (pass no model), briefed as review.md shows, with `<plugin-root>` this skill's `../../..` resolved to an absolute path. Without subagents, run the brief in this session. Act on its findings as review.md says, with question rounds for the B points, then validate again (step 10).
     - In Claude Code, use the `general-purpose` agent type.
     - Done when every finding is applied, answered or rejected with a reason, and step 10 passes again.
@@ -146,7 +178,7 @@ Update the loop prompt when a setting changed, and its `max_iterations` for the 
 
 ## Output Guidance
 
-A short report: the folder, the design, the milestones, the decisions, what is left open, and how to start the loop.
+A short report: the folder, the design, the milestones, the decisions, the parallel work (from step 10, with the dependencies from `depends_on`), what is left open, and how to start the epic: the orchestrator first, the loop as the fallback.
 
 ```markdown
 ### Epic: Post follow-up (8 milestones)
@@ -154,17 +186,24 @@ A short report: the folder, the design, the milestones, the decisions, what is l
 **Folder**: `_docs/tasks/2026-12-06_post-follow-up/`
 
 - `design-post-follow-up.md`: 9 technical decisions, 3 alternatives rejected, every PRD requirement covered
-- `00_post-follow-up.md`: index, 2 deferred items
+- `00_post-follow-up.md`: index, read by the orchestrator with no error, 2 deferred items
 - `01_reporting-and-tax-correctness.md` ... `08_platform-bff-auth.md`: 8 plans, 41 tasks, every import valid
-- `prompt-post-follow-up-loop.md`: loop prompt for agentic-forge's ralph loop, 10 iterations
+- `prompt-post-follow-up-loop.md`: fallback runner, a prompt for agentic-forge's ralph loop, 10 iterations
 - `questions-post-follow-up.md`: 1 open question (blocks 08, ordered last)
+
+**Parallel work**: mode `auto`, at most 3 milestones at once (for example 03, 05 and 06), 5 workers (2 spare). These cannot overlap:
+
+- 02 and 03: both change `src/api/routes.ts`
+- 04 and 05: both use port 5173
+- Dependencies: 01 comes before every other milestone, 05 needs 02, 06 needs 04, 07 needs 03 and 05, 08 needs 07
 
 **Questions**: 3 rounds, 14 answered (2 questions for engineering from the PRD). **Review**: 9 findings, 6 fixed, 2 answered, 1 rejected (already covered by 03 T4)
 
 Next:
 
-1. Review the folder, then merge it to `main`: the loop starts from the index on `main`
-2. Start the loop with the `af run ralph-loop` command in the prompt's header, from the repository root
+1. Review the folder, then merge it to `main`: both runners start from the index on `main`
+2. Start the orchestrator, in a Claude Code session at the repository root (it needs Claude Code): `/esp-skills:esp-orchestrate _docs/tasks/2026-12-06_post-follow-up/00_post-follow-up.md`
+3. Fallback, never at the same time: the `af run ralph-loop` command in the prompt's header, from the repository root
 ```
 
-With `--design-only`, report the design, the questions document and the next step: run the esp-epic skill on the design once it is approved. For an update, list the milestones changed, added and left untouched instead of the full list, and the decisions added. In a non-interactive session, list each assumed decision.
+With `--design-only`, report the design, the questions document and the next step: run the esp-epic skill on the design once it is approved. For an update, list the milestones changed, added and left untouched instead of the full list, and the decisions added. In a non-interactive session, list each assumed decision. Run by a `plan` child of an orchestrator run, list each one with its queue item (`AO-<n>`), ask nothing, and leave out the next steps: the brief says how the child ends.
