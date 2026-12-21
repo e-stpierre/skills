@@ -93,6 +93,30 @@ function readJson(path) {
   }
 }
 
+// Keys removed from the schema that older configs and frozen run snapshots
+// still hold: dropped on read so a run started before the removal resumes.
+const REMOVED_KEYS = ["orchestrate.unit_mode", "orchestrate.write_back"];
+
+/** Remove the keys of REMOVED_KEYS from a config layer, in place; return it. */
+export function dropRemovedKeys(data) {
+  for (const key of REMOVED_KEYS) {
+    const parts = key.split(".");
+    const parent = parts
+      .slice(0, -1)
+      .reduce(
+        (node, part) => (isPlainObject(node) ? node[part] : undefined),
+        data
+      );
+    if (isPlainObject(parent)) delete parent[parts.at(-1)];
+  }
+  return data;
+}
+
+/** Read a config layer (a user, project or snapshot file) without its removed keys. */
+function readLayer(path) {
+  return dropRemovedKeys(readJson(path));
+}
+
 let cachedSchema;
 export function loadSchema() {
   cachedSchema ??= readJson(SCHEMA_PATH);
@@ -179,7 +203,7 @@ export function loadConfig(options = {}) {
     if (!existsSync(paths.snapshot)) {
       throw new ConfigError(`Config snapshot not found: ${paths.snapshot}`);
     }
-    const snapshot = readJson(paths.snapshot);
+    const snapshot = readLayer(paths.snapshot);
     assertValid(snapshot, paths.snapshot);
     config = deepMerge(config, snapshot);
     layers.push({ layer: "user", path: paths.user, used: false });
@@ -194,7 +218,7 @@ export function loadConfig(options = {}) {
       if (layer === "user" && paths.base) {
         // The base snapshot takes the place of the user layer.
         layers.push({ layer, path, used: false });
-        const data = readJson(paths.base);
+        const data = readLayer(paths.base);
         assertValid(data, paths.base);
         config = deepMerge(config, data);
         layers.push({ layer: "base", path: paths.base, used: true });
@@ -204,7 +228,7 @@ export function loadConfig(options = {}) {
       const duplicate = layer === "project" && path === paths.user;
       const used = !duplicate && existsSync(path) && statSync(path).isFile();
       if (used) {
-        const data = readJson(path);
+        const data = readLayer(path);
         assertValid(data, path);
         config = deepMerge(config, data);
       }
@@ -329,7 +353,7 @@ export function cmdValidate(file, options) {
   if (file) {
     const path = resolve(file);
     if (!existsSync(path)) throw new ConfigError(`File not found: ${path}`);
-    assertValid(readJson(path), path);
+    assertValid(readLayer(path), path);
     return { valid: true, files: [path] };
   }
   const { layers } = loadConfig(options);

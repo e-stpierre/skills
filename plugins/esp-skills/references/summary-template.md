@@ -48,7 +48,7 @@ A parent run that shipped several units keeps every section above, written from 
 
 - **Decided on a Default**: each queue item decided on a default that the owner did not answer (`default_applied` set, the answer not from the owner), high risk first: item ID, unit, the option applied, the decision ID, and whether the owner is still asked (`waiting`). A merge on a default (an irreversible change) comes first. `None.` when every decision was the owner's or routine
 - **Not Landed**: each unit of `not_landed` in the outcome, with its status and why (`why`, the recovery tried), and the resume command when one can continue
-- **Status**: the outcome status: `merged` (every unit landed), `partial` (some units landed, others stopped or blocked), `awaiting-human`, `halted` or `failed`
+- **Status**: the outcome status: `merged` (every unit landed), `partial` (some units landed, others stopped or blocked), `awaiting-human`, `halted` or `failed`; `canceled` when the owner stopped the run
 - **Outcome**: what landed in which repository, what is left, the dirty checkouts that housekeeping left alone, and the resume command when a unit is not done (the esp-orchestrate skill with `--resume --run-dir <run-dir>`)
 - **Units**: one line per unit, in dependency order: ID, kind, repository, status, pull request and merge commit, or the stop reason (a blocked unit names the dependency that stopped)
 - **Decisions**, **Critical Findings**, **Review Comment Resolution**: the parent decisions (intake, sizing, merge policy, critical stops), then the items of each unit worth attention, prefixed with the unit ID

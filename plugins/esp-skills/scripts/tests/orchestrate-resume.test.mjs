@@ -264,6 +264,25 @@ describe("resume after a restart", () => {
     assert.doesNotMatch(brief, /--resume/);
   });
 
+  test("openPrOf keeps the found pull request of a resumed await-pr unit", () => {
+    const found = { pr: pr(9) };
+    assert.equal(openPrOf({ id: "02", kind: "await-pr" }, found, true), pr(9));
+    assert.equal(openPrOf({ id: "02", kind: "await-pr" }, found, false), pr(9));
+    assert.equal(openPrOf({ id: "01", kind: "ship" }, found, true), null);
+    assert.equal(openPrOf({ id: "01", kind: "ship" }, found, false), pr(9));
+    const brief = childBrief(
+      { id: "02", kind: "await-pr", title: "Wait" },
+      {
+        runDir: dir,
+        worktree: "/work/02",
+        attempt: 2,
+        resume: true,
+        pr: openPrOf({ kind: "await-pr" }, found, true)
+      }
+    );
+    assert.match(brief, /--resume --run-dir /);
+  });
+
   test("a dead child with neither a run nor a pull request starts anew", () => {
     setup({ units: [ship("01")], entries: { "01": running("01") } });
     const { io } = fakeIo();

@@ -184,6 +184,15 @@ describe("child briefs", () => {
     );
   });
 
+  test("a resumed await-pr brief resumes the run of the pull request its wait found", () => {
+    const text = childBrief(
+      unitOf("await-pr"),
+      optionsFor("await-pr", { resume: true })
+    );
+    assert.match(text, /--resume --run-dir /);
+    assert.doesNotMatch(text, /--pr https:/);
+  });
+
   test("a fix brief works on its branch, or ships its own pull request", () => {
     assert.match(
       childBrief(unitOf("fix"), optionsOf()),

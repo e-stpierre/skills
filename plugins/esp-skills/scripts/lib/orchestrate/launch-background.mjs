@@ -379,12 +379,12 @@ export function startedRun(unit, dir) {
 }
 
 /**
- * The open pull request a child takes over with esp-ship --pr, when no
- * esp-ship run of it exists (`resume` false): the one recorded on a ship
- * unit, or the one the wait of an await-pr unit found.
+ * The open pull request a child takes over: on a ship unit, the one recorded
+ * when no esp-ship run of it exists (`resume` false); on an await-pr unit,
+ * the one its wait found, resumed or not (its brief adopts it either way).
  */
 export const openPrOf = (unit, entry, resume) =>
-  !resume && ["ship", "await-pr"].includes(unit.kind)
+  unit.kind === "await-pr" || (!resume && unit.kind === "ship")
     ? (entry?.pr ?? null)
     : null;
 

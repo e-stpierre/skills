@@ -591,6 +591,30 @@ describe("run directory snapshot", () => {
     assert.equal(pr.draft, true);
   });
 
+  test("--run-dir reads a snapshot that holds the removed orchestrate keys", () => {
+    const runDir = join(root, "run");
+    writeJson(join(runDir, "config.snapshot.json"), {
+      pr: { base: "release" },
+      orchestrate: { unit_mode: "inline", write_back: true, max_parallel: 2 }
+    });
+    const pr = cli("get", "pr", "--run-dir", runDir);
+    assert.equal(pr.code, 0, pr.stderr);
+    assert.equal(pr.json().base, "release");
+    const orchestrate = cli("get", "orchestrate", "--run-dir", runDir).json();
+    assert.equal(orchestrate.max_parallel, 2);
+    assert.equal("unit_mode" in orchestrate, false);
+    assert.equal("write_back" in orchestrate, false);
+  });
+
+  test("a user layer with the removed orchestrate keys still loads", () => {
+    writeJson(join(home, "config.json"), {
+      orchestrate: { unit_mode: "spawn", write_back: false }
+    });
+    const { config } = loadConfig({ projectDir: project, env });
+    assert.equal("unit_mode" in config.orchestrate, false);
+    assert.equal("write_back" in config.orchestrate, false);
+  });
+
   test("--run-dir of a missing directory fails", () => {
     const result = cli("get", "pr", "--run-dir", join(root, "none"));
     assert.equal(result.code, 1);

@@ -22,7 +22,7 @@ Take one request to merged code from a session the owner starts on Claude Deskto
 - **`[-a|--autonomy <level>]`** (optional): Who decides for this run: `ask-all` (every decision goes to the owner, and its unit waits), `ask-important` (the kinds in `orchestrate.ask_on` go to the owner, and the recommended default is applied meanwhile) or `full-auto` (nothing is asked; each decision is made and logged). Defaults to `orchestrate.autonomy` (`ask-important`).
 - **`[-l|--max-parallel <n>]`** (optional): Children running at once, `1` to `4`. Defaults to `orchestrate.max_parallel` (`3`).
 - **`[-L|--launcher <launcher>]`** (optional): How children run: `auto` (the pool of Desktop workers when this session has the Desktop session tools, else background sessions), `desktop` or `background`. Defaults to `orchestrate.launcher` (`auto`).
-- **`[-O|--only <range>]`** (optional): The milestones of an epic this run takes, as IDs and ranges in checklist order, comma-separated (`03-05`, `M2-M4,M7`). The others never start, and the run ends when these are done. Needs an epic.
+- **`[-O|--only <range>]`** (optional): The milestones of an epic this run takes, as IDs and ranges in checklist order, comma-separated (`03-05`, `M2-M4,M7`). The others never start, and the run ends when these are done. It applies to an epic: given with a request that is not one yet, it is kept for the epic the request leads to, and dropped with a warning when the request ends as one pull request.
 - **`[request]`** (required unless resuming): What to take to merged code: the path of an epic index, a document or task list, a prompt, a GitHub issue or pull request URL.
 
 ### Values
@@ -123,7 +123,7 @@ Every turn this session runs, whatever woke it (the owner, the exit of `wait`, a
 
 The run ends when the brief's next action is `outcome` (step 8 of Instructions). When it shows nothing running, nothing to start, no question and no event, and still not `outcome`, every unit left is blocked: report it as in Output Guidance, and stop.
 
-A message from the owner is handled at step 2 of the turn it starts: an answer, a correction, a change of priority, autonomy or limits, pause, stop, or a new task (see owner.md). A stop starts nothing new: the running children finish, and the run ends with them.
+A message from the owner is handled at step 2 of the turn it starts: an answer, a correction, a change of priority, autonomy or limits, pause, stop, or a new task (see owner.md). A stop starts nothing new: the running children finish, and the run ends with them, with the status `canceled`.
 
 ### Events
 
@@ -161,10 +161,10 @@ A `start` action marked `(wait start)` is a `check` unit, or an `await-pr` unit 
 
 ## Instructions
 
-1. **Parse arguments**: read each option by its short or long name (`-a full-auto` or `--autonomy full-auto`, `--only=03-05` too), and the trailing `[request]`. An unknown `--autonomy` or `--launcher` value, a `--max-parallel` outside `1` to `4`, `--only` without an epic, or no `[request]` on a new run is a usage error: report it and stop. Done when every argument is read.
+1. **Parse arguments**: read each option by its short or long name (`-a full-auto` or `--autonomy full-auto`, `--only=03-05` too), and the trailing `[request]`. An unknown `--autonomy` or `--launcher` value, a `--max-parallel` outside `1` to `4`, or no `[request]` on a new run is a usage error: report it and stop. Done when every argument is read.
 2. **Resume** (with `--resume` only): the run is `--run-dir`, else the `path` of `runs.mjs index --workflow esp-orchestrate --status running --limit 1`; none is a usage error. Run `orchestrate.mjs resume --session-id <id>` (in Claude Code, the session ID is `${CLAUDE_SESSION_ID}`). It takes the locks, keeps the children still alive and sends the others again. Tell the owner what it kept, restarted and lost in a few lines, then go to step 7: this turn is typed, so the lost workers are opened again. Done when `resume` exits 0.
 3. **Preflight** (see Preflight): `<repo-root>` is the git root of the current directory (`git rev-parse --show-toplevel`). Done when the first three checks pass and the warnings are noted for the start message.
-4. **Run and intake**: create the run with `runs.mjs create`, write the request as given to `<run-dir>/request.md`, then `orchestrate.mjs init` with the long form of each option given (`--max-parallel`, `--autonomy`, `--launcher`, `--only`). Then the graph:
+4. **Run and intake**: create the run with `runs.mjs create`, write the request as given to `<run-dir>/request.md`, then `orchestrate.mjs init` with the long form of each option given (`--max-parallel`, `--autonomy`, `--launcher`, and `--only` only when the request is an epic index). For any other request, record the range for the follow-on run with `runs.mjs notes --append "--only <range> for the epic" --from operator --run-dir <run-dir>`. Then the graph:
    - **An epic index**: `intake --epic <index> --record`. Its `warnings` go into the start message
    - **Anything else**: write the graph as intake.md says (one `ship` unit for a request that fits one pull request, one `plan` unit for a larger one, `adopt`, `check` and `await-pr` units for open pull requests and other repositories), then `intake --graph <run-dir>/graph.draft.json`, fix every error it lists, and run it again with `--record`
 
@@ -184,7 +184,7 @@ A `start` action marked `(wait start)` is a `check` unit, or an `await-pr` unit 
 
 7. **Open the workers, then start**: with Desktop workers, open the pool now (see Workers): this is a typed turn. Only then start the first units, and go into the loop. Done when the workers are recorded with `child started` and the first units run.
 8. **Loop** (see The Loop) until the brief's next action is `outcome`. Done when it is.
-9. **Outcome and summary**: `orchestrate.mjs outcome`. Make the `child archive` calls, then `lock release --session-id <id>`. Write `<run-dir>/summary.md` per the summary template and its esp-orchestrate section (`status` is the outcome status, `pr: null`), with the decisions taken on a default first, then what did not land, then the deferred items: none of them is started without a request. Set `runs.mjs update --status <outcome status>`, and push the end of the run when `finished` is in `orchestrate.notify`. Done when `runs.mjs check <run-dir>/summary.md` passes.
+9. **Outcome and summary**: `orchestrate.mjs outcome`. Make the `child archive` calls, then `lock release --session-id <id>`. Write `<run-dir>/summary.md` per the summary template and its esp-orchestrate section (`status` is the outcome status, or `canceled` when the owner stopped the run, `pr: null`), with the decisions taken on a default first, then what did not land, then the deferred items: none of them is started without a request. Set `runs.mjs update --status <status>` with that same status, and push the end of the run when `finished` is in `orchestrate.notify`. Done when `runs.mjs check <run-dir>/summary.md` passes.
 10. **Report** (see Output Guidance), ending with the reply.
 
 ## Output Guidance
@@ -210,7 +210,7 @@ Summary: 5 of 6 milestones landed; 04 waits for the payment keys decision.
 Blockers: Q2 keep the sandbox keys or switch to live (https://github.com/acme/bakery/pull/27)
 ```
 
-The reply status comes from the outcome status: `merged` is `done`, a run with a unit waiting for the owner is `needs-decision` (each question in `Blockers:`), `halted` and `failed` stay as they are, and `partial` is `failed` otherwise. For a run that did not land every unit, name the stopped units with their reasons, the pull requests left open, and the resume command.
+The reply status comes from the outcome status: `merged` is `done`, a run with a unit waiting for the owner is `needs-decision` (each question in `Blockers:`), `halted` and `failed` stay as they are, `canceled` (an owner stop) is `done` with the units not started named in `Summary:`, and `partial` is `failed` otherwise. For a run that did not land every unit, name the stopped units with their reasons, the pull requests left open, and the resume command.
 
 ## Templates
 
