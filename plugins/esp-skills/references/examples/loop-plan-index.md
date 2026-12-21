@@ -32,7 +32,7 @@ Adds offline editing and server sync to the todo app. The phase ends when two de
 
 **Mode**: `auto`
 
-Milestones 02 and 04 need only 01, so they may overlap. Both start the dev server, so they never run together. The exclusive resources:
+Milestones 02 and 04 need only 01, so their order is free, but both start the dev server: they run one after the other, never together. The exclusive resources:
 
 - 02, 04: dev server, port 5173
 
