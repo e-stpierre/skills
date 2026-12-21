@@ -17,12 +17,24 @@ A loop plan is an index, with its milestones either in the index or in one sub-p
 - **Working a milestone**: the numbered steps every iteration follows, from the branch to the merge, naming the delivery skill (esp-ship in an epic), the full gates and the review round
 - **Branches and pull requests** (when units are pull requests): one branch per milestone, the order rule (the previous one merged first), and what never happens (a merge with a failing check)
 - **Milestones**: the tracker, a checklist in order with the dependencies of each item, linking each sub-plan
+- **Parallel Work** (optional): what is true of the work for the orchestrator (see below). Without it, milestones run in order only when the index says so
 - **Decisions**: the choices that bind every milestone, which agents never edit. In an epic with a design (see [requirement-docs.md](requirement-docs.md)), each one cites the `D<n>` or `P<n>` decision it comes from, and the design holds its rationale
 - **Build rules**: test scope (what a task runs, what it never runs), purity or layering rules, the evidence bar for a criterion, and the bar for asking the user
 - **Verified facts** (optional): library versions and APIs checked, with the date
 - **Open questions**: where a blocked agent writes a question for the user: a section of the index, or a link to the epic's questions document
 
 See [loop-plan-index.md](examples/loop-plan-index.md).
+
+#### Parallel Work
+
+The optional `## Parallel Work` section holds what is true of the work, never how a run behaves (the number of children and the autonomy stay in the configuration):
+
+- A `**Mode**` line: `auto` or `sequential`
+- One list item per group of milestones, naming the exclusive resources of those milestones: `- 03: gpu` or `- 05, 06: shared database, port 5173`
+
+Without the section, the mode is `auto`, or `sequential` when the index states a strict order elsewhere (for example "no milestone starts before the previous one is merged"). An index that wants parallel work says so with `**Mode**: auto` and states no such strict order.
+
+Parallel work is allowed, never a goal. Two milestones overlap only when neither depends on the other, their `**Files**` lists are present and disjoint, they share no exclusive resource, and the mode is not `sequential`. A plan never invents independence to gain parallelism, and a sequential epic is as valid as a parallel one.
 
 ### Milestone
 
@@ -39,7 +51,7 @@ See [loop-plan-milestone.md](examples/loop-plan-milestone.md).
 
 Run each check on the source and every sub-plan it links. Each one passes, or names the gap:
 
-1. **Units**: every unit has an ID, a place in the order and its dependencies. A unit sized for one iteration: at most about eight tasks, in one area of the code. A larger one is a split candidate
+1. **Units**: every unit has an ID, a place in the order and its dependencies. A milestone plan names the `**Files**` of each task, since a missing list keeps a milestone from overlapping. A unit sized for one iteration: at most about eight tasks, in one area of the code. A larger one is a split candidate
 2. **Tracker**: the document says how a unit is marked done and in progress, and an iteration can update it (a checklist, or a status line per unit)
 3. **Tasks** (an epic): `node "../scripts/plan.mjs" import <milestone file> --run-dir <tmp>` prints `valid: true` for every milestone document not done, so esp-ship can import it without a planning model. Each error it prints is a gap
 4. **Acceptance**: every task has at least one checkable criterion and a validation command scoped to its tests
