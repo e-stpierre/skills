@@ -132,7 +132,7 @@ A message from the owner is handled at step 2 of the turn it starts: an answer, 
 - **`usage-limit`**: `record --unit <id> --case usage-limit --until <reset time>`. Start nothing until `limit-reset`
 - **`limit-reset`**: the held units are offered again by the brief: start them
 - **`queue`**: a child raised an item. Triage it: `decide` for a choice, `unit add` for a bug that blocks a unit, `queue defer` for the rest (see recovery.md)
-- **`wait-done`**: `wait record <id> --result <file>`, with the wait-for.mjs state the event names
+- **`wait-done`**: `wait record <id> --result <file>`, with the wait-for.mjs state file the event names: an ended wait writes its outcome there
 - **`critical-cleared`**: the check of a critical stop passes: `critical clear <id> --by orchestrator`, then start what it held
 - **`check-failing`**: a critical check failed five times in a row: tell the owner what is still missing
 - **A heartbeat** (the wait printed no event): nothing happened; go on with step 3
@@ -162,7 +162,7 @@ A `start` action marked `(wait start)` is a `check` unit, or an `await-pr` unit 
 ## Instructions
 
 1. **Parse arguments**: read each option by its short or long name (`-a full-auto` or `--autonomy full-auto`, `--only=03-05` too), and the trailing `[request]`. An unknown `--autonomy` or `--launcher` value, a `--max-parallel` outside `1` to `4`, or no `[request]` on a new run is a usage error: report it and stop. Done when every argument is read.
-2. **Resume** (with `--resume` only): the run is `--run-dir`, else the `path` of `runs.mjs index --workflow esp-orchestrate --status running --limit 1`; none is a usage error. Run `orchestrate.mjs resume --session-id <id>` (in Claude Code, the session ID is `${CLAUDE_SESSION_ID}`). It takes the locks, keeps the children still alive and sends the others again. Tell the owner what it kept, restarted and lost in a few lines, then go to step 7: this turn is typed, so the lost workers are opened again. Done when `resume` exits 0.
+2. **Resume** (with `--resume` only): the run is `--run-dir`, else the `path` of `runs.mjs index --workflow esp-orchestrate --status running --limit 1`; none is a usage error. Run `orchestrate.mjs resume --session-id <id>` (in Claude Code, the session ID is `${CLAUDE_SESSION_ID}`). It takes the locks, keeps the children still alive and sends the others again. Tell the owner what it kept, restarted and lost in a few lines, then go to step 7: this turn is typed, so the lost workers are opened again. Each of its `restarted_waits` comes back as a `(wait start)` action of the brief: start it again as Starting a Unit says, with the same state file, so it keeps its deadline. Done when `resume` exits 0.
 3. **Preflight** (see Preflight): `<repo-root>` is the git root of the current directory (`git rev-parse --show-toplevel`). Done when the first three checks pass and the warnings are noted for the start message.
 4. **Run and intake**: create the run with `runs.mjs create`, write the request as given to `<run-dir>/request.md`, then `orchestrate.mjs init` with the long form of each option given (`--max-parallel`, `--autonomy`, `--launcher`, and `--only` only when the request is an epic index). For any other request, record the range for the follow-on run with `runs.mjs notes --append "--only <range> for the epic" --from operator --run-dir <run-dir>`. Then the graph:
    - **An epic index**: `intake --epic <index> --record`. Its `warnings` go into the start message

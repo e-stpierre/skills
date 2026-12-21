@@ -146,11 +146,13 @@ function conflictOf(unit, busy, sequential) {
 // ---------------------------------------------------------------------------
 
 /**
- * The milestone a sequential graph is at: its first ship or gate not landed.
- * Only milestones have an order, so a fix added at the end of the graph still
- * runs before the milestone that waits for it.
+ * The milestone a sequential graph is at: its first ship or gate not landed
+ * that the run may start (`inScope`: not left out by --only). Only milestones
+ * have an order, so a fix added at the end of the graph still runs before the
+ * milestone that waits for it. A milestone outside --only never lands, so it
+ * holds no other: an explicit depends_on still does.
  */
-function currentMilestone(graph, landed) {
+function currentMilestone(graph, landed, inScope = () => true) {
   const milestones = graph.units.filter((u) =>
     ["ship", "gate"].includes(u.kind)
   );
@@ -159,7 +161,7 @@ function currentMilestone(graph, landed) {
     id: u.id,
     depends_on: (u.depends_on ?? []).filter((d) => ids.has(d))
   }));
-  return topoOrder({ units }).find((id) => !landed(id)) ?? null;
+  return topoOrder({ units }).find((id) => !landed(id) && inScope(id)) ?? null;
 }
 
 /** True while a usage limit { until } holds. With no reset time, it holds. */
@@ -183,7 +185,8 @@ const isRepair = (unit) => ["fix", "investigate"].includes(unit.kind);
  * What may start now and why the rest waits, in checklist order, except that
  * the ready fixes and investigations get a slot before the other units, and a
  * fix held with files or resource holds the units that conflict with it:
- * - start: the units to start, all of them together
+ * - start: the units to start, all of them together, with the waits a resume
+ *   left to restart (`restart: true`)
  * - running: the units with a child or a wait
  * - held: the units with every dependency landed that cannot start, each with
  *   a reason: decision (an answer of the owner, see `items`), files,
@@ -205,20 +208,23 @@ export function scheduleOf(
 ) {
   const entryOf = (id) => state.units[id] ?? { status: "pending" };
   const landed = (id) => LANDED.has(entryOf(id).status) || opened.has(id);
+  const scope = scopeOf(graph, state.settings.only);
+  const started = (id) => ["running", "waiting"].includes(entryOf(id).status);
   const sequential = graph.mode === "sequential";
-  const current = sequential ? currentMilestone(graph, landed) : null;
+  const current = sequential
+    ? currentMilestone(
+        graph,
+        landed,
+        (id) => !isOutside(scope, id) || started(id)
+      )
+    : null;
   const closure = dependencyClosure(graph);
   const limited = limitHolds(state.usage_limit, at);
   const awaited = awaitedItems(queue);
   const max = state.settings.max_parallel;
-  const scope = scopeOf(graph, state.settings.only);
   const unlanded = graph.units.filter((u) => !landed(u.id));
   // A unit outside --only never starts; one already running still counts.
-  const left = unlanded.filter(
-    (u) =>
-      !isOutside(scope, u.id) ||
-      ["running", "waiting"].includes(entryOf(u.id).status)
-  );
+  const left = unlanded.filter((u) => !isOutside(scope, u.id) || started(u.id));
   const children = left.filter((u) => entryOf(u.id).status === "running");
   const out = {
     mode: graph.mode ?? "auto",
@@ -235,7 +241,26 @@ export function scheduleOf(
   for (const unit of left) {
     const { id } = unit;
     const entry = entryOf(id);
-    if (["running", "waiting"].includes(entry.status)) {
+    // A wait that a resume marked to restart has no polling process left:
+    // offer it again (wait start relaunches it with its state file).
+    if (
+      entry.status === "waiting" &&
+      state.waits?.[id]?.restart === true &&
+      isWaitUnit(unit, entry)
+    ) {
+      out.start.push({
+        id,
+        kind: unit.kind,
+        title: unit.title,
+        repo_dir: unit.repo_dir ?? null,
+        run_dir: entry.run_dir ?? unit.run_dir ?? null,
+        pr: entry.pr ?? unit.pr ?? null,
+        wait: true,
+        restart: true
+      });
+      continue;
+    }
+    if (started(id)) {
       out.running.push(id);
       continue;
     }

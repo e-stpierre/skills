@@ -364,6 +364,61 @@ describe("only", () => {
     assert.deepEqual(busy.running, ["04"]);
     assert.deepEqual(busy.outside, ["03", "05"]);
   });
+
+  test("a sequential run starts its first milestone inside --only", () => {
+    const graph = {
+      mode: "sequential",
+      units: units().filter((u) => u.kind === "ship")
+    };
+    const out = scheduleOf(
+      {
+        settings: { max_parallel: 4, only: "02-03" },
+        units: Object.fromEntries(
+          graph.units.map((u) => [u.id, { status: "pending" }])
+        )
+      },
+      graph
+    );
+    assert.deepEqual(starts(out), ["02"]);
+    assert.deepEqual(out.held, [
+      { id: "03", reason: "sequential", with: ["02"] }
+    ]);
+    const needs = scheduleOf(
+      {
+        settings: { max_parallel: 4, only: "02" },
+        units: { "01": { status: "pending" }, "02": { status: "pending" } }
+      },
+      {
+        mode: "sequential",
+        units: [ship("01"), ship("02", { depends_on: ["01"] })]
+      }
+    );
+    assert.deepEqual(starts(needs), []);
+    assert.deepEqual(needs.waiting, [{ id: "02", needs: ["01"] }]);
+  });
+});
+
+describe("restarted waits", () => {
+  test("a wait a resume marked to restart is offered again", () => {
+    const units = [other("c1", "check"), other("a1", "await-pr"), ship("s")];
+    const state = {
+      settings: { max_parallel: 3 },
+      units: {
+        c1: { status: "waiting" },
+        a1: { status: "waiting" },
+        s: { status: "pending" }
+      },
+      waits: {
+        c1: { status: "started", restart: true },
+        a1: { status: "started" }
+      }
+    };
+    const out = scheduleOf(state, { units });
+    assert.deepEqual(starts(out), ["c1", "s"]);
+    assert.equal(out.start[0].wait, true);
+    assert.equal(out.start[0].restart, true);
+    assert.deepEqual(out.running, ["a1"]);
+  });
 });
 
 describe("pool", () => {

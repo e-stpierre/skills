@@ -15,7 +15,8 @@
 // With --state <file>, the deadline is persisted: a rerun with the same kind
 // and target after an interrupted wait keeps the first deadline, so a wait cut
 // into slices still ends when the first call said it would. A rerun after a
-// wait that ended starts a new deadline.
+// wait that ended starts a new deadline. An ended wait also writes its outcome
+// (status, summary, outputs) to the state file.
 //
 // The last stdout line is the outcome as JSON ({ status, summary, outputs }).
 // Exit codes: 0 done, awaiting-human (deadline reached) or waiting (--once),
@@ -208,6 +209,8 @@ export function openState(previous, { kind, target, timeoutMinutes, at }) {
       ...previous,
       polls: previous.polls ?? 0,
       errors: previous.errors ?? 0,
+      summary: null,
+      outputs: null,
       resumed_at: at.toISOString()
     };
   return {
@@ -221,6 +224,8 @@ export function openState(previous, { kind, target, timeoutMinutes, at }) {
     errors: 0,
     status: "waiting",
     last_exit: null,
+    summary: null,
+    outputs: null,
     resumed_at: null
   };
 }
@@ -314,10 +319,9 @@ export async function waitFor(
   const subject =
     kind === "command" ? "the command" : "a matching pull request";
 
+  // An ended wait keeps its outcome (summary, outputs) in the state file too,
+  // so the file alone is a valid --result for orchestrate.mjs wait record.
   const outcome = (status, summary, extra = {}) => {
-    state.status = status;
-    if (status !== "waiting") state.ended_at = now().toISOString();
-    writeJson(statePath, state);
     const block = {
       status,
       summary,
@@ -331,6 +335,13 @@ export async function waitFor(
     };
     if (status === "failed" || status === "awaiting-human")
       block.blockers = [summary];
+    state.status = status;
+    if (status !== "waiting") {
+      state.ended_at = now().toISOString();
+      state.summary = summary;
+      state.outputs = block.outputs;
+    }
+    writeJson(statePath, state);
     return block;
   };
 

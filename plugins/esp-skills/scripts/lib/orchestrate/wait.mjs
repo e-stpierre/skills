@@ -223,7 +223,7 @@ export function localSource({ dir, now }) {
       key: `wait:${id}:${file.ended_at}`,
       type: "wait-done",
       unit: id,
-      text: `The ${wait.kind} wait ended ${file.status}. Next: wait record ${id} with its output`
+      text: `The ${wait.kind} wait ended ${file.status}. Next: wait record ${id} --result ${wait.state_file}`
     });
   }
   const reset = limitResetDraft(state, now());
