@@ -329,7 +329,7 @@ export function cmdSet(key, rawValue, options) {
     throw new ConfigError("Usage: set <key> <value>", 2);
   const paths = layerPaths(options);
   const target = options.project ? paths.project : paths.user;
-  const current = existsSync(target) ? readJson(target) : starterConfig();
+  const current = existsSync(target) ? readLayer(target) : starterConfig();
   const value = parseValue(rawValue);
   const next = setValue(current, key, value);
   assertValid(next, `${target} (after set ${key})`);
@@ -341,7 +341,7 @@ export function cmdUnset(key, options) {
   const paths = layerPaths(options);
   const target = options.project ? paths.project : paths.user;
   if (!existsSync(target)) return { path: target, key, removed: false };
-  const current = readJson(target);
+  const current = readLayer(target);
   const removed = getValue(current, key) !== undefined;
   const next = setValue(current, key, undefined);
   assertValid(next, target);

@@ -115,7 +115,7 @@ Check in this order. The first three stop the run with `Status: failed` and the 
 
 Every turn this session runs, whatever woke it (the owner, the exit of `wait`, a resume, a compaction), is the same five moves:
 
-1. **Brief**: run `orchestrate.mjs brief` and read it. It is the only memory of the run
+1. **Brief**: run `orchestrate.mjs brief` and read it, with the notes (`runs.mjs notes --show`) for a pause or a stop of the owner. They are the only memory of the run
 2. **Handle each event**: `events list`, then each event in order (see Events), then `events done <EV-n>...` for the handled ones. Then the `Next allowed actions` of the brief: questions to ask, open items to triage, stopped units to recover
 3. **Start what is ready**: on a turn the owner typed, first open the missing workers (see Workers). Then each `start` action of the brief, in its order (see Starting a Unit)
 4. **Wait**: start `orchestrate.mjs wait --run-dir <run-dir>` in the background. A new wait replaces the previous one, so start it even if one runs
@@ -123,7 +123,7 @@ Every turn this session runs, whatever woke it (the owner, the exit of `wait`, a
 
 The run ends when the brief's next action is `outcome` (step 8 of Instructions). When it shows nothing running, nothing to start, no question and no event, and still not `outcome`, every unit left is blocked: report it as in Output Guidance, and stop.
 
-A message from the owner is handled at step 2 of the turn it starts: an answer, a correction, a change of priority, autonomy or limits, pause, stop, or a new task (see owner.md). A stop starts nothing new: the running children finish, and the run ends with them, with the status `canceled`.
+A message from the owner is handled at step 2 of the turn it starts: an answer, a correction, a change of priority, autonomy or limits, pause, stop, or a new task (see owner.md). A stop starts nothing new, even after a compaction or a resume (the notes hold it): the running children finish, and once `brief` shows no running child, step 9 ends the run with the status `canceled`.
 
 ### Events
 
@@ -183,7 +183,7 @@ A `start` action marked `(wait start)` is a `check` unit, or an `await-pr` unit 
    Done when the message is sent.
 
 7. **Open the workers, then start**: with Desktop workers, open the pool now (see Workers): this is a typed turn. Only then start the first units, and go into the loop. Done when the workers are recorded with `child started` and the first units run.
-8. **Loop** (see The Loop) until the brief's next action is `outcome`. Done when it is.
+8. **Loop** (see The Loop) until the brief's next action is `outcome`, or, under a stop of the owner, until `brief` shows no running child. Done when it is.
 9. **Outcome and summary**: `orchestrate.mjs outcome`. Make the `child archive` calls, then `lock release --session-id <id>`. Write `<run-dir>/summary.md` per the summary template and its esp-orchestrate section (`status` is the outcome status, or `canceled` when the owner stopped the run, `pr: null`), with the decisions taken on a default first, then what did not land, then the deferred items: none of them is started without a request. Set `runs.mjs update --status <status>` with that same status, and push the end of the run when `finished` is in `orchestrate.notify`. Done when `runs.mjs check <run-dir>/summary.md` passes.
 10. **Report** (see Output Guidance), ending with the reply.
 

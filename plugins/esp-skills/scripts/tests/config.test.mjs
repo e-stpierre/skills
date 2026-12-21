@@ -829,6 +829,28 @@ describe("cli init, set, unset, validate", () => {
     assert.equal(cli("get", "pr.draft").json(), false);
   });
 
+  test("set and unset drop the removed orchestrate keys of the target", () => {
+    writeJson(join(home, "config.json"), {
+      orchestrate: { unit_mode: "spawn", write_back: false }
+    });
+    const set = cli("set", "pr.draft", "true");
+    assert.equal(set.code, 0, set.stderr);
+    let written = readJson(join(home, "config.json"));
+    assert.equal(written.pr.draft, true);
+    assert.equal("unit_mode" in written.orchestrate, false);
+    assert.equal("write_back" in written.orchestrate, false);
+    writeJson(join(home, "config.json"), {
+      pr: { draft: true },
+      orchestrate: { unit_mode: "inline", write_back: true }
+    });
+    const unset = cli("unset", "pr.draft");
+    assert.equal(unset.code, 0, unset.stderr);
+    assert.equal(unset.json().removed, true);
+    written = readJson(join(home, "config.json"));
+    assert.equal("unit_mode" in written.orchestrate, false);
+    assert.equal("write_back" in written.orchestrate, false);
+  });
+
   test("validate checks a single file", () => {
     const file = join(root, "candidate.json");
     writeJson(file, { merge: { method: "fast-forward" } });
