@@ -44,15 +44,28 @@ Values are flat scalars (no lists or nested objects), checked by `runs.mjs check
 
 ## esp-orchestrate Runs
 
-A parent run that shipped several units keeps every section above, written from `orchestrate.mjs outcome`, `decisions.jsonl` of the parent and the `summary.md` of each unit (`units/<id>/summary.md`), and adds a `Units` section right after Outcome:
+A parent run that shipped several units keeps every section above, written from `orchestrate.mjs outcome`, `decisions.jsonl` and `queue.jsonl` of the parent and the `summary.md` of each unit (`units/<id>/summary.md`, or the `<runs.root>/<epic-slug>-<NN>` run of an epic unit). The owner reads first what was decided without them, then what is left, so the summary opens, right after the title, with two sections, and adds a `Units` section right after Outcome:
 
+- **Decided on a Default**: each queue item decided on a default that the owner did not answer (`default_applied` set, the answer not from the owner), high risk first: item ID, unit, the option applied, the decision ID, and whether the owner is still asked (`waiting`). A merge on a default (an irreversible change) comes first. `None.` when every decision was the owner's or routine
+- **Not Landed**: each unit of `not_landed` in the outcome, with its status and why (`why`, the recovery tried), and the resume command when one can continue
 - **Status**: the outcome status: `merged` (every unit landed), `partial` (some units landed, others stopped or blocked), `awaiting-human`, `halted` or `failed`
 - **Outcome**: what landed in which repository, what is left, the dirty checkouts that housekeeping left alone, and the resume command when a unit is not done (the esp-orchestrate skill with `--resume --run-dir <run-dir>`)
 - **Units**: one line per unit, in dependency order: ID, kind, repository, status, pull request and merge commit, or the stop reason (a blocked unit names the dependency that stopped)
 - **Decisions**, **Critical Findings**, **Review Comment Resolution**: the parent decisions (intake, sizing, merge policy, critical stops), then the items of each unit worth attention, prefixed with the unit ID
-- **Metrics**: units landed and stopped, child sessions and their launcher, recoveries, waits and their polls, housekeeping results, duration
+- **Follow-ups Created**: the `deferred` items of the outcome, each with its queue ID, unit and reason: none of them is started without a request
+- **Metrics**: units landed and stopped, child sessions and their launcher, recoveries, wake-ups, waits and their polls, housekeeping results, duration
+
+`esp-recap` reads the same facts back: a run digest lists its `high_risk_decisions`, its `defaults` and its `deferred` items, and nests the epic units under the run. `esp-retro` splits the tokens of the orchestrator from those of its children, and counts the wake-ups and the recoveries.
 
 ```markdown
+## Decided on a Default
+
+- AO-4 (lib-presets, irreversible): option a applied, the old export kept as an alias and merged before the answer (D012, high); the owner is still asked
+
+## Not Landed
+
+- docs-update (blocked): dependency app-presets is awaiting-human; resume with `esp-orchestrate --resume --run-dir <run-dir>`
+
 ## Units
 
 - lib-presets (adopt, acme/lib): merged, https://github.com/acme/lib/pull/12, 1a2b3c4

@@ -690,6 +690,168 @@ describe("parent and child runs", () => {
     assert.equal(recap("show", "2026-11-09-other-work/app").code, 1);
   });
 
+  test("recaps an epic run: its units outside its directory, high-risk decisions, defaults and deferred items", () => {
+    const date = "2026-11-08";
+    const { run_dir: parent } = runs(
+      [
+        "create",
+        "bakery",
+        "--root",
+        standalone,
+        "--date",
+        date,
+        "--title",
+        "Orchestrate the bakery epic",
+        "--workflow",
+        "esp-orchestrate",
+        "--type",
+        "workflow"
+      ],
+      `${date}T08:00:00.000Z`
+    );
+    const units = [
+      ["bakery-01", "Menu data", "merged"],
+      ["bakery-02", "Order form", "awaiting-human"]
+    ].map(([id, title, status]) => {
+      const dir = join(standalone, id);
+      runs(
+        [
+          "create",
+          "--run-dir",
+          dir,
+          "--parent",
+          parent,
+          "--title",
+          title,
+          "--workflow",
+          "esp-ship",
+          "--type",
+          "workflow"
+        ],
+        `${date}T09:00:00.000Z`
+      );
+      runs(
+        ["update", "--run-dir", dir, "--status", status],
+        `${date}T10:00:00.000Z`
+      );
+      return dir;
+    });
+    for (const d of [
+      { decision: "Merge 02 on the default sandbox keys", risk: "high" },
+      { decision: "Unit bakery-01 (conflict): fix", risk: "low" }
+    ])
+      runs(
+        [
+          "decision",
+          "--run-dir",
+          parent,
+          "--json",
+          JSON.stringify({
+            phase: "run",
+            source: "policy",
+            rationale: "because",
+            ...d
+          })
+        ],
+        `${date}T10:30:00.000Z`
+      );
+    const item = (id, status, extra) => ({
+      id,
+      unit: "bakery-02",
+      kind: "question",
+      title: `Item ${id}`,
+      status,
+      options: [
+        { key: "a", text: "Keep the sandbox keys" },
+        { key: "b", text: "Switch to live keys" }
+      ],
+      default_applied: null,
+      deferred: null,
+      answer: null,
+      ...extra
+    });
+    writeFileSync(
+      join(parent, "queue.jsonl"),
+      [
+        item("AO-1", "waiting", {
+          default_applied: "a",
+          decided: { importance: "irreversible" }
+        }),
+        item("AO-2", "deferred", {
+          kind: "bug",
+          deferred: { reason: "Not blocking", by: "orchestrator", at: date }
+        }),
+        item("AO-3", "resolved", {
+          default_applied: "b",
+          answer: { option: "a", by: "owner" }
+        })
+      ]
+        .map((i) => JSON.stringify(i))
+        .join("\n") + "\n{torn"
+    );
+    runs(
+      ["update", "--run-dir", parent, "--status", "partial"],
+      `${date}T11:00:00.000Z`
+    );
+
+    const data = recap("collect").json();
+    assert.deepEqual(
+      data.runs.map((r) => r.id),
+      ["2026-11-08-bakery"],
+      "the epic units are nested, not top-level"
+    );
+    const [run] = data.runs;
+    assert.deepEqual(
+      run.units.map((u) => [u.id, u.parent, u.status, u.path]),
+      [
+        ["bakery-01", "2026-11-08-bakery", "merged", units[0]],
+        ["bakery-02", "2026-11-08-bakery", "awaiting-human", units[1]]
+      ]
+    );
+    assert.deepEqual(
+      run.high_risk_decisions.map((d) => [d.id, d.decision]),
+      [["D001", "Merge 02 on the default sandbox keys"]]
+    );
+    assert.equal(
+      run.high_risk_decisions[0].source,
+      `${join(parent, "decisions.jsonl")}:1`
+    );
+    assert.deepEqual(
+      run.defaults.map((d) => [d.id, d.option, d.option_text, d.status]),
+      [["AO-1", "a", "Keep the sandbox keys", "waiting"]],
+      "a default the owner answered is no longer listed"
+    );
+    assert.deepEqual(
+      run.deferred.map((d) => [d.id, d.unit, d.kind, d.reason, d.source]),
+      [
+        [
+          "AO-2",
+          "bakery-02",
+          "bug",
+          "Not blocking",
+          `${join(parent, "queue.jsonl")}:2`
+        ]
+      ]
+    );
+    const shown = recap("show", "2026-11-08-bakery").json();
+    assert.deepEqual(
+      shown.units.map((u) => u.id),
+      ["bakery-01", "bakery-02"]
+    );
+    assert.deepEqual(
+      shown.deferred.map((d) => d.id),
+      ["AO-2"]
+    );
+    assert.deepEqual(
+      shown.defaults.map((d) => d.id),
+      ["AO-1"]
+    );
+    assert.equal(
+      recap("show", "2026-11-08-bakery/bakery-02").json().path,
+      units[1]
+    );
+  });
+
   test("risks and sources label child items with their parent ID", () => {
     seedParents();
     const risks = recap("risks").json();
