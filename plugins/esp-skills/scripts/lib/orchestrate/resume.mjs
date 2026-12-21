@@ -35,13 +35,19 @@
 
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { expandHome } from "../../config.mjs";
+import { expandHome, loadConfig } from "../../config.mjs";
 import { appendDecision, now } from "../../runs.mjs";
 import { withLock } from "../lock.mjs";
 import { replaceFile } from "../replace-file.mjs";
-import { configOf, readJson, runDirOf, stringOption } from "../ship/state.mjs";
+import {
+  configOf,
+  projectDirOf,
+  readJson,
+  runDirOf,
+  stringOption
+} from "../ship/state.mjs";
 import { findSession, listSessions, mapState } from "./claude-cli.mjs";
-import { ghJson } from "./epic.mjs";
+import { epicSlug, ghJson } from "./epic.mjs";
 import { topoOrder } from "./graph.mjs";
 import { startedRun } from "./launch-background.mjs";
 import { workersOf } from "./launch-desktop.mjs";
@@ -233,6 +239,48 @@ export function cmdLock(args, options, env = process.env, opts = {}) {
       listError: error
     })
   };
+}
+
+/**
+ * `lock --epic <index>`: whether an orchestrator holds the epic, for a loop
+ * that must not start beside it. The lock is the one `lock take` writes
+ * (`<runs.root>/.locks/epic-<slug>.json`, the runs root of the config of
+ * `--project-dir`, default the repository of the working directory). Exit 1
+ * while a live session holds it, and when the sessions cannot be listed (the
+ * safe side); a lock whose session is gone is stale, exit 0.
+ */
+export function cmdLockEpic(options, env = process.env, opts = {}) {
+  const index = stringOption(options.epic);
+  if (!index) throw new OrchestrateError("lock --epic needs an index path", 2);
+  const conf = loadConfig({ projectDir: projectDirOf(options, null) }).config;
+  const slug = epicSlug(index);
+  const path = epicLockPath(
+    resolve(expandHome(String(conf.runs?.root ?? "~/.esp-skills/runs"))),
+    slug
+  );
+  const held = readJsonOrNull(path);
+  const out = {
+    epic: slug,
+    held: false,
+    session_id: held?.session_id ?? null,
+    run_dir: held?.run_dir ?? null,
+    taken_at: held?.taken_at ?? null,
+    path
+  };
+  if (!held?.session_id) return { output: out, exitCode: 0 };
+  const { list, error } = sessionsOf(ioOf(env, opts));
+  if (list === null)
+    return {
+      output: {
+        ...out,
+        held: true,
+        reason: `the sessions cannot be listed, so the lock of session ${held.session_id} counts as held: ${error}`
+      },
+      exitCode: 1
+    };
+  if (sessionState(list, { sessionId: held.session_id }) === "gone")
+    return { output: { ...out, stale: true }, exitCode: 0 };
+  return { output: { ...out, held: true }, exitCode: 1 };
 }
 
 // ---------------------------------------------------------------------------

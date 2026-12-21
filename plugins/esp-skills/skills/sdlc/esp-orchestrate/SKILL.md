@@ -65,6 +65,7 @@ Setup and state:
 - `intake --graph <file> [--record]`: validate a graph written by this session (see intake.md); `--record` writes it
 - `pool` (or `pool --epic <index> [--project-dir <checkout>]` before a run): the workers the plan needs, `min(max_parallel, peak) + pool_spare`, with `reason` when the peak is below `max_parallel`
 - `lock take --session-id <id>`, `lock release --session-id <id>`: one orchestrator per run and per epic
+- `lock --epic <index> [--project-dir <checkout>]`: whether an orchestrator holds the epic (exit 1 while one does), the check a ralph loop runs first
 - `brief`: the whole run in a short text: settings, progress, running children, held and stopped units, events not handled, questions, open queue items, and `Next allowed actions`
 - `schedule`, `show`: what may start and why the rest waits; the full state, when `brief` is not enough
 - `resume --session-id <id>`: rebuild the run after a restart (step 2)

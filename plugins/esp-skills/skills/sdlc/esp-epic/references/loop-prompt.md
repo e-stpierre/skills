@@ -18,6 +18,7 @@ The prompt runs on agentic-forge's `ralph-loop` workflow (`af run ralph-loop`), 
 - Write the index and plan paths relative to the repository root, and the run directory root as an absolute path
 - When the repository's task documents carry frontmatter (as its docs conventions or the existing plans show), give the prompt the same frontmatter, with the type the repository uses for prompts
 - Name skills as Claude Code invokes them, with the plugin namespace (`esp-skills:esp-ship`): the runner's sessions are Claude Code sessions
+- Resolve `{{orchestrate_script}}` to an absolute path. The path of an installed plugin changes with its version, so the prompt tells the iteration to find `orchestrate.mjs` in the installed esp-skills plugin when that path is missing
 - The run directory of milestone `<NN>` is `<runs-root>/<epic-slug>-<NN>`, where `<runs-root>` is `runs.root` of the config resolved to an absolute path
 
 ## Slots
@@ -29,6 +30,7 @@ The prompt runs on agentic-forge's `ralph-loop` workflow (`af run ralph-loop`), 
 - **`{{max_iterations}}`**: the number of milestones not done, plus about a quarter for resumed iterations, at least `5`
 - **`{{runs_root}}`**: `runs.root` as an absolute path
 - **`{{epic_slug}}`**: the slug of the epic folder, without its date
+- **`{{orchestrate_script}}`**: the absolute path of the plugin's `orchestrate.mjs`, resolved from `../../../../scripts/orchestrate.mjs` at fill time (the prompt runs in a session that has no skill directory)
 - **`{{base}}`**: the branch every milestone starts from and merges into (`pr.base`, else the default branch)
 - **`{{ship_flags}}`**: the esp-ship options settled in the question rounds (see Loop Settings in SKILL.md), long names, without `--branch` and `--run-dir`
 - **`{{gates}}`**: the push gate esp-ship runs (the repository's `.esp-skills/config.json` or the gates esp-ship finds), and what CI runs on the pull request
@@ -63,6 +65,18 @@ Read only what you need to orchestrate; the esp-ship builders read the plan, its
 2. **The plan's header**: its title and the branch it names.
 
 The design and the questions document beside the index are for esp-ship's builders and for the owner: read them only to record or resolve a blocked milestone.
+
+## Check the Epic Lock
+
+Before anything else, in every iteration, run from the repository root:
+
+```bash
+node "{{orchestrate_script}}" lock --epic {{index_path}}
+```
+
+When that path does not exist, find `orchestrate.mjs` in the installed esp-skills plugin (its `scripts/` folder) and use it. When you cannot find it, end the loop (see [Loop Signals](#loop-signals)) with a note saying the lock could not be checked: never skip the check.
+
+The command prints JSON and exits 0 when no orchestrator holds the epic (`held` is `false`, also for a `stale` lock whose session is gone). It exits 1 while one does (`held` is `true`, with the `session_id` and `run_dir`), and also when the session list cannot be read (`reason` says why). On exit 1, end the loop with a one-line note naming the session and the run (see [Loop Signals](#loop-signals)). Never work the epic beside an orchestrator.
 
 ## Find the Milestone
 
@@ -129,7 +143,7 @@ A blocked milestone stops the loop: the next milestone never starts before this 
 
 ## Loop Signals
 
-Stop the iteration without a signal after a merged milestone that is not the last, or when esp-ship paused on its session budget. End the loop only when every milestone of the index has a merged pull request, when `{{base}}` does not hold the index yet, or when a milestone is blocked and recorded (see [Milestone Blocked](#milestone-blocked)), or an open `Merge blocked` entry already names the current milestone. To end the loop, output:
+Stop the iteration without a signal after a merged milestone that is not the last, or when esp-ship paused on its session budget. End the loop only when every milestone of the index has a merged pull request, when `{{base}}` does not hold the index yet, when an orchestrator holds the epic (see [Check the Epic Lock](#check-the-epic-lock): write the one-line note before the signal), or when a milestone is blocked and recorded (see [Milestone Blocked](#milestone-blocked)), or an open `Merge blocked` entry already names the current milestone. To end the loop, output:
 
 ```json
 { "ralph_complete": true, "promise": "COMPLETED" }
