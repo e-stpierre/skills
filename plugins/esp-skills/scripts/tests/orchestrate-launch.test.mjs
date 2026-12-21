@@ -305,6 +305,27 @@ describe("child start", () => {
     assert.equal(entry.child.branch, "bake/01");
   });
 
+  test("a worktree setup merged after the run started prepares the next child", () => {
+    write(join(repo, "assets", "a.txt"), "flour\n");
+    write(join(repo, ".git", "info", "exclude"), "assets\n");
+    setupRun([unitOf("02")]);
+    const other = join(dir, "other clone");
+    git(dir, "clone", "--quiet", origin, other);
+    write(join(other, ".esp-skills", "config.json"), {
+      worktrees: { setup: { link: ["assets"] } }
+    });
+    git(other, "add", ".");
+    git(other, "commit", "--quiet", "-m", "Add the worktree setup");
+    git(other, "push", "--quiet", "origin", "main");
+
+    const out = start("02");
+    assert.equal(out.worktree.setup.linked, 1);
+    assert.equal(
+      readFileSync(join(out.child.worktree, "assets", "a.txt"), "utf8"),
+      "flour\n"
+    );
+  });
+
   test("a unit that already has a live child is refused; a gone one starts again in the same worktree", () => {
     setupRun([unitOf("01")]);
     start("01");
@@ -576,7 +597,10 @@ describe("desktop worker pool", () => {
     assert.match(brief, /## First: Move the Worktree/);
     assert.match(brief, /status --porcelain` must print nothing/);
     assert.match(brief, /switch 'bake\/04'|switch bake\/04/);
-    assert.match(brief, /worktree-setup\.mjs/);
+    assert.match(
+      brief,
+      /worktree-setup\.mjs.* --config-ref origin\/main` must/
+    );
     assert.ok(brief.includes(slash(wt)));
     assert.equal(workerOf("W1").status, "free");
   });

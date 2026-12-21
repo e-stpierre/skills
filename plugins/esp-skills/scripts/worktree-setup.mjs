@@ -45,17 +45,25 @@ import {
   rmSync,
   statSync,
   symlinkSync,
-  unlinkSync
+  unlinkSync,
+  writeFileSync
 } from "node:fs";
 import { dirname, isAbsolute, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expandHome, loadConfig } from "./config.mjs";
+import {
+  assertValid,
+  deepMerge,
+  dropRemovedKeys,
+  expandHome,
+  loadConfig
+} from "./config.mjs";
 import { requireKnownOption } from "./lib/cli-options.mjs";
 import { killTree } from "./lib/codex.mjs";
 import { withLock } from "./lib/lock.mjs";
 import { replaceFile } from "./lib/replace-file.mjs";
 
 export const INCLUDE_FILE = ".worktreeinclude";
+const PROJECT_CONFIG = ".esp-skills/config.json";
 export const STATE_FILE = "esp-worktree-setup.json";
 export const LOG_FILE = "esp-worktree-setup.log";
 /** Bytes of command output kept in an error. */
@@ -266,17 +274,27 @@ function copyFiles(ctx, paths) {
 
 /** Files .worktreeinclude matches, that git ignores and no link covers. */
 function includedFiles(ctx, links) {
-  const file = join(ctx.projectDir, INCLUDE_FILE);
-  if (!statOf(file)?.isFile()) return [];
-  const matched = splitNul(
-    git(ctx.projectDir, [
-      "ls-files",
-      "-z",
-      "--others",
-      "--ignored",
-      `--exclude-from=${file}`
-    ])
-  );
+  let file = join(ctx.projectDir, INCLUDE_FILE);
+  // git reads the patterns from a file: those of --config-ref get their own.
+  const fromRef = ctx.include !== null;
+  if (fromRef) {
+    file = join(ctx.gitDir, "esp-worktree-include");
+    writeFileSync(file, ctx.include, "utf8");
+  } else if (!statOf(file)?.isFile()) return [];
+  let matched;
+  try {
+    matched = splitNul(
+      git(ctx.projectDir, [
+        "ls-files",
+        "-z",
+        "--others",
+        "--ignored",
+        `--exclude-from=${file}`
+      ])
+    );
+  } finally {
+    if (fromRef) rmSync(file, { force: true });
+  }
   const ignored = ignoredPaths(ctx.projectDir, matched);
   return matched.filter((p) => ignored.has(p) && !isUnder(p, links));
 }
@@ -486,12 +504,43 @@ export function readSetupState(worktree) {
 }
 
 /**
+ * The setup files committed at `ref`: the worktrees.setup of the project
+ * configuration ({} without one) and the text of .worktreeinclude (null
+ * without one).
+ */
+function setupAt(root, ref) {
+  const commit = git(
+    root,
+    ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`],
+    { ok: [0, 1, 128] }
+  ).trim();
+  if (!commit) throw new SetupError(`No commit ${ref} in ${root}`);
+  const show = (path) =>
+    git(root, ["ls-tree", "--name-only", commit, "--", path]).trim()
+      ? git(root, ["show", `${commit}:${path}`])
+      : null;
+  const include = show(INCLUDE_FILE);
+  const text = show(PROJECT_CONFIG);
+  if (text === null) return { include, setup: {} };
+  const source = `${PROJECT_CONFIG} at ${ref}`;
+  let config;
+  try {
+    config = JSON.parse(text.replace(/^\uFEFF/, ""));
+  } catch (err) {
+    throw new SetupError(`${source}: invalid JSON (${err.message})`);
+  }
+  assertValid(dropRemovedKeys(config), source);
+  return { include, setup: config.worktrees?.setup ?? {} };
+}
+
+/**
  * Set up a worktree. `setup` (the worktrees.setup configuration) defaults to
  * the one of the project directory, and `timeoutMs` to its timeout_minutes.
+ * With `configRef`, the setup files committed there win over both.
  * Returns the JSON output of the script; a failure throws a SetupError.
  */
 export async function setupWorktree(
-  { worktree, projectDir, setup, runDir, force = false, timeoutMs },
+  { worktree, projectDir, setup, runDir, configRef, force = false, timeoutMs },
   env = process.env
 ) {
   const main = checkout(projectDir);
@@ -504,10 +553,16 @@ export async function setupWorktree(
     throw new SetupError(`${linked.dir} is not a worktree of ${main.root}`);
   if (sameTarget(linked.root, main.root))
     throw new SetupError("The worktree and the project directory are the same");
-  const declared =
+  const committed = configRef
+    ? setupAt(main.root, configRef)
+    : { include: null, setup: {} };
+  const declared = deepMerge(
     setup ??
-    loadConfig({ projectDir: main.root, runDir, env }).config.worktrees.setup ??
-    {};
+      loadConfig({ projectDir: main.root, runDir, env }).config.worktrees
+        .setup ??
+      {},
+    committed.setup
+  );
   const deadline =
     Date.now() + (timeoutMs ?? (declared.timeout_minutes ?? 15) * 60_000);
 
@@ -533,6 +588,7 @@ export async function setupWorktree(
     gitDir: linked.gitDir,
     commonDir: linked.commonDir,
     setup: declared,
+    include: committed.include,
     state,
     result,
     step: "link",
@@ -808,6 +864,9 @@ Options:
                           its links and its lock, and so is one that you locked
   --run-dir <path>        Read worktrees.setup from the frozen config snapshot of
                           this run instead of the live configuration
+  --config-ref <ref>      Read .worktreeinclude and the worktrees.setup keys of
+                          .esp-skills/config.json as committed at this ref, over
+                          the ones above: a setup merged after the run started
   --force                 Setup: run every command again. With --remove: git
                           worktree remove --force, which drops a dirty worktree
   --help                  Show this help
@@ -828,6 +887,7 @@ const KNOWN = new Set([
   "worktree",
   "project-dir",
   "run-dir",
+  "config-ref",
   ...BOOLEAN_OPTIONS
 ]);
 
@@ -880,6 +940,7 @@ export async function run(argv, env = process.env) {
       worktree: options.worktree,
       projectDir: options["project-dir"],
       runDir: options["run-dir"],
+      configRef: options["config-ref"],
       force: options.force
     },
     env

@@ -344,6 +344,41 @@ process.exit(3);`
     );
   });
 
+  test("--config-ref reads the setup committed at a ref, over the frozen one", () => {
+    const runDir = join(tmp, "run");
+    write(
+      runDir,
+      "config.snapshot.json",
+      JSON.stringify({
+        worktrees: { setup: { link: ["data/old"], run: [countCommand()] } }
+      })
+    );
+    write(repo, ".env", "TOKEN=1\n");
+    write(repo, "assets/a.bin");
+    // The setup lands on another branch: the main checkout has no copy of it.
+    const other = join(tmp, "trees", "other");
+    gitIn(repo, "worktree", "add", "-q", "-b", "landed", other);
+    write(other, ".worktreeinclude", ".env\n");
+    write(
+      other,
+      ".esp-skills/config.json",
+      JSON.stringify({ worktrees: { setup: { link: ["assets"] } } })
+    );
+    gitIn(other, "add", "-f", ".worktreeinclude", ".esp-skills/config.json");
+    gitIn(other, "commit", "-qm", "Add the setup");
+
+    const result = setUp("--run-dir", runDir, "--config-ref", "landed");
+    assert.deepEqual(result.copied, [".env"]);
+    assert.deepEqual(result.linked, ["assets"]);
+    // A key the ref does not set stays the one of the run.
+    assert.equal(read(worktree, "ran.log"), "count.cjs\n");
+    assert.equal(status(), "");
+
+    const r = cli(...setupArgs(), "--config-ref", "nowhere");
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /No commit nowhere in/);
+  });
+
   test("usage errors exit 2, and a wrong folder exits 1", () => {
     for (const [args, message] of [
       [[...setupArgs(), "--forse"], "Unknown option: --forse"],
