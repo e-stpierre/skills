@@ -290,6 +290,168 @@ describe("collect", () => {
     assert.match(r.stdout, /RED above_hard: s3/);
   });
 
+  test("an esp-orchestrate run splits the orchestrator's tokens from its children's", () => {
+    const home = join(tmp, "orch");
+    const projectsDir = join(tmp, ".claude", "projects");
+    const at = (minute) =>
+      `2026-11-03T10:${String(minute).padStart(2, "0")}:00Z`;
+    const transcript = (dir, id, prompt, reads, output) =>
+      jsonl(join(projectsDir, projectSlug(dir), `${id}.jsonl`), [
+        user(at(1), prompt),
+        assistant(at(2), `${id}-m`, usage(10, reads, output))
+      ]);
+    const repo = join(home, "repo");
+    const worktree = join(home, "wt-01");
+    const workerTree = join(home, "wt-worker");
+    for (const dir of [repo, worktree, workerTree])
+      mkdirSync(dir, { recursive: true });
+    transcript(
+      repo,
+      "orch-1",
+      "/esp-skills:esp-orchestrate the bakery epic",
+      50000,
+      300
+    );
+    transcript(repo, "other-1", "an unrelated session", 1000, 1);
+    transcript(worktree, "child-1", "Unit 01 brief", 90000, 900);
+    jsonl(
+      join(
+        projectsDir,
+        projectSlug(worktree),
+        "child-1",
+        "subagents",
+        "agent-b1.jsonl"
+      ),
+      [user(at(3), "Build M1"), assistant(at(4), "b1-m", usage(10, 20000, 100))]
+    );
+    transcript(
+      workerTree,
+      "worker-1",
+      "This session is worker W1 of the pool of an esp-orchestrate run",
+      40000,
+      400
+    );
+
+    const dir = join(home, "runs", "2026-11-03-bakery");
+    mkdirSync(dir, { recursive: true });
+    const write = (name, value) =>
+      writeFileSync(join(dir, name), JSON.stringify(value));
+    write("run.json", {
+      id: "2026-11-03-bakery",
+      type: "workflow",
+      workflow: "esp-orchestrate",
+      status: "partial",
+      repo: null,
+      started_at: at(0),
+      ended_at: at(30)
+    });
+    write("orchestrate.json", {
+      project_dir: repo,
+      units: {
+        "01": {
+          status: "merged",
+          child: { launcher: "background", session_id: "child-1" }
+        },
+        "02": { status: "awaiting-human", child: null }
+      },
+      pool: {
+        workers: [{ id: "W1", session_id: "worker-1", unit: "02" }]
+      }
+    });
+    const lines = (list) =>
+      list.map((x) => JSON.stringify(x)).join("\n") + "\n";
+    writeFileSync(
+      join(dir, "events.jsonl"),
+      lines([
+        { id: "EV-1", type: "report", handled: true, handled_at: at(5) },
+        { id: "EV-2", type: "queue", handled: true, handled_at: at(5) },
+        { id: "EV-3", type: "report", handled: true, handled_at: at(9) },
+        { id: "EV-4", type: "quiet", handled: false, handled_at: null }
+      ])
+    );
+    const decision = (id, text, source = "policy") => ({
+      id,
+      source,
+      risk: "low",
+      decision: text
+    });
+    writeFileSync(
+      join(dir, "decisions.jsonl"),
+      lines([
+        decision("D001", "Unit 01 (conflict): fix"),
+        decision("D002", "Unit 02 (paused): resume"),
+        decision("D003", "Unit 02 (repeated-failure): ask-owner"),
+        decision("D004", "Unit 03 (conflict): fix", "agent"),
+        decision("D005", "Resume in session orch-0: 1 child(ren) kept")
+      ])
+    );
+
+    const out = collect("--run-dir", dir);
+    const roles = Object.fromEntries(
+      out.sessions.map((s) => [s.session_id, s.role])
+    );
+    assert.deepEqual(roles, {
+      "orch-1": "orchestrator",
+      "other-1": null,
+      "child-1": "child",
+      "worker-1": "child"
+    });
+    const [run] = out.runs;
+    const o = run.orchestrate;
+    assert.equal(run.project, repo);
+    assert.deepEqual(o.orchestrator_sessions.sort(), ["orch-0", "orch-1"]);
+    assert.deepEqual(o.missing_sessions, ["orch-0"]);
+    assert.deepEqual(
+      o.child_sessions.map((c) => [c.session_id, c.launcher, c.units]),
+      [
+        ["child-1", "background", ["01"]],
+        ["worker-1", "desktop", ["02"]]
+      ]
+    );
+    assert.deepEqual(
+      [o.tokens.orchestrator.sessions, o.tokens.orchestrator.output_tokens],
+      [1, 300]
+    );
+    assert.deepEqual(
+      [
+        o.tokens.children.sessions,
+        o.tokens.children.subagents,
+        o.tokens.children.output_tokens,
+        o.tokens.children.cache_read_tokens
+      ],
+      [2, 1, 1400, 150000],
+      "a child's subagents count with the child"
+    );
+    assert.equal(o.wake_ups, 2);
+    assert.deepEqual(o.events, {
+      total: 4,
+      unhandled: 1,
+      by_type: { report: 2, queue: 1, quiet: 1 }
+    });
+    assert.deepEqual(o.recoveries, {
+      total: 3,
+      counted: 2,
+      by_case: { conflict: 1, paused: 1, "repeated-failure": 1 },
+      by_unit: { "01": 1, "02": 2 }
+    });
+    const md = cli(
+      "collect",
+      "--project-dir",
+      project,
+      "--run-dir",
+      dir,
+      "--format",
+      "md"
+    );
+    assert.equal(md.code, 0, md.stderr);
+    assert.match(
+      md.stdout,
+      /- Orchestrator: 1 session\(s\), 0 subagent\(s\), output 0\.3k/
+    );
+    assert.match(md.stdout, /- Wake-ups: 2, events: 4 \(1 unhandled\)/);
+    assert.match(md.stdout, /- Recoveries: 3 \(2 counted\)/);
+  });
+
   test("usage errors exit 2", () => {
     assert.equal(cli("collect", "--bogus").code, 2);
     assert.equal(cli("collect", "--soft", "5", "--hard", "4").code, 2);

@@ -588,8 +588,12 @@ const CHILD_DIRS = ["tasks", "units"];
 /**
  * List runs under `roots`. Date filters use directory names only; every other
  * filter reads run.json and nothing else. Child runs under `tasks/<id>` and
- * `units/<id>` inherit the date of their parent directory, and their `parent`
- * is the run.json value, else the parent ID.
+ * `units/<id>`, and the children a run.json lists outside its directory (the
+ * fixed `<epic-slug>-<NN>` run of an epic unit, which has no date in its
+ * name), inherit the date of their parent directory. Their `parent` is the
+ * run.json value, else the parent ID, and `parent_path` is the directory of
+ * the parent run (null for a top-level run). A child listed in a parent and
+ * dated itself is listed once, as a top-level run.
  */
 export function indexRuns(roots, filters = {}, fs = DEFAULT_FS) {
   const statuses = splitList(filters.status);
@@ -606,8 +610,19 @@ export function indexRuns(roots, filters = {}, fs = DEFAULT_FS) {
   }
   const runs = [];
   const errors = [];
+  const seen = new Set();
+  // Dated run directories of the roots are listed at their own date, even
+  // when another run lists them as children.
+  const dated = new Set();
+  for (const root of roots) {
+    if (!fs.existsSync(root)) continue;
+    for (const name of fs.readdirSync(root))
+      if (DATED_DIR.test(name)) dated.add(resolve(root, name));
+  }
 
-  const visit = (dir, date, parentId) => {
+  const visit = (dir, date, parentId, parentPath) => {
+    if (seen.has(resolve(dir))) return;
+    seen.add(resolve(dir));
     const runPath = join(dir, "run.json");
     if (!fs.existsSync(runPath)) return;
     let run;
@@ -628,6 +643,7 @@ export function indexRuns(roots, filters = {}, fs = DEFAULT_FS) {
         path: dir,
         date,
         parent: run.parent ?? parentId,
+        parent_path: parentPath,
         type: run.type,
         workflow: run.workflow ?? null,
         title: run.title ?? null,
@@ -644,8 +660,13 @@ export function indexRuns(roots, filters = {}, fs = DEFAULT_FS) {
       const children = join(dir, nest);
       if (!fs.existsSync(children)) continue;
       for (const child of fs.readdirSync(children).sort()) {
-        visit(join(children, child), date, run.id);
+        visit(join(children, child), date, run.id, dir);
       }
+    }
+    for (const child of Array.isArray(run.children) ? run.children : []) {
+      if (typeof child?.path !== "string" || child.path === "") continue;
+      const path = resolve(expandHome(child.path));
+      if (!dated.has(path)) visit(path, date, run.id, dir);
     }
   };
 
@@ -657,7 +678,7 @@ export function indexRuns(roots, filters = {}, fs = DEFAULT_FS) {
       const date = m[1];
       if (filters.since && date < filters.since) continue;
       if (filters.until && date > filters.until) continue;
-      visit(join(root, name), date, null);
+      visit(join(root, name), date, null, null);
     }
   }
   runs.sort((a, b) =>
@@ -815,7 +836,8 @@ Commands:
   notes                  Run notes in notes.md: --append <text> [--milestone <id>] [--from operator|agent]
                          (one line, under the lock), or --show [--milestone <id>] (includes run-wide lines)
   index                  List runs (--root, --since, --until, --last 7d, --repo, --status, --workflow,
-                         --risk, --limit)
+                         --risk, --limit), with the child runs of each run: units/<id>, tasks/<id>,
+                         and the run.json children outside its directory (epic units)
   pr-material            What the pull request description is written from: plan, milestones,
                          medium and high risk decisions and follow-ups, with their coverage keys
   pr-check               Check <run-dir>/pr-body.md (or --body <file>) and pr-coverage.json; exits 1

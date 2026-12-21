@@ -21,7 +21,7 @@ import { now } from "../../runs.mjs";
 import { replaceFile } from "../replace-file.mjs";
 import { readJson, runDirOf, stringOption } from "../ship/state.mjs";
 import { childBriefPath, REPORT_STATUSES } from "./brief-child.mjs";
-import { unitRunDir } from "./next.mjs";
+import { unitRunDir } from "./units.mjs";
 import { OrchestrateError, readGraph, readState } from "./state.mjs";
 
 const PR_URL = /^https?:\/\/[^\s/]+\/[^\s/]+\/[^\s/]+\/pull\/\d+\/?$/;

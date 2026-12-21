@@ -159,7 +159,6 @@
   },
   "orchestrate": {
     "repos": {},
-    "unit_mode": "auto",
     "max_parallel": 3,
     "autonomy": "ask-important",
     "ask_on": ["scope", "product", "irreversible", "repeated-failure"],
@@ -170,7 +169,6 @@
     "launcher": "auto",
     "notify": ["question", "critical", "finished"],
     "wait": { "timeout_minutes": 60, "interval_seconds": 30 },
-    "housekeeping": true,
-    "write_back": true
+    "housekeeping": true
   }
 }

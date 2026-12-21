@@ -2,53 +2,53 @@
 
 ## Overview
 
-`esp-orchestrate` takes one request that spans several pull requests, possibly across several repositories, all the way to merged code. It builds a graph of units, runs each pull request unit through `esp-ship`, waits on the things in between that are not pull requests (a release workflow, a published package), keeps the local checkouts tidy, and reports exactly what landed.
+`esp-orchestrate` takes one request to merged code: an epic, a prompt, a document, a task list, a GitHub issue or an open pull request, possibly across several repositories. It runs in a session the owner starts on Claude Desktop or the phone, and that session never does the work: it starts one child session per unit, ends its turn, and wakes when a script sees something happen. It answers each failure, question and discovered bug with a decision, asks the owner only what the autonomy level sends to them, and reports what landed.
 
-It stays thin: `esp-ship` keeps owning one task, one branch, one pull request. `esp-orchestrate` owns the graph, the order, the waits, the git housekeeping and the combined report.
+It stays thin: `esp-ship` keeps owning one task, one branch, one pull request, and `esp-epic` owns the planning of an epic. `esp-orchestrate` owns the graph, the order, the child sessions, the recoveries, the waits, the git housekeeping and the combined report.
 
-`preflight -> intake -> graph + master plan -> [approve] -> schedule units -> (esp-ship unit | adopt PR | await bot PR | check) per unit -> housekeeping -> write-back -> summary`
+`preflight -> intake -> pool -> open workers -> start ready units -> wait -> (event wakes the session) -> brief -> record, decide, start -> wait -> ... -> outcome -> summary`
 
 ## Goals
 
-- One command for a multi-PR, multi-repo task: implement, open the pull requests, resolve every review comment, merge, clean up the local branches
-- Adapt to the size of the work: a small cross-repo task gets one master plan and no per-unit planning, a large one lets each unit plan itself
-- Fully unattended by default, stopping only on a critical finding; `--interactive` keeps the developer in the loop
-- Always write the task graph to the run directory
-- Resumable from files after an interruption or a context compaction
+- One session for a multi-PR, multi-repo task: implement, open the pull requests, resolve every review comment, merge, clean up the local branches
+- A session that decides and children that work: the orchestrator reads no source code, runs no test and edits no file, so its context stays small over a long run
+- Steerable from the phone: questions and pushes reach the owner, and an answer, a correction or a new task is a message in the same session
+- Waiting costs no tokens: a script sleeps until something happens
+- Resumable from files after a compaction, a restart or a usage limit
 
 ## Non-Goals
 
-- Process-level orchestration (`claude -p` per unit, YAML workflows, runtimes): that is the job of agentic-forge
 - Rollback of merged units: a partial run reports what landed, it never reverts on its own
-- Changing the single-PR behavior of `esp-ship` beyond the additive flags listed in esp-ship Changes
+- Running in Codex: child sessions and the Desktop session tools exist only in Claude Code, so the skill stops there
+- Wider permissions for a child than the orchestrator has
 
-## Inputs
+## Inputs and Intake
 
-The `[context]` can be any of:
+The `[request]` can be any of:
 
-- A prompt
-- A task document (a file with numbered steps, `Depends on:` lines and progress checkboxes)
-- A GitHub issue URL or `#<number>`, which may name work in several repositories
-- A run directory from `esp-plan`
+- An epic index (from `esp-epic`): `intake --epic <index>` builds the graph of its milestones, with the state of each read from GitHub and its esp-ship run, and the gates and parallel work the index declares
+- A request that fits one pull request: one `ship` unit
+- A request larger than one pull request: one `plan` unit, whose child plans an epic with `esp-epic`; a follow-on run then ships that epic
+- Open pull requests and work in other repositories: `adopt`, `await-pr` and `check` units
 
-Intake turns the input into the master plan (`plan.md`) and the graph (`graph.json`). When the input is already a usable plan (a task document with clear steps), intake copies it as the master plan and only derives the graph.
+Except for an epic, the session writes the graph itself (`graph.draft.json`), and `intake --graph` validates it: IDs, kinds, dependencies, cycles, files, resources and settings. Each repository resolves from `orchestrate.repos`, the project, or a sibling directory whose `origin` matches.
 
 ## Units
 
-A unit is one node of the graph. Each unit has an `id`, a `kind`, a `repo`, `depends_on`, and kind-specific fields.
+A unit is one node of the graph. Each unit has an `id`, a `kind`, a `repo`, `depends_on`, the `files` and `resources` it touches, and kind-specific fields.
 
-| Kind       | What it does                                                                          | Runs through                         |
-| ---------- | ------------------------------------------------------------------------------------- | ------------------------------------ |
-| `build`    | Implements a change and ships it as a new pull request (or on an existing branch)     | `esp-ship`                           |
-| `adopt`    | Takes over a pull request that is already open: wait, fix review, merge               | `esp-ship --pr <url>`                |
-| `await-pr` | Waits for a pull request to appear (matched by head branch or author), then adopts it | `wait-for.mjs`, then `esp-ship --pr` |
-| `check`    | Polls a command until it succeeds or times out (release run, registry version)        | `wait-for.mjs`                       |
+| Kind          | What it does                                                                          | Runs through                            |
+| ------------- | ------------------------------------------------------------------------------------- | --------------------------------------- |
+| `ship`        | One milestone or one request, to a merged pull request                                | A child running `esp-ship`              |
+| `plan`        | Plans a request too large for one pull request as an epic                             | A child running `esp-epic`              |
+| `fix`         | Repairs what blocks other units (a broken base, a shared bug), added during the run   | A child, on a branch or its own PR      |
+| `investigate` | Answers a question before a fix, read-only, with a `result.md`                        | A child                                 |
+| `adopt`       | Takes over a pull request that is already open: wait, fix review, merge               | A child running `esp-ship --pr <url>`   |
+| `await-pr`    | Waits for a pull request to appear (matched by head branch or author), then adopts it | `wait-for.mjs`, then a child as `adopt` |
+| `check`       | Polls a command until it succeeds or times out (release run, registry version)        | `wait-for.mjs`                          |
+| `gate`        | An owner checkbox of the epic index                                                   | The owner                               |
 
-The write-back of the source document is a `build` unit generated by intake (see Write-Back).
-
-Per-unit settings: `merge` (`auto`, `human`, `none`; default `auto`), `review` (the `esp-ship --review` mode), `reviewers`, `max_rounds`, `draft`, `branch`, `checks` (`required` or `none-expected`), `timeout_minutes` (waits), and `plan` (`master` or `self`, see Sizing).
-
-Merge policy prefers `auto`. A source document that says someone else merges a pull request does not switch the unit to `human` on its own: intake keeps `auto` and logs the decision. Only the request or the plan approval sets `human` or `none`.
+Per-unit settings: `merge` (`auto`, `human`, `none`; default the run's merge policy), `review` (the `esp-ship --review` mode), `reviewers`, `max_rounds`, `draft`, `branch`, `checks` (`required` or `none-expected`) and `timeout_minutes` (waits).
 
 ### Example Graph
 
@@ -58,73 +58,85 @@ A library publishes shared presets, then an app switches to them:
 graph TD
   A[adopt: lib PR with the presets and a changeset] --> B[await-pr: Version packages PR]
   B --> C[check: release workflow + packages at 0.1.0]
-  C --> D[build: app consumes the published presets, existing branch]
-  D --> E[build: tick the task document]
+  C --> D[ship: app consumes the published presets]
 ```
-
-## Sizing
-
-Intake always writes the master plan: the graph plus a short brief per unit. Then it sizes each `build` unit:
-
-- **Small** (inline-eligible by the `esp-ship` triage limits): the master plan holds the unit's full plan (or the source document's step, copied as-is). The unit runs `esp-ship --plan-mode skip` with that plan file
-- **Large**: the master plan holds only the brief, and the unit's `esp-ship` run plans itself (`plan: self`)
-
-Every sizing choice is a logged decision.
 
 ## Execution Model
 
 ### Options Considered
 
-1. **Headless `claude -p` per unit**: rejected, duplicates agentic-forge and needs a permission story for unattended sessions
-2. **Root session runs every unit's `esp-ship` loop inline**: no extra nesting, waits are free (background scripts wake the session), interactive checkpoints work. But the root context grows with every unit, and units never run in parallel
-3. **One background subagent per unit, invoking `/esp-ship` through the Skill tool**: each unit gets a fresh context, units in different repositories run in parallel, and the root keeps only short replies
-
-### Facts That Decide It
-
-From the Claude Code documentation:
-
-- A subagent can spawn subagents up to three layers below the main conversation by default (`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`, `1` disables nesting)
-- At most 20 subagents run at once in a session by default (`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`)
-- Subagents can invoke skills through the Skill tool; a skill with `disable-model-invocation: true` cannot be invoked by the model (removed from `esp-ship`, see esp-ship Changes)
-- Subagents cannot use `AskUserQuestion`; their permission prompts still surface in the main session
-- When the main conversation compacts, subagent transcripts are unaffected
-
-The depth of the agent tree under option 3:
-
-- root (`esp-orchestrate`) -> unit subagent (`esp-ship`, depth 1) -> phase subagent, builder or verifier (depth 2) -> `esp-codex` relay (depth 3)
-- `esp-review` already reviews in its own context when it is a subagent, so it adds no level
-
-That fits the default limit, with no room left. Any skill that adds a level under a phase subagent breaks it.
+1. **One background subagent per unit, invoking `esp-ship` through the Skill tool**: a fresh context per unit, but a subagent cannot ask the owner, its permission prompts land in the orchestrator, the depth limit leaves no room under esp-ship's own subagents, and the orchestrator holds its turn while it waits for a reply
+2. **The orchestrator runs every unit's `esp-ship` loop inline**: no nesting, but the context grows with every unit and units never run in parallel
+3. **One child session per unit**: a top-level Claude Code session with its own context, its own subagents and its own permission prompts, which the owner can open and talk to
 
 ### Decision
 
-Option 3 by default, option 2 as the fallback, chosen per unit by `orchestrate.unit_mode` (`auto`, `subagent`, `inline`):
+Option 3. A child is either a Desktop worker or a background session, chosen by `--launcher`:
 
-- **Subagent** (default): the root spawns a background `general-purpose` subagent per ready unit, which invokes `/esp-ship` with the unit's flags and `--run-dir <run>/units/<id>`, `--interactive off`
-- **Inline**: the root invokes `/esp-ship` itself. `auto` picks it when `--interactive all` is given (checkpoints need `AskUserQuestion`), when the depth limit is below 3, or when only one unit is left and the root context is small
+- **Desktop workers** (`desktop`, or `auto` when the session has the Desktop session tools): a pool of sessions the owner sees under the orchestrator. Desktop opens a session only on a turn the owner typed, so the pool is opened on the launch turn and on each later typed turn. A worker gets a unit by a model change and a message; once its unit is recorded, it is cleared and reused. A worker open on screen cannot be cleared, and stays out of the pool until the next try
+- **Background sessions** (`background`, or `auto` without the session tools): `claude --bg` in a worktree of the unit's repository, started by the script itself on any turn. A unit gets a background child when no worker is free, logged as a decision
 
-The root session also owns everything that is not a pull request: `check` and `await-pr` waits run as background scripts that wake the root on exit, so a wait costs no tokens and no subagent sleeps through it.
+The pool size is `min(max_parallel, peak) + pool_spare`: the peak is the most units that can run together, given their dependencies, their files and their resources.
+
+### The Child Contract
+
+Each child gets a short brief (`brief-child.mjs`, at most a screen): the unit, its run directory, the skill to run with its flags, the relevant decisions and notes, its time limit, and the one command that reports its end. The child reports its end with `orchestrate.mjs report`, which writes `<run>/reports/<id>.json` with a status of its kind (`merged`, `done`, `paused`, `awaiting-human`, `halted`, `failed`), its pull request and a summary. An investigation also writes `result.md`. Anything it finds outside its unit goes into the queue (`queue add`), never into its own pull request.
+
+### Waking Without Tokens
+
+`orchestrate.mjs wait` runs in the background and sleeps, with no model, until an event:
+
+- `report`: a child wrote its report
+- `child-gone`, `quiet`: a child session ended, or nothing moved in its transcript and run for `quiet_minutes`
+- `permission`: a child waits on a permission prompt
+- `usage-limit`, `limit-reset`: the account reached its limit, and the limit reset
+- `pr-merged`, `pr-closed`: a unit's pull request changed on GitHub
+- `queue`: a child raised an item
+- `wait-done`: a `check` or `await-pr` wait ended
+- `critical-cleared`, `check-failing`: the check of a critical stop passes, or keeps failing
+
+The exit of the wait starts the next turn. Every turn is the same five moves: `brief`, handle each event, start what is ready, start a new wait, end the turn.
 
 ### Parallelism
 
-- Ready units start at the same time up to `orchestrate.max_parallel` (default `2`)
-- Units in the same repository never run at the same time: they share the checkout and the base branch
-- While units run or waits are pending, the root ends its turn; the next notification (a unit reply or a wait exit) wakes it, and `orchestrate.mjs next` decides what runs next
+- Up to `max_parallel` children run at once (`1` to `4`)
+- A unit is ready when its dependencies are `merged` or `done`, no running unit shares its files or resources, and no usage limit or critical stop holds it
+- `--only <range>` restricts an epic to some of its milestones
+
+## Recovery
+
+`record --unit <id>` reads what a child came to, from its report, its esp-ship run, its session and GitHub, and returns one response: `none` (landed), `resume`, `fix`, `investigate`, `decide`, `ask-owner`, `wait` or `critical-stop`. The cases are `paused`, `time-budget`, `conflict`, `verification`, `ci`, `decision`, `died`, `quiet`, `permission`, `usage-limit`, `critical`, `failure` and `repeated-failure` (more than `max_recoveries` recoveries of one unit). A unit lands only through `record`, which checks the merge on GitHub.
+
+A stopped unit blocks only its dependents: independent units still finish, and `unit retry` or a `fix` unit added with `--blocks` sends it again once its cause is gone. A merged unit is never reverted.
+
+## Autonomy
+
+`--autonomy` sets who decides:
+
+- `ask-all`: every decision goes to the owner, and its unit waits
+- `ask-important` (default): the kinds in `orchestrate.ask_on` (scope, product, irreversible, repeated failure) go to the owner; the recommended default is applied at once, and a later answer is applied where the work stands
+- `full-auto`: nothing is asked; each decision is made and logged
+
+At any level, some things never take a default: an owner gate, an open critical security finding, a force-push outside a task branch, a bypassed branch rule, and anything only the owner can do (billing, a login, a secret). Those are critical stops (`critical add`): the units they hold wait, a check command clears them when it passes, and the rest of the run goes on.
+
+Questions are plain text, numbered (`Q3: a, b or c`), with a push for the kinds in `orchestrate.notify`. The orchestrator never uses the session's question tool: it holds the turn open, and the run would stop handling events meanwhile.
 
 ## Run Directory
 
-One parent run, with each unit's `esp-ship` run nested inside it:
+One parent run, with each unit's run nested inside it:
 
 ```text
 <runs.root>/<date>-<slug>/
   run.json              parent run (workflow: esp-orchestrate)
   orchestrate.json      orchestrator state, owned by orchestrate.mjs
-  graph.json            the task graph (units, edges, status per unit)
-  plan.md               master plan
+  graph.json            the task graph
   request.md            the original request
   decisions.jsonl       orchestrator decisions
+  notes.md              facts and operator corrections passed to the children
   waits/<id>.json       wait clocks, so a resumed wait keeps its deadline
-  units/<id>/           a full esp-ship run directory (ship.json, plan.md, decisions.jsonl, summary.md)
+  housekeep/<id>.json   the housekeeping result of a merged unit
+  reports/<id>.json     the report of a unit's child, written by orchestrate.mjs report
+  units/<id>/           the unit's run: a full esp-ship run for a pull request unit, result.md for an investigation
   summary.md            combined summary
 ```
 
@@ -132,117 +144,41 @@ One parent run, with each unit's `esp-ship` run nested inside it:
 
 ## State and Resume
 
-`scripts/orchestrate.mjs` is the only writer of `orchestrate.json` and `graph.json`, like `ship.mjs` for `ship.json`. Commands: `init`, `intake --record`, `next`, `unit start|done|failed|blocked`, `wait start|record`, `housekeep`, `outcome`. `next` returns one action: `spawn-unit`, `run-unit-inline`, `start-wait`, `housekeep`, `checkpoint`, `idle` (end the turn and wait for a notification), `finish`.
+`scripts/orchestrate.mjs` is the only writer of `orchestrate.json` and `graph.json`, like `ship.mjs` for `ship.json`. `brief` prints the whole run in a short text, with the next allowed actions, so every turn starts from the files and a compaction loses nothing. A lock (`lock take`) keeps one orchestrator per run and per epic.
 
-Files are the truth. `/esp-orchestrate --resume --run-dir <dir>` rebuilds everything from disk:
-
-- A unit marked running whose subagent is gone resumes with `esp-ship --resume --run-dir <run>/units/<id>`
-- A wait marked started restarts with its state file, keeping its deadline
-
-## Critical Stops
-
-Unattended, the orchestrator decides, logs and continues, except on:
-
-- A B-Decide item with no default policy
-- A security or data-loss finding still open after the unit's fix rounds
-- A destructive git operation: force-push outside a task branch, deleting a remote branch the run did not create, rewriting shared history
-- An architecture change or large refactor that the plan does not contain
-
-Merging a pull request that triggers a publish or a release is not a stop: the plan already contains it.
-
-A critical stop ends the unit as `awaiting-human`. Its dependents are blocked; independent units still finish.
-
-## Interactive Mode
-
-`-i|--interactive <mode>`:
-
-- `off` (default): fully unattended
-- `plan`: approve the graph and the master plan, then run unattended
-- `all`: also before each unit starts and before each merge; units run inline so `esp-ship` can ask its own checkpoints
-
-A unit subagent that returns `needs-decision` is asked in the root (in `plan` or `all` mode) and resumed with the answer recorded as an operator note; in `off` mode it is a critical stop.
+`--resume` rebuilds the run after a restart: `resume --session-id <id>` takes the locks, keeps the children still alive, lands the units whose pull request merged meanwhile, and sends the others again where their files say they stopped. A wait marked started restarts with its state file, keeping its deadline.
 
 ## Git Housekeeping
 
-After a unit merges, in that unit's repository checkout, only when the checkout is clean:
+When `record` (or `resume`) lands a merged unit, it runs `housekeep.mjs` in the same call, so housekeeping needs no turn of the session. In the unit's repository checkout, only when the checkout is clean:
 
 1. Check out the base branch and fast-forward it to `origin/<base>`
 2. Delete the local task branch once `gh pr view` reports it merged (squash-safe, never `git branch --merged`)
-3. Remove the worktrees the run created
-4. For each later unit in the same repository with an existing branch: rebase it onto the new base, and rerun its gates before its pull request opens or updates
+3. Remove the worktree of a background child and of the unit's esp-ship run (their setup links first)
 
-A dirty checkout is left alone and named in the summary.
-
-## Repositories
-
-Each unit names a repository as `owner/name`. The checkout is resolved in order:
-
-1. `orchestrate.repos` (`owner/name` -> path)
-2. A sibling directory of the current repository whose `origin` matches
-3. Ask (interactive), or clone under `worktrees.root` (unattended)
-
-Preflight checks, for every repository: a git checkout, `gh` access, the path is inside the session's allowed directories (otherwise every edit prompts: add it with `/add-dir` or `additionalDirectories`), and the tokens the plan names (registry tokens for a `check` against a private registry).
-
-## Write-Back
-
-When the input is a task document, intake adds a final `build` unit in the document's repository: tick the checkboxes, set each step's status, add the pull request links, within the repository's own rules on where local IDs may appear. When the last code unit in that repository has not merged yet, the edit goes into that unit's pull request instead.
+Later branches are not rebased here: each child rebases its own branch onto the base before it opens or updates its pull request. A Desktop worker keeps its worktree and its branch: the app owns them. A dirty checkout is left alone, and the outcome names it (`dirty`), with any housekeeping that failed (`housekeeping_issues`). A failure never stops the landing. `orchestrate.housekeeping: false`, or `init --no-housekeeping`, skips it.
 
 ## Outcome
 
-Statuses: `merged` (every unit landed), `partial` (some units landed, others stopped or blocked), `awaiting-human`, `halted`, `failed`. The report lists each unit with its kind, repository, pull request, merge commit or stop reason, and the next command (`/esp-orchestrate --resume --run-dir <dir>`).
-
-## esp-ship Changes
-
-Each is useful on its own:
-
-1. Remove `disable-model-invocation` and rewrite the description for model invocation
-2. `--pr <url>`: adopt an open pull request; the run starts at the review wait, with no plan, build or new pull request
-3. `--merge-policy <auto|human|none>`: `human` waits in the background until someone else merges, then finishes as `merged`
-4. `--checks none-expected`: a pull request that runs no checks (one opened with `GITHUB_TOKEN`) merges without the grace-period wait, logged as a decision
-5. `--parent-run <dir>`: record the parent in `run.json`, read the parent's frozen config
-6. Rebase onto `origin/<base>` before opening the pull request when the base moved since the branch was created, then rerun the gates
-7. Per-repository config: the run freezes the config of the unit's repository, not of the session's working directory
+Statuses: `merged` (every unit landed), `partial` (some units landed, others stopped or blocked), `awaiting-human`, `halted`, `failed`. The report lists each unit with its kind, repository, pull request, merge commit or stop reason, the decisions taken on a default, the deferred items, and the resume command.
 
 ## Known Risks
 
-- ⚠️ **Required checks on bot pull requests**: when the base branch requires checks, a pull request opened with `GITHUB_TOKEN` never starts them and cannot merge. Not handled for now: a unit whose pull request cannot merge is a critical stop (`awaiting-human`), with the blocking condition from `esp-merge` in the report. Known fixes, for a later version: a GitHub App token or PAT in the release workflow, or an empty commit pushed with the user's credentials to start the checks
-- ⚠️ **Depth limit**: the subagent mode uses all three default levels. A lower `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` must switch to inline mode, never fail mid-run
-- **Waits inside a unit subagent**: `esp-ship` in a subagent waits for reviews in the foreground, in 10-minute commands. It costs no tokens, but whether a background subagent can instead end its turn and be woken by a background script is undocumented: the first milestone tests it. Either way, subagent stays the default unit mode: a foreground wait only keeps the subagent alive longer
-- **Working directory**: a subagent starts in the root's directory. Every unit prompt and every script call names the unit's repository explicitly (`--project-dir`, `git -C`)
-- **Root context**: the root keeps only unit replies and wait results; a compaction loses nothing because `orchestrate.mjs next` rebuilds the state
-- **Concurrent subagents**: two parallel units, each with a builder and a verifier, stay far below the 20-subagent limit, but `max_parallel` should not go above 4
+- ⚠️ **Required checks on bot pull requests**: when the base branch requires checks, a pull request opened with `GITHUB_TOKEN` never starts them and cannot merge. A unit whose pull request cannot merge is a critical stop, with the blocking condition from `esp-merge` in the report
+- ⚠️ **Desktop opens sessions only on a typed turn**: the pool is opened on the launch turn and refilled on each turn the owner types; in between, a unit with no free worker gets a background child
+- **Trust**: a child cannot start in a folder whose trust prompt was never accepted, so preflight checks it
+- **Permission prompts**: a child blocked on a prompt waits for the owner in that session; it is never relaunched with wider permissions
 
 ## Configuration
 
-New `orchestrate` section:
+The `orchestrate` section:
 
 - `repos` (`{}`): `owner/name` -> local path
-- `unit_mode` (`auto`): `auto`, `subagent`, `inline`
-- `max_parallel` (`2`)
+- `max_parallel` (`3`), `pool_spare` (`2`)
+- `autonomy` (`ask-important`), `ask_on` (`scope`, `product`, `irreversible`, `repeated-failure`)
+- `launcher` (`auto`), `models` (the model per child kind), `quiet_minutes` (`45`), `max_recoveries` (`2`)
+- `notify` (`question`, `critical`, `finished`)
 - `wait.timeout_minutes` (`60`), `wait.interval_seconds` (`30`)
 - `housekeeping` (`true`): the steps of Git Housekeeping
-- `write_back` (`true`)
 
-No run-level budget (wall-clock or tokens): the existing limits bound a run, the wait timeouts and the fix rounds per unit (`--max-rounds`, passed through per unit).
-
-## Implementation Milestones
-
-Two pull requests, with a single version bump in the second one.
-
-### Pull Request 1: esp-ship Changes
-
-1. Spike: a background subagent invokes `/esp-ship` on a throwaway repository, through the pull request wait, at depth 3; record what works
-2. `runs.mjs` parent and child runs (`--parent`), needed by `--parent-run`
-3. `esp-ship` changes 1 to 5, with tests
-4. `esp-ship` changes 6 and 7, with tests, and the `esp-ship` README section
-
-No version change and no CHANGELOG entry: they ship with pull request 2.
-
-### Pull Request 2: esp-orchestrate
-
-1. `orchestrate.mjs`: graph schema, state, `next`, and their tests in the style of the `ship.mjs` tests
-2. `wait-for.mjs`: generic command and pull-request-appears waits with a persisted clock
-3. Git housekeeping script and its tests
-4. `esp-orchestrate` SKILL.md and references (intake, sizing, units, housekeeping), plugin manifest, config schema and defaults
-5. `esp-recap` support for parent and child runs
-6. README, CHANGELOG and the version bump, covering both pull requests
+No run-level budget (wall-clock or tokens): each child keeps the limits of its own skill, and the waits keep their timeouts.

@@ -504,7 +504,7 @@ export function epicGraph(
             depends_on: m.depends_on,
             brief: m.text
           },
-      { runDir: null, mergePolicy, maxRounds }
+      { mergePolicy, maxRounds }
     )
   );
   const graph = {

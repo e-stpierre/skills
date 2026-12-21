@@ -126,5 +126,5 @@ Run each in a fresh session, from `<scratch-repo>`, so the skill resolves its fi
 - Update the `Verified` line of the install block in [install.md](install.md) with the date, the platforms and the `claude` and `codex` versions, then copy the block into both READMEs (`pnpm validate` checks the copies)
 - Name the same versions in the note below the Harness Support matrix in `plugins/esp-skills/README.md`
 - When a check fails, open an issue with the platform, the harness version and the failing step, and leave the Harness Support matrix in `plugins/esp-skills/README.md` unchanged
-- When the shipping check passes, update the Codex cells of `esp-ship` and `esp-orchestrate` in the Harness Support matrix (they stay `Degraded (sequential)`, since Codex runs the phases without subagents, but shipping is then verified), and drop the note below the matrix that waits for this check
+- When the shipping check passes, update the Codex cell of `esp-ship` in the Harness Support matrix (it stays `Degraded (sequential)`, since Codex runs the phases without subagents, but shipping is then verified), and drop the note below the matrix that waits for this check
 - Remove the clean profile directories

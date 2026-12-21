@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
@@ -35,20 +41,15 @@ function setup(units, entries, extra = {}) {
     workflow: "esp-orchestrate",
     request: "Open the bakery",
     phase: "run",
-    interactive: "off",
-    approved: true,
     settings: {
-      unit_mode: "auto",
       max_parallel: 3,
       merge_policy: "auto",
       max_rounds: 3,
       housekeeping: true,
-      write_back: true,
       wait: { timeout_minutes: 60, interval_seconds: 30 }
     },
     units: entries,
     waits: {},
-    stop: null,
     ...extra
   });
   writeGraph(dir, { epic: null, mode: "auto", units });
@@ -148,6 +149,35 @@ describe("brief", () => {
     assert.match(text, /M01: usage-limit/);
   });
 
+  test("the run settings are printed, and units outside --only end the run", () => {
+    setup(
+      [ship(1), ship(2), ship(3)],
+      {
+        M01: { status: "merged", pr: "https://x/pr/1" },
+        M02: { status: "merged", pr: "https://x/pr/2" },
+        M03: { status: "pending" }
+      },
+      {}
+    );
+    const settings = (extra) => {
+      const path = join(dir, "orchestrate.json");
+      const s = JSON.parse(readFileSync(path, "utf8"));
+      Object.assign(s.settings, extra);
+      writeFileSync(path, JSON.stringify(s));
+    };
+    settings({ autonomy: "full-auto", launcher: "background", only: "1-2" });
+    const text = brief();
+    assert.match(text, /autonomy full-auto/);
+    assert.match(text, /launcher background, only 1-2/);
+    assert.match(text, /outcome: every unit is terminal/);
+    const out = outcome();
+    assert.equal(out.status, "merged");
+    assert.match(
+      out.not_landed.find((u) => u.id === "M03").why,
+      /outside --only 1-2/
+    );
+  });
+
   test("handled events are left out, and a run with no graph asks for intake", () => {
     setup(
       [ship(1)],
@@ -190,17 +220,38 @@ describe("the next actions of the brief", () => {
     assert.doesNotMatch(stopped("awaiting-human", other), /--by owner/);
   });
 
-  test("approve comes only in phase approve, and outcome in phase done", () => {
+  test("outcome comes in phase done", () => {
     const landed = { M01: { status: "merged" } };
     setup([ship(1)], landed, { phase: "done" });
     assert.match(brief(), /- outcome: the run is done/);
-    assert.doesNotMatch(brief(), /approve:/);
   });
 
-  test("the graph that waits for its approval is approved first", () => {
-    const pending = { M01: { status: "pending" } };
-    setup([ship(1)], pending, { phase: "approve", approved: false });
-    assert.match(brief(), /- approve: /);
+  test("a check starts its wait, and an await-pr that found its pull request its child", () => {
+    setup(
+      [
+        {
+          id: "c",
+          kind: "check",
+          title: "Release",
+          depends_on: [],
+          command: "true"
+        },
+        {
+          id: "p",
+          kind: "await-pr",
+          title: "Bot PR",
+          repo: "o/r",
+          depends_on: [],
+          match: { head: "bot" }
+        }
+      ],
+      {
+        c: { status: "pending" },
+        p: { status: "pending", pr: "https://github.com/o/r/pull/2" }
+      }
+    );
+    assert.match(brief(), /- start: c \(wait start\) Release/);
+    assert.match(brief(), /- start: p Bot PR/);
   });
 
   test("a usage limit is gone after its reset", () => {
@@ -386,13 +437,45 @@ describe("outcome", () => {
     );
   });
 
-  test("a graph of engine units keeps the old outcome", () => {
+  test("a graph of an open pull request and a check has the same outcome, with what housekeeping left", () => {
+    const pr = "https://github.com/o/r/pull/1";
     setup(
-      [{ id: "a", kind: "build", title: "A", repo: "o/r", depends_on: [] }],
-      { a: { status: "merged" } }
+      [
+        {
+          id: "a",
+          kind: "adopt",
+          title: "A",
+          repo: "o/r",
+          repo_dir: "/r",
+          depends_on: [],
+          pr
+        },
+        {
+          id: "b",
+          kind: "check",
+          title: "B",
+          depends_on: ["a"],
+          command: "true"
+        }
+      ],
+      {
+        a: {
+          status: "merged",
+          pr,
+          housekeeping: { status: "skipped", reason: "dirty", files: ["x.js"] }
+        },
+        b: { status: "done" }
+      }
     );
     const out = outcome();
     assert.equal(out.status, "merged");
-    assert.equal(out.units[0].id, "a");
+    assert.deepEqual(
+      out.landed.map((u) => u.id),
+      ["a", "b"]
+    );
+    assert.deepEqual(out.dirty, [
+      { unit: "a", repo_dir: "/r", files: ["x.js"] }
+    ]);
+    assert.deepEqual(out.housekeeping_issues, []);
   });
 });

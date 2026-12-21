@@ -34,9 +34,9 @@ import {
   refusedCall,
   releaseWorker
 } from "./launch-desktop.mjs";
-import { OrchestrateError, readState } from "./state.mjs";
+import { LAUNCHERS, OrchestrateError, readState } from "./state.mjs";
 
-export const LAUNCHERS = ["auto", "desktop", "background"];
+export { LAUNCHERS };
 export const CHILD_COMMANDS = [
   "start",
   "started",
@@ -65,12 +65,14 @@ export const CHILD_OPTIONS = [
 export const CHILD_FLAGS = ["session-tools"];
 
 /**
- * The launcher of a start: `{ launcher, why }`. --launcher, else
- * orchestrate.launcher, else auto; auto is desktop with --session-tools.
+ * The launcher of a start: `{ launcher, why }`. --launcher, else the launcher
+ * of the run (init --launcher), else orchestrate.launcher, else auto; auto is
+ * desktop with --session-tools.
  */
-export function launcherOf(config, options) {
+export function launcherOf(config, options, runLauncher = null) {
   const forced = stringOption(options.launcher);
-  const setting = forced ?? config.orchestrate?.launcher ?? "auto";
+  const setting =
+    forced ?? runLauncher ?? config.orchestrate?.launcher ?? "auto";
   if (!LAUNCHERS.includes(setting))
     throw new OrchestrateError(
       `--launcher must be one of ${LAUNCHERS.join(", ")}`,
@@ -79,7 +81,11 @@ export function launcherOf(config, options) {
   if (setting !== "auto")
     return {
       launcher: setting,
-      why: forced ? "--launcher" : "orchestrate.launcher"
+      why: forced
+        ? "--launcher"
+        : runLauncher
+          ? "the launcher of the run"
+          : "orchestrate.launcher"
     };
   return options["session-tools"] === true
     ? { launcher: DESKTOP, why: "auto, with the session tools" }
@@ -119,7 +125,11 @@ export function start(options, env = process.env) {
     throw new OrchestrateError(
       `Unit ${options.unit} already has a live child (worker ${entry.child.worker}): wait for its report, or record it first`
     );
-  const choice = launcherOf(configOf(state.config_snapshot), options);
+  const choice = launcherOf(
+    configOf(state.config_snapshot),
+    options,
+    state.settings.launcher ?? null
+  );
   if (choice.launcher === "background")
     return {
       ...startChild(options, env),

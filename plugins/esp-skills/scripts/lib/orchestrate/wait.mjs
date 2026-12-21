@@ -50,7 +50,7 @@ import {
   limitResetDraft,
   runCheck
 } from "./limits.mjs";
-import { ACTIVE, LANDED, unitRunDir } from "./next.mjs";
+import { ACTIVE, LANDED, unitRunDir } from "./units.mjs";
 import { ORCHESTRATOR, readQueue } from "./queue.mjs";
 import { reportOf } from "./report.mjs";
 import { OrchestrateError, readGraph, readState } from "./state.mjs";
@@ -223,7 +223,7 @@ export function localSource({ dir, now }) {
       key: `wait:${id}:${file.ended_at}`,
       type: "wait-done",
       unit: id,
-      text: `The ${wait.kind} wait ended ${file.status}. Next: wait record ${id} with its output`
+      text: `The ${wait.kind} wait ended ${file.status}. Next: wait record ${id} --result ${wait.state_file}`
     });
   }
   const reset = limitResetDraft(state, now());

@@ -47,22 +47,17 @@ function setup(units) {
     workflow: "esp-orchestrate",
     request: "Open the bakery",
     phase: "run",
-    interactive: "off",
-    approved: true,
     settings: {
-      unit_mode: "auto",
       max_parallel: 3,
       merge_policy: "auto",
       max_rounds: 3,
       housekeeping: true,
-      write_back: true,
       wait: { timeout_minutes: 60, interval_seconds: 30 }
     },
     units: Object.fromEntries(
       units.map((u) => [u.id, { ...newUnitEntry(), status: "running" }])
     ),
     waits: {},
-    stop: null,
     config_snapshot: join(dir, "config.snapshot.json")
   });
   writeGraph(dir, { units });

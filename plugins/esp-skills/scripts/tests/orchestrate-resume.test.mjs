@@ -92,22 +92,17 @@ function setup({ units, entries = {}, epic = null } = {}) {
     workflow: "esp-orchestrate",
     request: "Open the bakery",
     phase: "run",
-    interactive: "off",
-    approved: true,
     settings: {
-      unit_mode: "auto",
       max_parallel: 3,
       merge_policy: "auto",
       max_rounds: 3,
       housekeeping: true,
-      write_back: true,
       wait: { timeout_minutes: 60, interval_seconds: 30 }
     },
     units: Object.fromEntries(
       units.map((u) => [u.id, { ...newUnitEntry(), ...entries[u.id] }])
     ),
     waits: {},
-    stop: null,
     config_snapshot: snapshot
   });
   writeGraph(dir, epic ? { epic, units } : { units });
@@ -221,7 +216,14 @@ describe("resume after a restart", () => {
       [["02", "resume"]]
     );
     assert.match(out.restart[0].next, /^child start 02 --permission-mode/);
-    assert.deepEqual(out.merged, [{ unit: "03", pr: pr(3) }]);
+    assert.deepEqual(
+      out.merged.map(({ unit, pr }) => ({ unit, pr })),
+      [{ unit: "03", pr: pr(3) }]
+    );
+    // A unit that lands here is housekept, like one record lands.
+    assert.equal(entry("03").housekept, true);
+    // Its esp-ship run names no base: nothing is tidied.
+    assert.equal(out.merged[0].housekeeping.status, "skipped");
     assert.deepEqual(out.record, []);
     assert.deepEqual(out.unknown, []);
 
@@ -260,6 +262,25 @@ describe("resume after a restart", () => {
     });
     assert.match(brief, new RegExp(`--pr ${pr(7).replace(/\//g, "\\/")}`));
     assert.doesNotMatch(brief, /--resume/);
+  });
+
+  test("openPrOf keeps the found pull request of a resumed await-pr unit", () => {
+    const found = { pr: pr(9) };
+    assert.equal(openPrOf({ id: "02", kind: "await-pr" }, found, true), pr(9));
+    assert.equal(openPrOf({ id: "02", kind: "await-pr" }, found, false), pr(9));
+    assert.equal(openPrOf({ id: "01", kind: "ship" }, found, true), null);
+    assert.equal(openPrOf({ id: "01", kind: "ship" }, found, false), pr(9));
+    const brief = childBrief(
+      { id: "02", kind: "await-pr", title: "Wait" },
+      {
+        runDir: dir,
+        worktree: "/work/02",
+        attempt: 2,
+        resume: true,
+        pr: openPrOf({ kind: "await-pr" }, found, true)
+      }
+    );
+    assert.match(brief, /--resume --run-dir /);
   });
 
   test("a dead child with neither a run nor a pull request starts anew", () => {
@@ -336,7 +357,10 @@ describe("resume after a restart", () => {
       }
     });
     const out = resume(io);
-    assert.deepEqual(out.merged, [{ unit: "01", pr: pr(1) }]);
+    assert.deepEqual(
+      out.merged.map(({ unit, pr }) => ({ unit, pr })),
+      [{ unit: "01", pr: pr(1) }]
+    );
     assert.deepEqual(out.restart, []);
     assert.equal(entry("01").status, "merged");
     assert.equal(entry("02").status, "pending");

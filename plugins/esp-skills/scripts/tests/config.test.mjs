@@ -172,7 +172,6 @@ describe("schema and defaults", () => {
     const { orchestrate } = readJson(DEFAULTS_PATH);
     assert.deepEqual(orchestrate, {
       repos: {},
-      unit_mode: "auto",
       max_parallel: 3,
       autonomy: "ask-important",
       ask_on: ["scope", "product", "irreversible", "repeated-failure"],
@@ -183,12 +182,10 @@ describe("schema and defaults", () => {
       launcher: "auto",
       notify: ["question", "critical", "finished"],
       wait: { timeout_minutes: 60, interval_seconds: 30 },
-      housekeeping: true,
-      write_back: true
+      housekeeping: true
     });
     const schema = readJson(SCHEMA_PATH);
     for (const config of [
-      { orchestrate: { unit_mode: "x" } },
       { orchestrate: { max_parallel: 0 } },
       { orchestrate: { max_parallel: 5 } },
       { orchestrate: { parallel: 2 } },
@@ -211,7 +208,6 @@ describe("schema and defaults", () => {
       validate(schema, {
         orchestrate: {
           repos: { "acme/skills": "/work/skills" },
-          unit_mode: "inline",
           max_parallel: 4
         }
       }).errors,
@@ -595,6 +591,30 @@ describe("run directory snapshot", () => {
     assert.equal(pr.draft, true);
   });
 
+  test("--run-dir reads a snapshot that holds the removed orchestrate keys", () => {
+    const runDir = join(root, "run");
+    writeJson(join(runDir, "config.snapshot.json"), {
+      pr: { base: "release" },
+      orchestrate: { unit_mode: "inline", write_back: true, max_parallel: 2 }
+    });
+    const pr = cli("get", "pr", "--run-dir", runDir);
+    assert.equal(pr.code, 0, pr.stderr);
+    assert.equal(pr.json().base, "release");
+    const orchestrate = cli("get", "orchestrate", "--run-dir", runDir).json();
+    assert.equal(orchestrate.max_parallel, 2);
+    assert.equal("unit_mode" in orchestrate, false);
+    assert.equal("write_back" in orchestrate, false);
+  });
+
+  test("a user layer with the removed orchestrate keys still loads", () => {
+    writeJson(join(home, "config.json"), {
+      orchestrate: { unit_mode: "spawn", write_back: false }
+    });
+    const { config } = loadConfig({ projectDir: project, env });
+    assert.equal("unit_mode" in config.orchestrate, false);
+    assert.equal("write_back" in config.orchestrate, false);
+  });
+
   test("--run-dir of a missing directory fails", () => {
     const result = cli("get", "pr", "--run-dir", join(root, "none"));
     assert.equal(result.code, 1);
@@ -807,6 +827,28 @@ describe("cli init, set, unset, validate", () => {
     assert.equal(result.code, 0, result.stderr);
     assert.equal(result.json().removed, true);
     assert.equal(cli("get", "pr.draft").json(), false);
+  });
+
+  test("set and unset drop the removed orchestrate keys of the target", () => {
+    writeJson(join(home, "config.json"), {
+      orchestrate: { unit_mode: "spawn", write_back: false }
+    });
+    const set = cli("set", "pr.draft", "true");
+    assert.equal(set.code, 0, set.stderr);
+    let written = readJson(join(home, "config.json"));
+    assert.equal(written.pr.draft, true);
+    assert.equal("unit_mode" in written.orchestrate, false);
+    assert.equal("write_back" in written.orchestrate, false);
+    writeJson(join(home, "config.json"), {
+      pr: { draft: true },
+      orchestrate: { unit_mode: "inline", write_back: true }
+    });
+    const unset = cli("unset", "pr.draft");
+    assert.equal(unset.code, 0, unset.stderr);
+    assert.equal(unset.json().removed, true);
+    written = readJson(join(home, "config.json"));
+    assert.equal("unit_mode" in written.orchestrate, false);
+    assert.equal("write_back" in written.orchestrate, false);
   });
 
   test("validate checks a single file", () => {

@@ -1,14 +1,13 @@
 // esp-orchestrate task graph: validation, order, defaults and repository
 // resolution of the units of graph.json.
 //
-// A unit is one node of the graph: `build` (a change shipped as a new pull
-// request), `adopt` (an open pull request taken over), `await-pr` (a pull
-// request waited for, then adopted) or `check` (a command polled until it
-// succeeds). An orchestrator session also runs `ship` (one esp-ship run: a
-// milestone of an epic, or a request that fits one pull request), `plan` (an
-// esp-epic run), `fix` and `investigate` units, and waits on a `gate` only
-// the owner opens. validateGraph returns every error at once, so intake can
-// report them together and write nothing.
+// A unit is one node of the graph: `ship` (one esp-ship run: a milestone of an
+// epic, or a request that fits one pull request), `plan` (an esp-epic run),
+// `fix` and `investigate` (added during the run), `adopt` (an open pull
+// request taken over), `await-pr` (a pull request waited for, then adopted),
+// `check` (a command polled until it succeeds) and `gate` (an owner gate of an
+// epic, which only the owner opens). validateGraph returns every error at
+// once, so intake can report them together and write nothing.
 //
 // The graph of an epic (see epic.mjs) also holds `epic` (its index) and
 // `mode`: `sequential` runs one unit at a time in graph order, `auto` lets
@@ -36,18 +35,19 @@ import {
   writeGraph
 } from "./state.mjs";
 
-/** Kinds the `next`, `unit` and `wait` commands run. */
-export const ENGINE_KINDS = ["build", "adopt", "await-pr", "check"];
-/** Kinds only an orchestrator session runs. */
-export const SESSION_KINDS = ["ship", "plan", "fix", "investigate", "gate"];
-export const UNIT_KINDS = [...ENGINE_KINDS, ...SESSION_KINDS];
-/** Engine kinds that run through esp-ship and so need a repository. */
-export const PR_KINDS = ["build", "adopt", "await-pr"];
+export const UNIT_KINDS = [
+  "ship",
+  "plan",
+  "fix",
+  "investigate",
+  "gate",
+  "adopt",
+  "await-pr",
+  "check"
+];
 /** Every kind that can merge a pull request and so needs a repository. */
-export const REPO_KINDS = [...PR_KINDS, "ship", "plan", "fix"];
+export const REPO_KINDS = ["ship", "plan", "fix", "adopt", "await-pr"];
 export const GRAPH_MODES = ["sequential", "auto"];
-export const UNIT_ROLES = ["code", "write-back"];
-export const PLAN_SOURCES = ["master", "self"];
 export const SETTING_KEYS = [
   "merge",
   "review",
@@ -116,9 +116,6 @@ function checkSettings(settings, where, fail) {
 
 function checkKindFields(unit, where, fail) {
   switch (unit.kind) {
-    case "build":
-      if (!isText(unit.brief)) fail(`${where}: a build unit needs a brief`);
-      break;
     case "adopt": {
       const m = PR_URL.exec(typeof unit.pr === "string" ? unit.pr : "");
       if (!m) fail(`${where}: an adopt unit needs a pull request URL in pr`);
@@ -168,7 +165,6 @@ function checkKindFields(unit, where, fail) {
         fail(`${where}: a unit of kind ${unit.kind} needs a brief`);
       break;
   }
-  if (!SESSION_KINDS.includes(unit.kind)) return;
   for (const key of ["files", "resources"]) {
     const list = unit[key];
     if (
@@ -271,22 +267,6 @@ export function validateGraph(graph) {
     if (unit.depends_on !== undefined && !Array.isArray(unit.depends_on))
       fail(`${where}.depends_on: expected a list of unit IDs`);
     if (
-      unit.role !== undefined &&
-      unit.role !== null &&
-      !UNIT_ROLES.includes(unit.role)
-    )
-      fail(
-        `${where}.role: expected one of ${UNIT_ROLES.join(", ")}, got ${show(unit.role)}`
-      );
-    if (
-      unit.plan !== undefined &&
-      unit.plan !== null &&
-      !PLAN_SOURCES.includes(unit.plan)
-    )
-      fail(
-        `${where}.plan: expected one of ${PLAN_SOURCES.join(", ")}, got ${show(unit.plan)}`
-      );
-    if (
       unit.plan_path !== undefined &&
       unit.plan_path !== null &&
       !isText(unit.plan_path)
@@ -363,14 +343,12 @@ export function nextUnit(graph, landed) {
 
 /**
  * The canonical form of a valid unit, in the graph.json field order, with
- * the run defaults (merge policy, max rounds) filling its settings. A session
- * unit also gets `files` (null: unknown, so it overlaps with nothing),
- * `files_missing` (the tasks of its plan with no file list), `resources` (the
- * exclusive ones it uses) and `run_dir` (its fixed run directory, or null).
+ * the run defaults (merge policy, max rounds) filling its settings, `files`
+ * (null: unknown, so it overlaps with nothing), `files_missing` (the tasks of
+ * its plan with no file list), `resources` (the exclusive ones it uses) and
+ * `run_dir` (its fixed run directory, or null).
  */
-export function normalizeUnit(unit, { runDir, mergePolicy, maxRounds }) {
-  const build = unit.kind === "build";
-  const plan = build ? (unit.plan ?? "self") : null;
+export function normalizeUnit(unit, { mergePolicy, maxRounds }) {
   const s = unit.settings ?? {};
   return {
     id: unit.id,
@@ -379,12 +357,7 @@ export function normalizeUnit(unit, { runDir, mergePolicy, maxRounds }) {
     repo: unit.repo ?? null,
     repo_dir: unit.repo_dir ?? null,
     depends_on: [...(unit.depends_on ?? [])],
-    role: unit.role ?? "code",
-    plan,
-    plan_path:
-      plan === "master"
-        ? (unit.plan_path ?? join(runDir, "plans", `${unit.id}.md`))
-        : (unit.plan_path ?? null),
+    plan_path: unit.plan_path ?? null,
     brief: unit.brief ?? null,
     settings: {
       merge: s.merge ?? mergePolicy,
@@ -400,14 +373,10 @@ export function normalizeUnit(unit, { runDir, mergePolicy, maxRounds }) {
     match: unit.match ?? null,
     command: unit.command ?? null,
     cwd: unit.cwd ?? null,
-    ...(SESSION_KINDS.includes(unit.kind)
-      ? {
-          files: unit.files ?? null,
-          files_missing: unit.files_missing ?? [],
-          resources: unit.resources ?? [],
-          run_dir: unit.run_dir ?? null
-        }
-      : {})
+    files: unit.files ?? null,
+    files_missing: unit.files_missing ?? [],
+    resources: unit.resources ?? [],
+    run_dir: unit.run_dir ?? null
   };
 }
 
@@ -515,55 +484,25 @@ export function resolveRepos(graph, { repos = {}, projectDir = null } = {}) {
 // Intake
 // ---------------------------------------------------------------------------
 
-const SIZING = {
-  master: {
-    decision: (id) => `Plan unit ${id} in the master plan`,
-    rationale:
-      "Small unit: the master plan holds its full plan, so its esp-ship run skips planning (--plan-mode skip)",
-    alternatives: ["Let the unit's esp-ship run plan itself"]
-  },
-  self: {
-    decision: (id) => `Let unit ${id} plan itself`,
-    rationale:
-      "Large unit: the master plan holds only its brief, and its esp-ship run writes its own plan",
-    alternatives: ["Hold the unit's full plan in the master plan"]
-  }
-};
-
 const MERGE_RATIONALE = {
   human:
-    "Set by the request or the plan approval: the pull request waits for someone else to merge it",
-  none: "Set by the request or the plan approval: the pull request is left open, unmerged"
+    "Set by the request: the pull request waits for someone else to merge it",
+  none: "Set by the request: the pull request is left open, unmerged"
 };
 
-/** The decisions of an intake: one per sizing choice, one per non-auto merge. */
+/** The decisions of an intake: one per unit that does not merge itself. */
 function intakeDecisions(units) {
-  const out = [];
-  for (const unit of units) {
-    if (unit.kind === "build") {
-      const sizing = SIZING[unit.plan];
-      out.push({
-        phase: "intake",
-        source: "agent",
-        risk: "low",
-        decision: sizing.decision(unit.id),
-        rationale: sizing.rationale,
-        alternatives: sizing.alternatives,
-        refs: [unit.id]
-      });
-    }
-    if (unit.settings.merge !== "auto" && REPO_KINDS.includes(unit.kind))
-      out.push({
-        phase: "intake",
-        source: "agent",
-        risk: "low",
-        decision: `Merge policy ${unit.settings.merge} for unit ${unit.id}`,
-        rationale: MERGE_RATIONALE[unit.settings.merge],
-        alternatives: ["auto: esp-merge merges the pull request"],
-        refs: [unit.id]
-      });
-  }
-  return out;
+  return units
+    .filter((u) => u.settings.merge !== "auto" && REPO_KINDS.includes(u.kind))
+    .map((unit) => ({
+      phase: "intake",
+      source: "agent",
+      risk: "low",
+      decision: `Merge policy ${unit.settings.merge} for unit ${unit.id}`,
+      rationale: MERGE_RATIONALE[unit.settings.merge],
+      alternatives: ["auto: esp-merge merges the pull request"],
+      refs: [unit.id]
+    }));
 }
 
 /** Refuse to record a graph over units this run started. */
@@ -579,8 +518,8 @@ function requireUnstarted(state) {
 
 /**
  * Write graph.json and one entry per unit (`entries`: the fields of a unit
- * that is not a fresh pending one), and move the run to approve, or run with
- * -i off. Returns { graph_path, phase }.
+ * that is not a fresh pending one), and move the run to phase run. Returns
+ * { graph_path, phase }.
  */
 export function recordGraph(dir, graph, { entries = {}, env } = {}) {
   requireUnstarted(readState(dir));
@@ -592,8 +531,7 @@ export function recordGraph(dir, graph, { entries = {}, env } = {}) {
         graph.units.map((u) => [u.id, { ...newUnitEntry(), ...entries[u.id] }])
       );
       s.graph_path = path;
-      s.phase = s.interactive === "off" ? "run" : "approve";
-      s.approved = false;
+      s.phase = "run";
     },
     env
   );
@@ -604,9 +542,9 @@ export function recordGraph(dir, graph, { entries = {}, env } = {}) {
  * intake --graph <file> [--record]: validate the graph, fill the unit
  * defaults from the run, resolve every repository and compute the order.
  * With --record, write graph.json, reset every unit to pending, move the run
- * to approve (run with -i off) and log the intake decisions. An invalid
- * graph exits 1 and writes nothing. A graph is recorded again only while
- * every unit is still pending.
+ * to phase run and log the intake decisions. An invalid graph exits 1 and
+ * writes nothing. A graph is recorded again only while every unit is still
+ * pending.
  */
 export function cmdIntake(options, env = process.env) {
   const dir = runDirOf(options);
@@ -622,7 +560,6 @@ export function cmdIntake(options, env = process.env) {
   if (options.record) requireUnstarted(state);
   const normalized = input.units.map((unit) =>
     normalizeUnit(unit, {
-      runDir: dir,
       mergePolicy: state.settings.merge_policy,
       maxRounds: state.settings.max_rounds
     })
@@ -641,7 +578,6 @@ export function cmdIntake(options, env = process.env) {
     repo_dir: u.repo_dir,
     repo_source: u.repo_source,
     depends_on: u.depends_on,
-    plan: u.plan,
     merge: REPO_KINDS.includes(u.kind) ? u.settings.merge : null
   }));
   const decisions = intakeDecisions(units);

@@ -618,7 +618,7 @@
       }
     },
     "orchestrate": {
-      "description": "esp-orchestrate: repository map, unit execution mode, parallelism, wait settings and housekeeping.",
+      "description": "esp-orchestrate: repository map, parallelism, autonomy, child sessions, wait settings and housekeeping.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -627,10 +627,6 @@
           "type": "object",
           "propertyNames": { "pattern": "^[^/\\s]+/[^/\\s]+$" },
           "additionalProperties": { "type": "string", "minLength": 1 }
-        },
-        "unit_mode": {
-          "description": "How pull request units run: auto picks per unit, subagent spawns one, inline runs in the main session.",
-          "enum": ["auto", "subagent", "inline"]
         },
         "max_parallel": {
           "description": "Maximum number of units running at once.",
@@ -702,10 +698,6 @@
         },
         "housekeeping": {
           "description": "Tidy local checkouts (fast-forward the base, delete merged branches, remove worktrees) after each merge.",
-          "type": "boolean"
-        },
-        "write_back": {
-          "description": "Add a final unit that ticks the steps of the source task document, with their status and pull request links (false is like --no-write-back).",
           "type": "boolean"
         }
       }

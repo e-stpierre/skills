@@ -19,7 +19,7 @@ import { configOf, runDirOf, stringOption } from "../ship/state.mjs";
 import { isLanded, parseEpic, readEpic } from "./epic.mjs";
 import { topoOrder } from "./graph.mjs";
 import { criticalHoldOf } from "./limits.mjs";
-import { isWaitUnit, LANDED } from "./next.mjs";
+import { isWaitUnit, LANDED } from "./units.mjs";
 import { readQueue } from "./queue.mjs";
 import {
   MAX_PARALLEL_LIMIT,
@@ -29,6 +29,42 @@ import {
 } from "./state.mjs";
 
 const unique = (list) => [...new Set(list)];
+
+// ---------------------------------------------------------------------------
+// Scope (init --only)
+// ---------------------------------------------------------------------------
+
+/** An ID compared loosely: `M3`, `3` and `03` are the same milestone. */
+const looseId = (id) =>
+  String(id)
+    .toLowerCase()
+    .replace(/^m(?=\d)/, "")
+    .replace(/^0+(?=\d)/, "");
+
+/**
+ * The units of the graph that `only` (init --only: IDs and ranges of IDs in
+ * checklist order, comma-separated) keeps, or null when the run has no
+ * --only. The fix and investigate units the session adds are always kept. A
+ * bound that names no unit keeps nothing.
+ */
+export function scopeOf(graph, only) {
+  if (!only) return null;
+  const units = graph.units;
+  const indexOf = (id) => units.findIndex((u) => looseId(u.id) === looseId(id));
+  const kept = new Set(units.filter(isRepair).map((u) => u.id));
+  for (const part of only.split(",")) {
+    const [from, to = from] = part.split("-");
+    const a = indexOf(from);
+    const b = indexOf(to);
+    if (a === -1 || b === -1) continue;
+    for (let i = Math.min(a, b); i <= Math.max(a, b); i++)
+      kept.add(units[i].id);
+  }
+  return kept;
+}
+
+/** True when the unit is outside the --only of the run. */
+export const isOutside = (scope, id) => scope !== null && !scope.has(id);
 
 // ---------------------------------------------------------------------------
 // Pairs
@@ -110,11 +146,13 @@ function conflictOf(unit, busy, sequential) {
 // ---------------------------------------------------------------------------
 
 /**
- * The milestone a sequential graph is at: its first ship or gate not landed.
- * Only milestones have an order, so a fix added at the end of the graph still
- * runs before the milestone that waits for it.
+ * The milestone a sequential graph is at: its first ship or gate not landed
+ * that the run may start (`inScope`: not left out by --only). Only milestones
+ * have an order, so a fix added at the end of the graph still runs before the
+ * milestone that waits for it. A milestone outside --only never lands, so it
+ * holds no other: an explicit depends_on still does.
  */
-function currentMilestone(graph, landed) {
+function currentMilestone(graph, landed, inScope = () => true) {
   const milestones = graph.units.filter((u) =>
     ["ship", "gate"].includes(u.kind)
   );
@@ -123,7 +161,7 @@ function currentMilestone(graph, landed) {
     id: u.id,
     depends_on: (u.depends_on ?? []).filter((d) => ids.has(d))
   }));
-  return topoOrder({ units }).find((id) => !landed(id)) ?? null;
+  return topoOrder({ units }).find((id) => !landed(id) && inScope(id)) ?? null;
 }
 
 /** True while a usage limit { until } holds. With no reset time, it holds. */
@@ -147,7 +185,8 @@ const isRepair = (unit) => ["fix", "investigate"].includes(unit.kind);
  * What may start now and why the rest waits, in checklist order, except that
  * the ready fixes and investigations get a slot before the other units, and a
  * fix held with files or resource holds the units that conflict with it:
- * - start: the units to start, all of them together
+ * - start: the units to start, all of them together, with the waits a resume
+ *   left to restart (`restart: true`)
  * - running: the units with a child or a wait
  * - held: the units with every dependency landed that cannot start, each with
  *   a reason: decision (an answer of the owner, see `items`), files,
@@ -156,6 +195,7 @@ const isRepair = (unit) => ["fix", "investigate"].includes(unit.kind);
  * - waiting: the units with a dependency left (`needs`)
  * - gates: the closed gates that wait only for the owner
  * - stopped: the units that failed, are stuck or wait for a human
+ * - outside: the units left out by the --only of the run, never started
  * `opened` holds the gates ticked since the graph was recorded, and `queue` the
  * items of the queue: one that must wait for the owner (`ask-and-wait`) holds
  * the units it blocks. A usage limit is read from `usage_limit: { until }` of
@@ -168,13 +208,23 @@ export function scheduleOf(
 ) {
   const entryOf = (id) => state.units[id] ?? { status: "pending" };
   const landed = (id) => LANDED.has(entryOf(id).status) || opened.has(id);
+  const scope = scopeOf(graph, state.settings.only);
+  const started = (id) => ["running", "waiting"].includes(entryOf(id).status);
   const sequential = graph.mode === "sequential";
-  const current = sequential ? currentMilestone(graph, landed) : null;
+  const current = sequential
+    ? currentMilestone(
+        graph,
+        landed,
+        (id) => !isOutside(scope, id) || started(id)
+      )
+    : null;
   const closure = dependencyClosure(graph);
   const limited = limitHolds(state.usage_limit, at);
   const awaited = awaitedItems(queue);
   const max = state.settings.max_parallel;
-  const left = graph.units.filter((u) => !landed(u.id));
+  const unlanded = graph.units.filter((u) => !landed(u.id));
+  // A unit outside --only never starts; one already running still counts.
+  const left = unlanded.filter((u) => !isOutside(scope, u.id) || started(u.id));
   const children = left.filter((u) => entryOf(u.id).status === "running");
   const out = {
     mode: graph.mode ?? "auto",
@@ -184,13 +234,33 @@ export function scheduleOf(
     held: [],
     waiting: [],
     gates: [],
-    stopped: []
+    stopped: [],
+    outside: unlanded.filter((u) => !left.includes(u)).map((u) => u.id)
   };
   const ready = [];
   for (const unit of left) {
     const { id } = unit;
     const entry = entryOf(id);
-    if (["running", "waiting"].includes(entry.status)) {
+    // A wait that a resume marked to restart has no polling process left:
+    // offer it again (wait start relaunches it with its state file).
+    if (
+      entry.status === "waiting" &&
+      state.waits?.[id]?.restart === true &&
+      isWaitUnit(unit, entry)
+    ) {
+      out.start.push({
+        id,
+        kind: unit.kind,
+        title: unit.title,
+        repo_dir: unit.repo_dir ?? null,
+        run_dir: entry.run_dir ?? unit.run_dir ?? null,
+        pr: entry.pr ?? unit.pr ?? null,
+        wait: true,
+        restart: true
+      });
+      continue;
+    }
+    if (started(id)) {
       out.running.push(id);
       continue;
     }
@@ -257,6 +327,9 @@ export function scheduleOf(
       repo_dir: unit.repo_dir ?? null,
       run_dir: entry.run_dir ?? unit.run_dir ?? null,
       pr: entry.pr ?? unit.pr ?? null,
+      // A check, or an await-pr still looking for its pull request, starts
+      // its wait (wait start) instead of a child.
+      ...(isWaitUnit(unit, entry) ? { wait: true } : {}),
       // A new child continues the work of the last one.
       ...(entry.resume ? { resume: true } : {})
     });
@@ -414,10 +487,6 @@ export function openedGates(state, graph) {
 /** schedule --run-dir <path>: what may start now, and why the rest waits. */
 export function cmdSchedule(options, env = process.env) {
   const { dir, state, graph } = recordedRun(options);
-  if (state.interactive !== "off" && !state.approved)
-    throw new OrchestrateError(
-      'The graph is not approved yet: run "orchestrate.mjs approve" first'
-    );
   return scheduleOf(state, graph, {
     opened: openedGates(state, graph),
     queue: readQueue(dir),
@@ -444,7 +513,11 @@ export function cmdPool(options, env = process.env) {
     });
   }
   const { state, graph } = recordedRun(options);
-  return poolOf(graph, (id) => LANDED.has(state.units[id]?.status), {
+  // A unit outside --only needs no worker, like a landed one.
+  const scope = scopeOf(graph, state.settings.only);
+  const done = (id) =>
+    LANDED.has(state.units[id]?.status) || isOutside(scope, id);
+  return poolOf(graph, done, {
     max: state.settings.max_parallel,
     spare: configOf(state.config_snapshot).orchestrate.pool_spare
   });

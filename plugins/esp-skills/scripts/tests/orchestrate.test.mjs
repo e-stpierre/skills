@@ -97,7 +97,7 @@ function init(...extra) {
   return r.json();
 }
 
-/** adopt -> await-pr -> check -> build: a library release, then its consumer. */
+/** adopt -> await-pr -> check -> ship: a library release, then its consumer. */
 function fourUnits() {
   return {
     units: [
@@ -125,10 +125,9 @@ function fourUnits() {
       },
       {
         id: "app-presets",
-        kind: "build",
+        kind: "ship",
         repo: "o/app",
         depends_on: ["lib-published"],
-        plan: "master",
         brief: "Switch the app to the published presets",
         settings: { branch: "feature/presets", max_rounds: 2 }
       }
@@ -179,15 +178,32 @@ describe("cli", () => {
       "init",
       "show",
       "intake",
-      "approve",
-      "next",
+      "schedule",
+      "pool",
       "unit <cmd> <id>",
+      "record",
+      "report",
       "wait <cmd> <id>",
-      "housekeep",
+      "wait",
+      "brief",
       "resume",
       "outcome"
     ])
       assert.match(r.stdout, new RegExp(`\\n  ${command} `));
+    for (const gone of ["approve", "next", "housekeep", "unit-mode"])
+      assert.doesNotMatch(r.stdout, new RegExp(`\\n  (--)?${gone} `));
+  });
+
+  test("the commands of the old engine are gone", () => {
+    init();
+    for (const command of ["approve", "next", "housekeep"]) {
+      const r = orchestrate(command);
+      assert.equal(r.code, 2);
+      assert.match(r.stderr, new RegExp(`Unknown command: ${command}`));
+    }
+    const r = orchestrate("unit", "start", "a");
+    assert.equal(r.code, 2);
+    assert.match(r.stderr, /unit needs a command: add, retry/);
   });
 
   test("no command is a usage error", () => {
@@ -220,19 +236,14 @@ describe("init", () => {
       "Ship the shared presets and switch the app to them"
     );
     assert.equal(s.project_dir, app);
-    assert.equal(s.interactive, "off");
     assert.equal(s.phase, "intake");
-    assert.equal(s.approved, false);
     assert.deepEqual(s.units, {});
     assert.deepEqual(s.waits, {});
-    assert.equal(s.stop, null);
     assert.deepEqual(s.settings, {
-      unit_mode: "auto",
       max_parallel: 3,
       merge_policy: "auto",
       max_rounds: 3,
       housekeeping: true,
-      write_back: true,
       wait: { timeout_minutes: 60, interval_seconds: 30 }
     });
     assert.equal(s.created_at, NOW);
@@ -259,59 +270,72 @@ describe("init", () => {
 
   test("settings come from the orchestrate config section", () => {
     userConfig({
-      defaults: { interactive: "plan" },
       ship: { merge_policy: "human" },
       "fix-review": { max_rounds: 5 },
       orchestrate: {
-        unit_mode: "inline",
         max_parallel: 4,
         wait: { timeout_minutes: 90, interval_seconds: 10 },
-        housekeeping: false,
-        write_back: false
+        housekeeping: false
       }
     });
     const s = init();
-    assert.equal(s.interactive, "plan");
     assert.deepEqual(s.settings, {
-      unit_mode: "inline",
       max_parallel: 4,
       merge_policy: "human",
       max_rounds: 5,
       housekeeping: false,
-      write_back: false,
       wait: { timeout_minutes: 90, interval_seconds: 10 }
     });
   });
 
   test("options win over the config", () => {
-    userConfig({ orchestrate: { unit_mode: "inline", max_parallel: 4 } });
+    userConfig({ orchestrate: { max_parallel: 4 } });
     const s = init(
-      "--interactive",
-      "all",
-      "--unit-mode",
-      "subagent",
       "--max-parallel",
       "1",
       "--merge-policy",
       "none",
       "--max-rounds",
       "2",
-      "--no-housekeeping",
-      "--no-write-back"
+      "--no-housekeeping"
     );
-    assert.equal(s.interactive, "all");
-    assert.equal(s.settings.unit_mode, "subagent");
     assert.equal(s.settings.max_parallel, 1);
     assert.equal(s.settings.merge_policy, "none");
     assert.equal(s.settings.max_rounds, 2);
     assert.equal(s.settings.housekeeping, false);
-    assert.equal(s.settings.write_back, false);
+  });
+
+  test("autonomy, launcher and only hold for the run, and stay unset without them", () => {
+    userConfig({ orchestrate: { autonomy: "ask-all", launcher: "desktop" } });
+    const s = init(
+      "--autonomy",
+      "full-auto",
+      "--launcher",
+      "background",
+      "--only",
+      "03-05, 07"
+    );
+    assert.equal(s.settings.autonomy, "full-auto");
+    assert.equal(s.settings.launcher, "background");
+    assert.equal(s.settings.only, "03-05,07");
+    assert.deepEqual(checkState(s), []);
+  });
+
+  test("a run with no autonomy, launcher or only keeps the config ones", () => {
+    const s = init();
+    for (const key of ["autonomy", "launcher", "only"])
+      assert.equal(key in s.settings, false, key);
   });
 
   for (const [args, message] of [
+    [["--request", "x", "--autonomy", "yolo"], /--autonomy must be one of/],
+    [["--request", "x", "--launcher", "tmux"], /--launcher must be one of/],
+    [["--request", "x", "--only", "03--05"], /--only takes unit IDs/],
     [[], /init needs --request/],
-    [["--request", "x", "--unit-mode", "remote"], /--unit-mode must be one of/],
-    [["--request", "x", "--interactive", "some"], /--interactive must be one/],
+    [
+      ["--request", "x", "--interactive", "off"],
+      /Unknown option: --interactive/
+    ],
     [["--request", "x", "--merge-policy", "bot"], /--merge-policy must be one/],
     [
       ["--request", "x", "--max-parallel", "5"],
@@ -373,7 +397,7 @@ describe("intake", () => {
         ["lib-presets", "adopt", lib],
         ["lib-version", "await-pr", lib],
         ["lib-published", "check", null],
-        ["app-presets", "build", app]
+        ["app-presets", "ship", app]
       ]
     );
     const build = g.units[3];
@@ -384,20 +408,20 @@ describe("intake", () => {
       "repo",
       "repo_dir",
       "depends_on",
-      "role",
-      "plan",
       "plan_path",
       "brief",
       "settings",
       "pr",
       "match",
       "command",
-      "cwd"
+      "cwd",
+      "files",
+      "files_missing",
+      "resources",
+      "run_dir"
     ]);
     assert.equal(build.title, "app-presets");
-    assert.equal(build.role, "code");
-    assert.equal(build.plan, "master");
-    assert.equal(build.plan_path, join(runDir, "plans", "app-presets.md"));
+    assert.equal(build.plan_path, null);
     assert.deepEqual(build.settings, {
       merge: "auto",
       review: null,
@@ -410,12 +434,11 @@ describe("intake", () => {
     });
     assert.equal(g.units[0].settings.merge, "human");
     assert.equal(g.units[0].settings.max_rounds, 3);
-    assert.equal(g.units[0].plan, null);
     assert.equal(g.units[2].settings.timeout_minutes, 30);
 
     const s = state();
     assert.equal(s.phase, "run");
-    assert.equal(s.approved, false);
+    assert.equal("approved" in s, false);
     assert.equal(s.graph_path, join(runDir, "graph.json"));
     assert.deepEqual(Object.keys(s.units), out.order);
     for (const unit of Object.values(s.units)) {
@@ -436,43 +459,32 @@ describe("intake", () => {
     assert.equal(adopt.settings.max_rounds, 4);
   });
 
-  test("logs one decision per sizing choice and per non-auto merge", () => {
+  test("logs one decision per non-auto merge", () => {
     init();
-    const data = fourUnits();
-    data.units.push({
-      id: "docs",
-      kind: "build",
-      repo: "o/app",
-      depends_on: ["app-presets"],
-      brief: "Tick the task document",
-      role: "write-back"
-    });
-    const r = intake(data, "--record");
+    const r = intake(fourUnits(), "--record");
     assert.equal(r.code, 0, r.stderr);
     const decisions = jsonl("decisions.jsonl");
     assert.deepEqual(
       decisions.map((d) => [d.phase, d.refs, d.decision]),
-      [
-        ["intake", ["lib-presets"], "Merge policy human for unit lib-presets"],
-        ["intake", ["app-presets"], "Plan unit app-presets in the master plan"],
-        ["intake", ["docs"], "Let unit docs plan itself"]
-      ]
+      [["intake", ["lib-presets"], "Merge policy human for unit lib-presets"]]
     );
     assert.deepEqual(
       r.json().decisions.map((d) => d.id),
-      ["D001", "D002", "D003"]
+      ["D001"]
     );
-    assert.equal(graph().units[4].plan, "self");
-    assert.equal(graph().units[4].plan_path, null);
     assert.equal(cli(RUNS, ["check", join(runDir, "decisions.jsonl")]).code, 0);
   });
 
-  test("-i plan moves the run to approve", () => {
-    init("--interactive", "plan");
-    const r = intake(fourUnits(), "--record");
+  test("a graph of only adopt, await-pr and check units runs like any other", () => {
+    init();
+    const r = intake({ units: fourUnits().units.slice(0, 3) }, "--record");
     assert.equal(r.code, 0, r.stderr);
-    assert.equal(r.json().phase, "approve");
-    assert.equal(state().phase, "approve");
+    assert.equal(r.json().phase, "run");
+    const out = orchestrate("schedule").json();
+    assert.deepEqual(
+      out.start.map((u) => u.id),
+      ["lib-presets"]
+    );
   });
 
   test("without --record only reports", () => {
@@ -529,7 +541,7 @@ describe("intake", () => {
     const data = fourUnits();
     data.units.push({
       id: "tools",
-      kind: "build",
+      kind: "ship",
       repo: "o/tools",
       brief: "Bump the tools"
     });
@@ -598,7 +610,7 @@ describe("intake", () => {
 describe("validateGraph", () => {
   const unit = (fields) => ({
     id: "u",
-    kind: "build",
+    kind: "ship",
     repo: "o/r",
     brief: "Do it",
     ...fields
@@ -621,9 +633,14 @@ describe("validateGraph", () => {
     ["a missing repo", [unit({ repo: undefined })], /unit u\.repo: required/],
     ["a bad repo", [unit({ repo: "o" })], /unit u\.repo: expected owner\/name/],
     [
-      "a build without brief",
+      "a ship without brief",
       [unit({ brief: "" })],
-      /a build unit needs a brief/
+      /a ship unit needs a brief or a plan_path/
+    ],
+    [
+      "a unit of the old engine",
+      [unit({ kind: "build" })],
+      /unit u\.kind: expected one of ship, plan, fix, investigate, gate, adopt, await-pr, check/
     ],
     [
       "an adopt without pull request",
@@ -656,8 +673,6 @@ describe("validateGraph", () => {
       /unknown unit "v"/
     ],
     ["a self dependency", [unit({ depends_on: ["u"] })], /depends on itself/],
-    ["a bad role", [unit({ role: "docs" })], /unit u\.role: expected one of/],
-    ["a bad plan", [unit({ plan: "inline" })], /unit u\.plan: expected one of/],
     [
       "a bad merge setting",
       [unit({ settings: { merge: "bot" } })],
@@ -757,19 +772,21 @@ describe("topoOrder", () => {
 });
 
 describe("normalizeUnit", () => {
-  test("keeps an explicit plan path and leaves non-build units unplanned", () => {
-    const opts = { runDir: "/run", mergePolicy: "auto", maxRounds: 3 };
+  test("keeps an explicit plan path and fills the defaults of a unit", () => {
+    const opts = { mergePolicy: "auto", maxRounds: 3 };
     assert.equal(
-      normalizeUnit(
-        { id: "a", kind: "build", plan: "master", plan_path: "/p.md" },
-        opts
-      ).plan_path,
+      normalizeUnit({ id: "a", kind: "ship", plan_path: "/p.md" }, opts)
+        .plan_path,
       "/p.md"
     );
     const check = normalizeUnit({ id: "c", kind: "check", command: "x" }, opts);
-    assert.equal(check.plan, null);
+    assert.equal(check.plan_path, null);
     assert.equal(check.repo, null);
     assert.equal(check.command, "x");
+    assert.equal(check.files, null);
+    assert.deepEqual(check.resources, []);
+    assert.equal("plan" in check, false);
+    assert.equal("role" in check, false);
   });
 });
 

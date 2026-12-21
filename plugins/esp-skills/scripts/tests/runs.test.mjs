@@ -980,6 +980,75 @@ describe("index", () => {
     );
   });
 
+  test("links the epic units a parent lists outside its directory as its children", () => {
+    const runs = seed();
+    const write = (dir, run) => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, "run.json"),
+        JSON.stringify({ type: "skill", started_at: NOW, ...run })
+      );
+    };
+    const parent = join(runs, "2026-11-07-bakery");
+    const first = join(runs, "bakery-01");
+    const second = join(runs, "bakery-02");
+    const dated = join(runs, "2026-11-08-gamma");
+    write(first, {
+      id: "bakery-01",
+      status: "merged",
+      parent: "2026-11-07-bakery"
+    });
+    write(second, {
+      id: "bakery-02",
+      status: "failed",
+      parent: "2026-11-07-bakery"
+    });
+    write(dated, {
+      id: "2026-11-08-gamma",
+      status: "done",
+      parent: "2026-11-07-bakery"
+    });
+    write(parent, {
+      id: "2026-11-07-bakery",
+      workflow: "esp-orchestrate",
+      status: "partial",
+      children: [
+        { id: "bakery-01", path: first },
+        { id: "bakery-02", path: second },
+        { id: "2026-11-08-gamma", path: dated },
+        { id: "gone", path: join(runs, "gone-03") }
+      ]
+    });
+    const listed = indexRuns([runs]).runs.filter((r) =>
+      [
+        "2026-11-07-bakery",
+        "bakery-01",
+        "bakery-02",
+        "2026-11-08-gamma"
+      ].includes(r.id)
+    );
+    assert.deepEqual(
+      listed.map((r) => [r.id, r.parent, r.parent_path, r.date]),
+      [
+        ["2026-11-07-bakery", null, null, "2026-11-07"],
+        ["bakery-01", "2026-11-07-bakery", parent, "2026-11-07"],
+        ["bakery-02", "2026-11-07-bakery", parent, "2026-11-07"],
+        ["2026-11-08-gamma", "2026-11-07-bakery", null, "2026-11-08"]
+      ],
+      "a dated child is listed once, at its own date"
+    );
+    assert.deepEqual(
+      indexRuns([runs], { status: "failed" }).runs.map((r) => r.id),
+      ["bakery-02"]
+    );
+    assert.ok(
+      !indexRuns([runs], { since: "2026-11-08" }).runs.some((r) =>
+        r.id.startsWith("bakery-")
+      ),
+      "epic units are skipped with their out-of-range parent"
+    );
+  });
+
   test("filters by workflow, so an active loop run is findable", () => {
     const runs = seed();
     const loop = join(runs, "2026-11-11-loop");

@@ -112,6 +112,9 @@ describe("command wait loop", () => {
     assert.equal(saved.polls, 3);
     assert.equal(saved.last_exit, 0);
     assert.equal(saved.ended_at, "2026-11-24T12:00:20.000Z");
+    // The ended state file holds the outcome, so it is a valid --result.
+    assert.equal(saved.summary, block.summary);
+    assert.deepEqual(saved.outputs, block.outputs);
   });
 
   test("reaching the deadline gives awaiting-human and exit 0", async () => {

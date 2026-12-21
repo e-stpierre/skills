@@ -13,7 +13,7 @@ import {
   REPORT_STATUSES,
   writeChildBrief
 } from "../lib/orchestrate/brief-child.mjs";
-import { SCRIPTS_DIR } from "../lib/orchestrate/next.mjs";
+import { SCRIPTS_DIR } from "../lib/orchestrate/units.mjs";
 import { addItem, resolveItem } from "../lib/orchestrate/queue.mjs";
 
 const ENV = { ESP_RUNS_NOW: "2026-03-02T08:00:00.000Z" };
@@ -67,6 +67,7 @@ function unitOf(kind, extra = {}) {
     base.run_dir = join(dir, "runs", "bakery-M03");
   }
   if (kind === "adopt") base.pr = "https://github.com/o/bakery/pull/7";
+  if (kind === "await-pr") base.match = { head: "bot/version" };
   if (kind === "fix") base.settings = settings({ branch: "feature/ovens" });
   return { ...base, ...extra };
 }
@@ -78,6 +79,11 @@ const optionsOf = (extra = {}) => ({
   epic: { index, slug: "bakery", title: "Bakery" },
   ...extra
 });
+/** The pull request the wait of an await-pr unit found. */
+const FOUND = "https://github.com/o/bakery/pull/9";
+/** The options of a kind: an await-pr child starts with the found pull request. */
+const optionsFor = (kind, extra = {}) =>
+  optionsOf(kind === "await-pr" ? { pr: FOUND, ...extra } : extra);
 
 const linesOf = (text) => text.trimEnd().split("\n");
 const reportLine = (text) =>
@@ -87,7 +93,7 @@ describe("child briefs", () => {
   for (const kind of CHILD_KINDS)
     test(`the ${kind} brief is short and names its report and queue add commands`, () => {
       const unit = unitOf(kind);
-      const text = childBrief(unit, optionsOf());
+      const text = childBrief(unit, optionsFor(kind));
       assert.ok(
         linesOf(text).length <= CHILD_BRIEF_MAX_LINES,
         `${linesOf(text).length} lines`
@@ -119,7 +125,7 @@ describe("child briefs", () => {
 
   test("the build rules of the index are passed by path, never copied", () => {
     for (const kind of CHILD_KINDS) {
-      const text = childBrief(unitOf(kind), optionsOf());
+      const text = childBrief(unitOf(kind), optionsFor(kind));
       assert.ok(text.includes(slash(index)), `${kind}: the index path`);
       assert.match(text, /## Build Rules/);
       assert.ok(!text.includes("SECRET-RULE"), `${kind}: no copied rule`);
@@ -168,6 +174,25 @@ describe("child briefs", () => {
     );
   });
 
+  test("an await-pr brief adopts the pull request its wait found, and needs one", () => {
+    const text = childBrief(unitOf("await-pr"), optionsFor("await-pr"));
+    assert.match(text, /--pr https:\/\/github\.com\/o\/bakery\/pull\/9/);
+    assert.match(text, /Take the open pull request .*pull\/9 to merge/);
+    assert.throws(
+      () => childBrief(unitOf("await-pr"), optionsOf()),
+      /needs pr/
+    );
+  });
+
+  test("a resumed await-pr brief resumes the run of the pull request its wait found", () => {
+    const text = childBrief(
+      unitOf("await-pr"),
+      optionsFor("await-pr", { resume: true })
+    );
+    assert.match(text, /--resume --run-dir /);
+    assert.doesNotMatch(text, /--pr https:/);
+  });
+
   test("a fix brief works on its branch, or ships its own pull request", () => {
     assert.match(
       childBrief(unitOf("fix"), optionsOf()),
@@ -206,7 +231,7 @@ describe("child briefs", () => {
     for (const kind of CHILD_KINDS) {
       const text = childBrief(
         unitOf(kind, { brief, plan_path: null }),
-        optionsOf({
+        optionsFor(kind, {
           decisions: many("decision"),
           notes: many("note"),
           timeoutMinutes: 90
@@ -227,7 +252,7 @@ describe("child briefs", () => {
   });
 
   test("a unit kind with no child is refused", () => {
-    for (const kind of ["gate", "check", "await-pr", "build"])
+    for (const kind of ["gate", "check"])
       assert.throws(
         () => childBrief(unitOf(kind), optionsOf()),
         /No brief for a unit of kind/

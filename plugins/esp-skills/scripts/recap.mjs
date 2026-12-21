@@ -9,9 +9,12 @@
 // Commands: collect (recap mode), show (one run in full, used by fan-out
 // subagents), risks (risk report), sources (Q&A candidates, in the source
 // order decisions -> summaries -> git -> pull requests).
-// Child runs (esp-orchestrate units under units/<id>, overseer tasks under
-// tasks/<id>) are nested under their parent run in collect and show, and their
-// decisions and findings carry the parent ID in risks and sources.
+// Child runs (esp-orchestrate units under units/<id>, the epic units a parent
+// run.json lists outside its directory, overseer tasks under tasks/<id>) are
+// nested under their parent run in collect and show, and their decisions and
+// findings carry the parent ID in risks and sources. A digest also lists the
+// high-risk decisions of its run, and for an esp-orchestrate run the queue
+// items decided on a default and the deferred ones.
 // ESP_RUNS_NOW (ISO date-time) fixes the clock, for tests.
 //
 // Exit codes: 0 success, 1 failed operation, 2 usage error.
@@ -172,6 +175,66 @@ function countByRisk(decisions) {
   return counts;
 }
 
+/** The high-risk decisions of a run, one line each with its source. */
+function highRiskDecisions(dir, decisions) {
+  return decisions
+    .filter((d) => d.risk === "high")
+    .map((d) => ({
+      id: d.id ?? null,
+      decision: d.decision ?? null,
+      source: `${join(dir, "decisions.jsonl")}:${d.line}`
+    }));
+}
+
+/**
+ * What the queue of an esp-orchestrate run (queue.jsonl) left for later: the
+ * `deferred` items, never started without a request, and the `defaults`, the
+ * items decided on a default that the owner did not answer (still `waiting`
+ * for the owner, or applied with nobody to ask). Empty for other runs; a
+ * torn line is skipped.
+ */
+export function readQueueFacts(dir) {
+  const path = join(dir, "queue.jsonl");
+  const text = readText(path);
+  const facts = { deferred: [], defaults: [] };
+  if (text === null) return facts;
+  text.split(/\r?\n/).forEach((raw, index) => {
+    if (raw.trim() === "") return;
+    let item;
+    try {
+      item = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    const source = `${path}:${index + 1}`;
+    if (item?.status === "deferred")
+      facts.deferred.push({
+        id: item.id,
+        unit: item.unit ?? null,
+        kind: item.kind ?? null,
+        title: item.title ?? null,
+        reason: item.deferred?.reason ?? null,
+        source
+      });
+    if (item?.default_applied && item.answer?.by !== "owner") {
+      const option = (item.options ?? []).find(
+        (o) => o?.key === item.default_applied
+      );
+      facts.defaults.push({
+        id: item.id,
+        unit: item.unit ?? null,
+        title: item.title ?? null,
+        importance: item.decided?.importance ?? null,
+        option: item.default_applied,
+        option_text: option?.text ?? null,
+        status: item.status,
+        source
+      });
+    }
+  });
+  return facts;
+}
+
 // ---------------------------------------------------------------------------
 // Selection
 // ---------------------------------------------------------------------------
@@ -247,13 +310,16 @@ export function selectRuns(options, env = process.env) {
 }
 
 /**
- * Path of the listed run that holds this one on disk (`<parent>/units/<id>`
- * or `<parent>/tasks/<id>`), or null for a top-level run. `paths` is the set
- * of listed run paths: a child whose parent is filtered out stays top-level.
+ * Path of the listed run this one is a child of: the `parent_path` of the
+ * index (a run under `<parent>/units/<id>` or `<parent>/tasks/<id>`, or an
+ * epic unit the parent run.json lists outside its directory), else the
+ * directory that holds it on disk. Null for a top-level run. `paths` is the
+ * set of listed run paths: a child whose parent is filtered out stays
+ * top-level.
  */
 function nestingPath(entry, paths) {
   if (!entry.parent) return null;
-  const up = dirname(dirname(entry.path));
+  const up = entry.parent_path ?? dirname(dirname(entry.path));
   return paths.has(up) ? up : null;
 }
 
@@ -298,12 +364,13 @@ function readChildren(run) {
 }
 
 /** Index entry for a run directory, like runs.mjs indexRuns builds it. */
-function entryFor(dir, run, date, parentId) {
+function entryFor(dir, run, date, parentId, parentPath = null) {
   return {
     id: run.id,
     path: dir,
     date,
     parent: run.parent ?? parentId,
+    parent_path: parentPath,
     type: run.type,
     workflow: run.workflow ?? null,
     title: run.title ?? null,
@@ -334,7 +401,7 @@ function childEntries(dir, run, date) {
   }
   return dirs.flatMap((path) => {
     const child = readJson(join(path, "run.json"));
-    return child ? [entryFor(path, child, date, run.id)] : [];
+    return child ? [entryFor(path, child, date, run.id, dir)] : [];
   });
 }
 
@@ -369,6 +436,7 @@ export function digestRun(entry) {
   const steps = readStepResults(dir);
   const critical = readCriticalFindings(dir);
   const run = readJson(join(dir, "run.json"));
+  const queue = readQueueFacts(dir);
   const fm = summary?.frontmatter ?? {};
   return {
     id: entry.id,
@@ -390,6 +458,9 @@ export function digestRun(entry) {
     duration_minutes: fm.duration_minutes ?? null,
     outcome: firstParagraph(summary?.sections?.Outcome),
     decisions: { count: decisions.length, by_risk: countByRisk(decisions) },
+    high_risk_decisions: highRiskDecisions(dir, decisions),
+    defaults: queue.defaults,
+    deferred: queue.deferred,
     critical_findings: Math.max(
       Number(fm.critical_findings ?? 0) || 0,
       critical.length
@@ -451,6 +522,7 @@ export function showRun(dir) {
     })),
     commits: runCommits(dir, steps),
     critical_findings: readCriticalFindings(dir),
+    ...readQueueFacts(dir),
     units: childEntries(
       dir,
       run,
@@ -778,11 +850,13 @@ export function cmdSources(options, env = process.env) {
 const USAGE = `Usage: node recap.mjs <command> [args] [options]
 
 Commands:
-  collect                Recap mode: one digest per top-level run in range, with its
-                         child runs nested in units, and fan-out batches when the
-                         top-level count is above recap.fan_out_threshold
+  collect                Recap mode: one digest per top-level run in range (with its
+                         high-risk decisions, and the queue items decided on a default
+                         and deferred), its child runs nested in units, and fan-out
+                         batches when the top-level count is above recap.fan_out_threshold
   show <run>             One run in full: run.json, summary sections, decisions, steps,
-                         commits, critical findings and child run digests (units),
+                         commits, critical findings, the queue items decided on a
+                         default and deferred, and child run digests (units),
                          each with its source path. <run> is a run ID, a path, or
                          <parent-id>/<unit-id> for a child run; an ambiguous ID fails
                          with the candidates

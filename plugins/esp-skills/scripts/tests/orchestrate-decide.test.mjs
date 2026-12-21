@@ -27,15 +27,11 @@ function setup({ statuses = {}, settings = {}, ...orchestrate } = {}) {
     workflow: "esp-orchestrate",
     request: "Open the bakery",
     phase: "run",
-    interactive: "off",
-    approved: true,
     settings: {
-      unit_mode: "auto",
       max_parallel: 3,
       merge_policy: "auto",
       max_rounds: 3,
       housekeeping: true,
-      write_back: true,
       wait: { timeout_minutes: 60, interval_seconds: 30 },
       ...settings
     },
@@ -43,7 +39,6 @@ function setup({ statuses = {}, settings = {}, ...orchestrate } = {}) {
       ids.map((id) => [id, { status: statuses[id] ?? "pending" }])
     ),
     waits: {},
-    stop: null,
     config_snapshot: snapshot
   });
   writeGraph(dir, {

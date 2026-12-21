@@ -37,13 +37,13 @@ import {
   startBackground,
   stopSession
 } from "./claude-cli.mjs";
-import { unitRunDir } from "./next.mjs";
 import {
   OrchestrateError,
   readGraph,
   readState,
   updateState
 } from "./state.mjs";
+import { isWaitUnit, unitRunDir } from "./units.mjs";
 
 export const LAUNCHER = "background";
 export const CHILD_COMMANDS = ["start", "state", "stop", "open"];
@@ -379,11 +379,14 @@ export function startedRun(unit, dir) {
 }
 
 /**
- * The open pull request a ship child takes over with esp-ship --pr: the one
- * recorded on the unit when no esp-ship run of it exists (`resume` false).
+ * The open pull request a child takes over: on a ship unit, the one recorded
+ * when no esp-ship run of it exists (`resume` false); on an await-pr unit,
+ * the one its wait found, resumed or not (its brief adopts it either way).
  */
 export const openPrOf = (unit, entry, resume) =>
-  !resume && unit.kind === "ship" ? (entry?.pr ?? null) : null;
+  unit.kind === "await-pr" || (!resume && unit.kind === "ship")
+    ? (entry?.pr ?? null)
+    : null;
 
 /** The settings file that turns the isolation of background sessions off. */
 function settingsFile(dir) {
@@ -414,9 +417,11 @@ export function startChild(options, env = process.env) {
   const permission = withCli(() =>
     childPermissionMode(orchestratorMode, unit.permission_mode ?? null)
   );
-  if (!CHILD_KINDS.includes(unit.kind))
+  if (!CHILD_KINDS.includes(unit.kind) || isWaitUnit(unit, entry))
     throw new OrchestrateError(
-      `Unit ${id} is a ${unit.kind} unit: only ${CHILD_KINDS.join(", ")} units get a child`
+      CHILD_KINDS.includes(unit.kind)
+        ? `Unit ${id} still waits for its pull request: start its wait with "wait start ${id}"`
+        : `Unit ${id} is a ${unit.kind} unit: only ${CHILD_KINDS.join(", ")} units get a child`
     );
   if (state.phase !== "run")
     throw new OrchestrateError(
@@ -467,7 +472,7 @@ export function startChild(options, env = process.env) {
     alone: others.length === 0,
     resume,
     pr: openPrOf(unit, entry, resume),
-    autonomy: config.orchestrate?.autonomy
+    autonomy: state.settings.autonomy ?? config.orchestrate?.autonomy
   });
   const name =
     stringOption(options.name) ??
