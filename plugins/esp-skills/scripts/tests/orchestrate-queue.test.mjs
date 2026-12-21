@@ -39,20 +39,15 @@ beforeEach(() => {
     workflow: "esp-orchestrate",
     request: "Open the bakery",
     phase: "run",
-    interactive: "off",
-    approved: true,
     settings: {
-      unit_mode: "auto",
       max_parallel: 3,
       merge_policy: "auto",
       max_rounds: 3,
       housekeeping: true,
-      write_back: true,
       wait: { timeout_minutes: 60, interval_seconds: 30 }
     },
     units: {},
-    waits: {},
-    stop: null
+    waits: {}
   });
   writeGraph(dir, {
     units: ["01", "02", "03"].map((id) => ({ id, kind: "ship" }))

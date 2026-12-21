@@ -172,7 +172,6 @@ describe("schema and defaults", () => {
     const { orchestrate } = readJson(DEFAULTS_PATH);
     assert.deepEqual(orchestrate, {
       repos: {},
-      unit_mode: "auto",
       max_parallel: 3,
       autonomy: "ask-important",
       ask_on: ["scope", "product", "irreversible", "repeated-failure"],
@@ -183,12 +182,10 @@ describe("schema and defaults", () => {
       launcher: "auto",
       notify: ["question", "critical", "finished"],
       wait: { timeout_minutes: 60, interval_seconds: 30 },
-      housekeeping: true,
-      write_back: true
+      housekeeping: true
     });
     const schema = readJson(SCHEMA_PATH);
     for (const config of [
-      { orchestrate: { unit_mode: "x" } },
       { orchestrate: { max_parallel: 0 } },
       { orchestrate: { max_parallel: 5 } },
       { orchestrate: { parallel: 2 } },
@@ -211,7 +208,6 @@ describe("schema and defaults", () => {
       validate(schema, {
         orchestrate: {
           repos: { "acme/skills": "/work/skills" },
-          unit_mode: "inline",
           max_parallel: 4
         }
       }).errors,

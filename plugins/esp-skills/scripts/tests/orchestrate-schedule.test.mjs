@@ -546,13 +546,6 @@ describe("commands", () => {
     assert.equal(readFileSync(path, "utf8"), before);
   });
 
-  test("schedule waits for the approval of the graph", () => {
-    const run = record("--interactive", "plan");
-    const r = cli("orchestrate.mjs", "schedule", "--run-dir", run);
-    assert.equal(r.status, 1);
-    assert.match(r.stderr, /not approved yet/);
-  });
-
   test("pool takes a run or an epic, and needs a recorded graph", () => {
     assert.equal(cli("orchestrate.mjs", "pool").status, 2);
     const both = ["--run-dir", tmp, "--epic", index];

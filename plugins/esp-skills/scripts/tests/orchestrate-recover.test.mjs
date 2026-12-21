@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -64,15 +65,11 @@ function setup({ units, statuses = { "01": "running" }, ...orchestrate } = {}) {
     workflow: "esp-orchestrate",
     request: "Open the bakery",
     phase: "run",
-    interactive: "off",
-    approved: true,
     settings: {
-      unit_mode: "auto",
       max_parallel: 3,
       merge_policy: "auto",
       max_rounds: 3,
       housekeeping: true,
-      write_back: true,
       wait: { timeout_minutes: 60, interval_seconds: 30 }
     },
     units: Object.fromEntries(
@@ -82,7 +79,6 @@ function setup({ units, statuses = { "01": "running" }, ...orchestrate } = {}) {
       ])
     ),
     waits: {},
-    stop: null,
     config_snapshot: snapshot
   });
   writeGraph(dir, { units: list });
@@ -467,6 +463,140 @@ describe("an await-pr unit", () => {
       /record its wait with "wait record 01"/
     );
   });
+
+  test("waits, then keeps the pull request it found for its child", () => {
+    const match = { head: "bot/version" };
+    setup({
+      units: [ship("01", { kind: "await-pr", settings: {}, match })],
+      statuses: { "01": "pending" }
+    });
+    const startOf = () => schedule().start.map((u) => [u.id, u.wait === true]);
+    assert.deepEqual(startOf(), [["01", true]]);
+    const started = cli("wait", "start", "01");
+    assert.equal(started.status, "waiting");
+    assert.deepEqual(started.args, [
+      ...["pr", "--repo", "o/shop", "--head", "bot/version"],
+      ...["--state", join(dir, "waits", "01.json"), "--run-dir", dir]
+    ]);
+    assert.throws(() => cli("wait", "start", "01"), /already waiting/);
+    const result = { status: "done", outputs: { kind: "pr", pr: { url: PR } } };
+    const out = cli("wait", "record", "01", "--result", JSON.stringify(result));
+    assert.equal(out.status, "pending");
+    assert.equal(out.next, "child start 01");
+    assert.equal(entry("01").pr, PR);
+    assert.deepEqual(startOf(), [["01", false]]);
+    assert.throws(() => cli("wait", "start", "01"), /child start 01/);
+  });
+});
+
+describe("a check unit", () => {
+  test("waits for its command; a failed wait stops it and blocks its dependents", () => {
+    const check = { kind: "check", command: "true", settings: {} };
+    setup({
+      units: [ship("c", check), ship("02", { depends_on: ["c"] })],
+      statuses: { c: "pending" }
+    });
+    assert.deepEqual(
+      schedule().start.map((u) => [u.id, u.wait]),
+      [["c", true]]
+    );
+    assert.throws(() => cli("wait", "record", "c", "--result", "{}"), /status/);
+    cli("wait", "start", "c");
+    const failed = { status: "failed", summary: "timed out" };
+    const out = cli("wait", "record", "c", "--result", JSON.stringify(failed));
+    assert.equal(out.status, "failed");
+    assert.deepEqual(out.blocked, ["02"]);
+    assert.equal(entry("02").status, "blocked");
+  });
+});
+
+describe("housekeeping after a merge", () => {
+  let repo;
+  const gitIn = (cwd, ...args) => {
+    const r = spawnSync(
+      "git",
+      ["-c", "user.email=t@example.com", "-c", "user.name=T", ...args],
+      { cwd, encoding: "utf8" }
+    );
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  const branches = () =>
+    gitIn(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads")
+      .split(/\r?\n/)
+      .filter(Boolean);
+
+  /** A checkout of o/shop whose bake/01 branch merged on GitHub. */
+  const merged = (settings = {}) => {
+    const origin = join(dir, "origin.git");
+    repo = join(dir, "shop");
+    mkdirSync(repo);
+    gitIn(dir, "init", "-q", "--bare", "-b", "main", origin);
+    gitIn(repo, "init", "-q", "-b", "main");
+    write(join(repo, "a.txt"), "a\n");
+    gitIn(repo, "add", "a.txt");
+    gitIn(repo, "commit", "-qm", "init");
+    gitIn(repo, "remote", "add", "origin", origin);
+    gitIn(repo, "push", "-q", "-u", "origin", "main");
+    gitIn(repo, "switch", "-q", "-c", "bake/01");
+    write(join(repo, "b.txt"), "b\n");
+    gitIn(repo, "add", "b.txt");
+    gitIn(repo, "commit", "-qm", "bake");
+    const tip = gitIn(repo, "rev-parse", "HEAD");
+    gitIn(repo, "switch", "-q", "main");
+    setup({ units: [ship("01", { repo_dir: repo })], ...settings });
+    shipRun("01", { base: "main", pr: PR });
+    report("01", { status: "merged", pr: PR });
+    github("MERGED", { headRefOid: tip });
+  };
+
+  test("record runs it in the same call: base synced, merged branch deleted", () => {
+    merged();
+    const out = record("01");
+    assert.equal(out.status, "merged");
+    assert.equal(out.housekeeping.status, "done");
+    assert.deepEqual(branches(), ["main"]);
+    const saved = JSON.parse(
+      readFileSync(join(dir, "housekeep", "01.json"), "utf8")
+    );
+    assert.equal(saved.status, "done");
+    assert.equal(entry("01").housekept, true);
+    assert.equal(entry("01").housekeeping.status, "done");
+  });
+
+  test("a dirty checkout is left alone and named in the outcome", () => {
+    merged();
+    write(join(repo, "a.txt"), "changed\n");
+    const out = record("01");
+    assert.equal(out.housekeeping.status, "skipped");
+    assert.ok(branches().includes("bake/01"));
+    assert.deepEqual(
+      cli("outcome").dirty.map((d) => [d.unit, d.repo_dir]),
+      [["01", repo]]
+    );
+  });
+
+  test("a run without housekeeping, or a failure, never stops the landing", () => {
+    merged();
+    updateState(dir, (s) => {
+      s.settings.housekeeping = false;
+    });
+    const off = record("01");
+    assert.equal(off.status, "merged");
+    assert.equal(off.housekeeping, undefined);
+    assert.ok(branches().includes("bake/01"));
+    setup();
+    report("01", { status: "merged", pr: PR });
+    github("MERGED");
+    shipRun("01", { base: "main" });
+    const failed = record("01");
+    assert.equal(failed.status, "merged");
+    assert.equal(failed.housekeeping.status, "failed");
+    assert.deepEqual(
+      cli("outcome").housekeeping_issues.map((h) => [h.unit, h.status]),
+      [["01", "failed"]]
+    );
+  });
 });
 
 describe("what record refuses", () => {
@@ -700,18 +830,29 @@ describe("unit add and unit retry", () => {
 
   test("a dependent recorded as blocked goes on once its cause is gone", () => {
     const brief = ["--kind", "fix", "--brief", "Mend it", "--blocks", "01"];
+    const fail = (blocked) =>
+      updateState(dir, (s) => {
+        Object.assign(s.units["01"], {
+          status: "failed",
+          reason: "The oven broke"
+        });
+        if (blocked)
+          Object.assign(s.units["02"], {
+            status: "blocked",
+            reason: "dependency 01 is failed"
+          });
+      });
     for (const again of [
       ["unit", "retry", "01"],
       ["unit", "add", "f1", ...brief]
     ]) {
       setup();
-      cli("unit", "failed", "01", "--reason", "The oven broke");
-      assert.equal(entry("02").status, "blocked");
+      fail(true);
       cli(...again);
       assert.equal(entry("02").status, "pending");
     }
     setup({ units: [ship("01"), ship("02", { depends_on: ["01"] })] });
-    cli("unit", "failed", "01", "--reason", "The oven broke");
+    fail(false);
     cli("unit", "retry", "01");
     restart("01");
     report("01", { status: "merged", pr: PR });
@@ -778,11 +919,6 @@ describe("unit add and unit retry", () => {
     assert.equal(readState(dir).units.f1, undefined);
   });
 
-  test("a graph of the old engine takes no added unit", () => {
-    setup({ units: [ship("01", { kind: "build" })] });
-    assert.throws(() => add("f1", "fix"), /next cannot run a fix unit/);
-  });
-
   test("retry sends a stopped unit again", () => {
     assert.throws(
       () => cli("unit", "retry", "01"),
@@ -796,12 +932,13 @@ describe("unit add and unit retry", () => {
   });
 });
 
-describe("the old engine commands on a session graph", () => {
-  test("unit done is refused, since only record checks the merge", () => {
-    assert.throws(
-      () => cli("unit", "done", "01", "--status", "merged"),
-      /land it with "record --unit 01"/
-    );
+describe("commands that do not land a unit", () => {
+  test("no unit command lands a unit: only record checks the merge", () => {
+    for (const sub of ["start", "done", "failed", "blocked"])
+      assert.throws(
+        () => cli("unit", sub, "01", "--status", "merged"),
+        /unit needs a command: add, retry/
+      );
     assert.equal(entry("01").status, "running");
   });
 

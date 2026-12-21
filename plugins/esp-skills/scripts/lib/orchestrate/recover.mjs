@@ -26,7 +26,6 @@ import {
 import { actionFor, autonomyOf } from "./decide.mjs";
 import { ghJson } from "./epic.mjs";
 import { normalizeUnit, validateGraph } from "./graph.mjs";
-import { isWaitUnit, LANDED, unitRunDir } from "./next.mjs";
 import { OWNER } from "./queue.mjs";
 import {
   newUnitEntry,
@@ -36,7 +35,13 @@ import {
   updateState,
   writeGraph
 } from "./state.mjs";
-import { refreshBlocked } from "./units.mjs";
+import {
+  housekeepUnit,
+  isWaitUnit,
+  LANDED,
+  refreshBlocked,
+  unitRunDir
+} from "./units.mjs";
 
 /**
  * The first response to each case. `counts`: it uses up one recovery of the
@@ -337,7 +342,7 @@ function usageLimit(limit, until, { again, at }) {
 
 /**
  * Mark a unit merged (with its pull request) or done. The units it stopped can
- * go again.
+ * go again. A merged unit is then housekept in the same call (units.mjs).
  */
 function land({ dir, graph, unit }, { pull, pr, result }, env) {
   const facts = {
@@ -365,10 +370,12 @@ function land({ dir, graph, unit }, { pull, pr, result }, env) {
     },
     env
   );
+  const housekeeping = pull ? housekeepUnit(dir, unit.id, { pull }, env) : null;
   return {
     unit: unit.id,
     case: null,
     ...facts,
+    ...(housekeeping ? { housekeeping } : {}),
     response: { action: "none", note: "The unit landed" }
   };
 }
@@ -640,11 +647,6 @@ function unitAdd(id, options, env) {
     dir,
     (s) => {
       const graph = readGraph(dir);
-      const old = graph.units.find((u) => u.kind === "build");
-      if (old)
-        throw new OrchestrateError(
-          `Unit ${old.id} is a build unit: next cannot run a ${kind} unit beside it`
-        );
       const blocked = blocks.map((b) => unitOf(graph, b));
       for (const u of blocked)
         if (LANDED.has(s.units[u.id]?.status))
@@ -681,7 +683,6 @@ function unitAdd(id, options, env) {
           settings: { branch: stringOption(options.branch) }
         },
         {
-          runDir: dir,
           mergePolicy: state.settings.merge_policy,
           maxRounds: state.settings.max_rounds
         }

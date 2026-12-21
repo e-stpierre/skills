@@ -34,8 +34,8 @@ If the line above holds no arguments or an unreplaced placeholder, read them fro
 ## Additional Resources
 
 - For turning the request into units (an epic, one pull request, a request that first needs an epic, open pull requests and other repositories), see [intake.md](references/intake.md): read it in step 4, before recording a graph that is not an epic
-- For the recovery cases, the triage of found bugs, the difficulty that picks a model, and important versus routine decisions, see `references/recovery.md`: read it before acting on the first `record` response other than `none`, and before the first `decide`
-- For questions, pushes, the owner's messages and status on request, see `references/owner.md`: read it before the first question, push or owner message
+- For the recovery cases, the triage of found bugs, the difficulty that picks a model, and important versus routine decisions, see [recovery.md](references/recovery.md): read it before acting on the first `record` response other than `none`, and before the first `decide`
+- For questions, pushes, the owner's messages and status on request, see [owner.md](references/owner.md): read it before the first question, push or owner message
 - For the classes, the risk levels and the reply format (Replies), see [decision-policy.md](../../../references/decision-policy.md): read it before the first decision this session logs
 - For `summary.md`, see [summary-template.md](../../../references/summary-template.md): read it in step 9
 - For the run directory files and commands, see [run-directory.md](../../../references/run-directory.md): read it when a `runs.mjs` call fails
@@ -60,7 +60,7 @@ If the line above holds no arguments or an unreplaced placeholder, read them fro
 
 Setup and state:
 
-- `init --request <text> --project-dir <repo-root> --interactive off [--max-parallel <n>] [--autonomy <level>] [--launcher <launcher>] [--only <range>]`: create the run state and freeze the configuration. The last three hold for this run only, and `brief` prints them
+- `init --request <text> --project-dir <repo-root> [--max-parallel <n>] [--autonomy <level>] [--launcher <launcher>] [--only <range>]`: create the run state and freeze the configuration. The last three hold for this run only, and `brief` prints them
 - `intake --epic <index> [--project-dir <checkout>] [--record]`: the graph of an epic, with the state of each milestone read from GitHub and its run directory. Without `--record` it writes nothing and needs no run
 - `intake --graph <file> [--record]`: validate a graph written by this session (see intake.md); `--record` writes it
 - `pool` (or `pool --epic <index> [--project-dir <checkout>]` before a run): the workers the plan needs, `min(max_parallel, peak) + pool_spare`, with `reason` when the peak is below `max_parallel`
@@ -68,7 +68,7 @@ Setup and state:
 - `brief`: the whole run in a short text: settings, progress, running children, held and stopped units, events not handled, questions, open queue items, and `Next allowed actions`
 - `schedule`, `show`: what may start and why the rest waits; the full state, when `brief` is not enough
 - `resume --session-id <id>`: rebuild the run after a restart (step 2)
-- `outcome`: what landed, what did not and why, the decisions by risk, the deferred and open items
+- `outcome`: what landed, what did not and why, the decisions by risk, the deferred and open items, the checkouts housekeeping left dirty (`dirty`) and the housekeeping that failed (`housekeeping_issues`)
 
 Children and workers:
 
@@ -84,10 +84,10 @@ Events and recoveries:
 
 - `wait [--timeout-minutes <n>]`: sleep with no model until something happens, then print the events. Always in the background
 - `events list`, `events done <EV-n>...`: the events not handled yet; mark them handled
-- `record --unit <id> [--case <case>] [--until <time>]`: what the child of a unit came to: `{ case, status, response, recoveries, dependents }`, with `response.action` one of `none`, `resume`, `fix`, `investigate`, `decide`, `ask-owner`, `wait` or `critical-stop`
+- `record --unit <id> [--case <case>] [--until <time>]`: what the child of a unit came to: `{ case, status, response, recoveries, dependents }`, with `response.action` one of `none`, `resume`, `fix`, `investigate`, `decide`, `ask-owner`, `wait` or `critical-stop`. A unit that merged is housekept in the same call (its checkout fast-forwarded, its merged branch deleted, unless `--no-housekeeping`), and `housekeeping` gives the result
 - `unit add <id> --kind fix|investigate --brief <text> [--title <text>] [--blocks <id>] [--files <path>] [--branch <name>] [--repo <owner/name>]`: a fix or an investigation the blocked units wait for
 - `unit retry <id> [--by owner]`: send a stopped unit again once its cause is gone
-- `wait start <id>`, `wait record <id> --result <json|file>`: the wait of a `check` or `await-pr` unit
+- `wait start <id>`, `wait record <id> --result <json|file>`: the wait of a `check` unit, or of an `await-pr` unit until its pull request appears
 - `critical add --units <id> --action <text> [--cause billing|login|secret|other] [--needs none|ci|github|all] [--check <command>] [--cwd <dir>]`, `critical list`, `critical clear <id> [--by <who>]`: what only the owner can fix
 - `limit clear`: lift a usage limit that gave no reset time, once the owner writes
 
@@ -157,20 +157,20 @@ For each `start` action of the brief, `child start <unit> --permission-mode <mod
 - `--model <model> --effort <effort>` for a `fix` or `investigate` unit, from its difficulty (see recovery.md). A `ship` or `plan` unit takes `orchestrate.models` of its kind
 - `<mode>` is the permission mode of this session (`auto` in Auto mode); `<model>` is this session's model family (`opus`, `sonnet` or `haiku`)
 
-A `check` or `await-pr` unit has no child: `wait start <id>`, then run the `wait-for.mjs` command it prints in the background; its end is a `wait-done` event. A closed `gate` waits for the owner to tick it in the epic index.
+A `start` action marked `(wait start)` is a `check` unit, or an `await-pr` unit whose pull request has not appeared: it gets no child. `wait start <id>`, then run the `wait-for.mjs` command it prints in the background; its end is a `wait-done` event. Once the wait of an `await-pr` unit finds its pull request, the brief offers it again without the mark, and `child start` gives it a child that takes that pull request to merged. A closed `gate` waits for the owner to tick it in the epic index.
 
 ## Instructions
 
 1. **Parse arguments**: read each option by its short or long name (`-a full-auto` or `--autonomy full-auto`, `--only=03-05` too), and the trailing `[request]`. An unknown `--autonomy` or `--launcher` value, a `--max-parallel` outside `1` to `4`, `--only` without an epic, or no `[request]` on a new run is a usage error: report it and stop. Done when every argument is read.
 2. **Resume** (with `--resume` only): the run is `--run-dir`, else the `path` of `runs.mjs index --workflow esp-orchestrate --status running --limit 1`; none is a usage error. Run `orchestrate.mjs resume --session-id <id>` (in Claude Code, the session ID is `${CLAUDE_SESSION_ID}`). It takes the locks, keeps the children still alive and sends the others again. Tell the owner what it kept, restarted and lost in a few lines, then go to step 7: this turn is typed, so the lost workers are opened again. Done when `resume` exits 0.
 3. **Preflight** (see Preflight): `<repo-root>` is the git root of the current directory (`git rev-parse --show-toplevel`). Done when the first three checks pass and the warnings are noted for the start message.
-4. **Run and intake**: create the run with `runs.mjs create`, write the request as given to `<run-dir>/request.md`, then `orchestrate.mjs init` with `--interactive off` and the long form of each option given (`--max-parallel`, `--autonomy`, `--launcher`, `--only`). Then the graph:
+4. **Run and intake**: create the run with `runs.mjs create`, write the request as given to `<run-dir>/request.md`, then `orchestrate.mjs init` with the long form of each option given (`--max-parallel`, `--autonomy`, `--launcher`, `--only`). Then the graph:
    - **An epic index**: `intake --epic <index> --record`. Its `warnings` go into the start message
    - **Anything else**: write the graph as intake.md says (one `ship` unit for a request that fits one pull request, one `plan` unit for a larger one, `adopt`, `check` and `await-pr` units for open pull requests and other repositories), then `intake --graph <run-dir>/graph.draft.json`, fix every error it lists, and run it again with `--record`
 
    Then `lock take --session-id <id>`. Done when `intake` prints `recorded: true` and the lock is taken.
 
-5. **Pool**: `orchestrate.mjs pool`. Its `workers` is the pool size, and its `reason` and `apart` say why it is smaller than `max_parallel` allows. A request that must first become an epic has one `plan` unit, so the pool covers one unit: once the epic is read, if `child workers` shows `missing` above 0, ask the owner for a message to open the rest. Done when the size and its reason are known.
+5. **Pool**: `orchestrate.mjs pool`. Its `workers` is the pool size, and its `reason` and `apart` say why it is smaller than `max_parallel` allows. A request that must first become an epic has one `plan` unit, so the pool covers one unit: once the epic is read (see the Follow-On Run section of [intake.md](references/intake.md)), if `child workers` shows `missing` above 0, ask the owner for a message to open the rest. Done when the size and its reason are known.
 6. **Start message**: tell the owner, in a few short lines (see Templates):
    - What will run: the epic or request, its units (or their count), the `--only` range, and what already landed
    - The autonomy level, and what it sends to the owner

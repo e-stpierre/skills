@@ -1,36 +1,26 @@
-// esp-orchestrate transitions: the unit, wait, approval, housekeeping, resume
-// and outcome commands. Each one validates the transition against the
-// recorded state before it writes, and refreshes the blocked units: a pending
-// unit with a failed, awaiting-human, halted or blocked dependency becomes
-// blocked, and a blocked unit whose dependencies recovered (after resume)
-// becomes pending again.
+// esp-orchestrate units: the statuses every module shares, the waits of check
+// and await-pr units, and the git housekeeping of a merged unit.
 //
-// Unit statuses: pending -> running (unit start) -> merged or done (unit
-// done), failed or halted (unit failed), awaiting-human (unit blocked). A
-// check, or an await-pr with no pull request yet, waits instead: pending ->
-// waiting (wait start) -> done, pending with the found pull request (an
-// await-pr, then adopted with unit start), awaiting-human or failed (wait
-// record).
+// Unit statuses: pending -> running (child start) -> merged or done (record),
+// or a recovery (record, recover.mjs). A check, or an await-pr with no pull
+// request yet, waits instead: pending -> waiting (wait start) -> done, pending
+// with the found pull request (an await-pr, whose child then adopts it),
+// awaiting-human or failed (wait record). A pending unit with a failed,
+// awaiting-human, halted, blocked or stuck dependency is blocked.
+//
+// Housekeeping runs inside the command that lands a merged unit (record, or
+// resume), so it needs no turn of the session: housekeep.mjs tidies the
+// checkout of the unit, and the result is kept on the unit and in
+// housekeep/<id>.json.
 
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expandHome } from "../../config.mjs";
+import { housekeep } from "../../housekeep.mjs";
 import { now } from "../../runs.mjs";
-import { runDirOf, SHA, stringOption } from "../ship/state.mjs";
-import { PR_KINDS, SESSION_KINDS, topoOrder } from "./graph.mjs";
-import {
-  awaitsRelaunch,
-  effectiveStatuses,
-  isReady,
-  isWaitUnit,
-  outcomeOf,
-  resolveMode,
-  samePath,
-  STOPPED,
-  TERMINAL,
-  unitRunDir,
-  waitAction
-} from "./next.mjs";
+import { readJson, runDirOf, stringOption, writeJson } from "../ship/state.mjs";
+import { topoOrder } from "./graph.mjs";
 import {
   OrchestrateError,
   readGraph,
@@ -38,74 +28,93 @@ import {
   updateState
 } from "./state.mjs";
 
-export const UNIT_COMMANDS = ["start", "done", "failed", "blocked"];
+/** The scripts directory of the plugin (wait-for.mjs, worktree-setup.mjs). */
+export const SCRIPTS_DIR = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  ".."
+);
+/** Bare skill name: the per-harness invocation syntax belongs in the README. */
+export const ORCHESTRATE_SKILL = "esp-orchestrate";
+/** Unit statuses that count as landed. */
+export const LANDED = new Set(["merged", "done"]);
+/** Unit statuses that stop the unit and block its dependents. */
+export const STOPPED = new Set([
+  "failed",
+  "awaiting-human",
+  "halted",
+  "blocked",
+  "stuck"
+]);
+export const TERMINAL = new Set([...LANDED, ...STOPPED]);
+export const ACTIVE = new Set(["running", "waiting"]);
 export const WAIT_COMMANDS = ["start", "record"];
-const RUN_MODES = ["subagent", "inline"];
-const DONE_STATUSES = ["merged", "done"];
-const FAILED_STATUSES = ["failed", "halted"];
 const WAIT_RESULTS = ["done", "awaiting-human", "failed", "waiting"];
-const HOUSEKEEP_RESULTS = ["done", "skipped", "partial", "failed"];
-const PR_URL = /^https?:\/\/[^\s/]+\/[^\s/]+\/[^\s/]+\/pull\/\d+\/?$/;
+
+export const unitRunDir = (runDir, id) => join(runDir, "units", id);
+export const waitStatePath = (runDir, id) =>
+  join(runDir, "waits", `${id}.json`);
+export const housekeepPath = (runDir, id) =>
+  join(runDir, "housekeep", `${id}.json`);
+export const resumeCommand = (runDir) =>
+  `${ORCHESTRATE_SKILL} --resume --run-dir ${quoteArg(runDir)}`;
 
 // ---------------------------------------------------------------------------
-// Helpers
+// Quoting
 // ---------------------------------------------------------------------------
 
-/** The run directory and its recorded graph; fails before intake. */
-function loadRun(options) {
-  const dir = runDirOf(options);
-  readState(dir);
-  const graph = readGraph(dir);
-  if (!graph)
-    throw new OrchestrateError(
-      `No graph.json in ${dir}: run "orchestrate.mjs intake --record" first`
-    );
-  return { dir, graph };
+/** One argument for a POSIX shell: bare when safe, else single-quoted. */
+export function quoteArg(value) {
+  const text = String(value);
+  if (/^[A-Za-z0-9_/.,:=@%+-]+$/.test(text)) return text;
+  return `'${text.replace(/'/g, "'\\''")}'`;
 }
 
-function unitOf(graph, id, command) {
-  if (!id) throw new OrchestrateError(`${command} needs a unit ID`, 2);
-  const unit = graph.units.find((u) => u.id === id);
-  if (!unit)
-    throw new OrchestrateError(
-      `Unknown unit ${id} (units: ${graph.units.map((u) => u.id).join(", ")})`
-    );
-  return unit;
-}
+export const quoteArgs = (args) => args.map(quoteArg).join(" ");
 
-function required(options, key, command) {
-  const value = stringOption(options[key])?.trim();
-  if (!value) throw new OrchestrateError(`${command} needs --${key}`, 2);
-  return value;
-}
-
-function choice(options, key, allowed, fallback) {
-  const value = stringOption(options[key]) ?? fallback;
-  if (!allowed.includes(value))
-    throw new OrchestrateError(
-      `--${key} must be one of ${allowed.join(", ")}`,
-      2
-    );
-  return value;
-}
+// ---------------------------------------------------------------------------
+// Statuses
+// ---------------------------------------------------------------------------
 
 /**
- * True for a graph that an orchestrator session runs: the work of each of its
- * units is a child session, and only `record` and `unit retry` settle those.
+ * The status of every unit, in dependency order: the recorded status, except
+ * a pending unit with a stopped dependency, which is blocked.
  */
-export const isSessionGraph = (graph) =>
-  graph.units.some((u) => SESSION_KINDS.includes(u.kind));
+export function effectiveStatuses(state, graph) {
+  const byId = new Map(graph.units.map((u) => [u.id, u]));
+  const out = {};
+  for (const id of topoOrder(graph)) {
+    const status = state.units[id]?.status ?? "pending";
+    const stopped = byId
+      .get(id)
+      .depends_on.some((dep) => STOPPED.has(out[dep]));
+    out[id] = status === "pending" && stopped ? "blocked" : status;
+  }
+  return out;
+}
 
-/** Units in a run phase only: after intake and the plan approval. */
-function requireRunPhase(state) {
-  if (state.phase === "approve")
-    throw new OrchestrateError(
-      'The graph is not approved yet: run "orchestrate.mjs approve" first'
-    );
-  if (state.phase !== "run")
-    throw new OrchestrateError(
-      `The run is in phase ${state.phase}: units start only in phase run`
-    );
+/** The first dependency of a unit that stopped, or null. */
+export function stoppedDependency(unit, statuses) {
+  const dep = unit.depends_on.find((d) => STOPPED.has(statuses[d]));
+  return dep ? { id: dep, status: statuses[dep] } : null;
+}
+
+export const isReady = (unit, statuses) =>
+  unit.depends_on.every((dep) => LANDED.has(statuses[dep]));
+
+/** A unit that runs as a wait: a check, or an await-pr with no pull request yet. */
+export const isWaitUnit = (unit, entry) =>
+  unit.kind === "check" || (unit.kind === "await-pr" && !entry?.pr);
+
+/** The run status once every unit is terminal. */
+export function runStatus(statuses) {
+  const values = Object.values(statuses);
+  const landed = values.filter((s) => LANDED.has(s)).length;
+  if (landed === values.length) return "merged";
+  if (landed > 0) return "partial";
+  if (values.includes("halted")) return "halted";
+  if (values.includes("awaiting-human")) return "awaiting-human";
+  return "failed";
 }
 
 /**
@@ -139,6 +148,10 @@ export function refreshBlocked(state, graph, at) {
   }
   return changed;
 }
+
+// ---------------------------------------------------------------------------
+// Waits: check and await-pr units
+// ---------------------------------------------------------------------------
 
 /**
  * A JSON result given inline or as a file. A file may hold the whole output
@@ -175,195 +188,75 @@ export function readResult(raw, name) {
   throw new OrchestrateError(`--${name}: no JSON object in ${path}`);
 }
 
-// ---------------------------------------------------------------------------
-// unit start|done|failed|blocked
-// ---------------------------------------------------------------------------
-
-function unitStart(dir, graph, unit, options, env) {
-  const mode =
-    options.mode === undefined ? null : choice(options, "mode", RUN_MODES);
-  return updateState(
-    dir,
-    (s) => {
-      requireRunPhase(s);
-      const entry = s.units[unit.id];
-      const statuses = effectiveStatuses(s, graph);
-      if (!PR_KINDS.includes(unit.kind) || isWaitUnit(unit, entry))
-        throw new OrchestrateError(
-          `Unit ${unit.id} is a ${unit.kind} unit with no pull request yet: start its wait with "wait start ${unit.id}"`
-        );
-      const resumed = entry.status === "running" && entry.resume === true;
-      if (!resumed) {
-        if (statuses[unit.id] !== "pending")
-          throw new OrchestrateError(
-            `Unit ${unit.id} is ${statuses[unit.id]}: only a pending unit starts`
-          );
-        const waiting = unit.depends_on.filter(
-          (d) => !DONE_STATUSES.includes(statuses[d])
-        );
-        if (waiting.length > 0)
-          throw new OrchestrateError(
-            `Unit ${unit.id} is not ready: ${waiting.map((d) => `${d} is ${statuses[d]}`).join(", ")}`
-          );
-        if (!unit.repo_dir)
-          throw new OrchestrateError(
-            `Unit ${unit.id} has no checkout of ${unit.repo}: resolve its repository first`
-          );
-      }
-      // A resumed unit only waits for the units already relaunched: the
-      // others of its checkout are still awaiting their own relaunch.
-      const other = graph.units.find(
-        (u) =>
-          u.id !== unit.id &&
-          PR_KINDS.includes(u.kind) &&
-          s.units[u.id]?.status === "running" &&
-          !(resumed && awaitsRelaunch(s.units[u.id])) &&
-          samePath(u.repo_dir, unit.repo_dir)
-      );
-      if (other)
-        throw new OrchestrateError(
-          `Unit ${other.id} is running in ${unit.repo_dir}: units of one checkout run one at a time`
-        );
-      const at = now(env).toISOString();
-      const resolved =
-        mode ??
-        resolveMode(s, unit.id, env, statuses, resumed ? entry.mode : null)
-          .mode;
-      entry.status = "running";
-      entry.mode = resolved;
-      entry.run_dir = unitRunDir(dir, unit.id);
-      entry.started_at = resumed ? (entry.started_at ?? at) : at;
-      entry.ended_at = null;
-      entry.resume = false;
-      return {
-        unit: unit.id,
-        status: "running",
-        mode: resolved,
-        run_dir: entry.run_dir,
-        resumed
-      };
-    },
-    env
-  );
-}
-
-function unitDone(dir, graph, unit, options, env) {
-  const status = choice(options, "status", DONE_STATUSES, null);
-  const pr = stringOption(options.pr);
-  if (pr !== null && !PR_URL.test(pr))
-    throw new OrchestrateError("--pr must be a pull request URL", 2);
-  const commit = stringOption(options["merge-commit"]);
-  if (commit !== null && !SHA.test(commit))
-    throw new OrchestrateError("--merge-commit must be a commit SHA", 2);
-  return updateState(
-    dir,
-    (s) => {
-      const entry = s.units[unit.id];
-      if (entry.status !== "running")
-        throw new OrchestrateError(
-          `Unit ${unit.id} is ${entry.status}: only a running unit is done`
-        );
-      entry.status = status;
-      entry.pr = pr ?? entry.pr ?? unit.pr ?? null;
-      entry.merge_commit = commit ?? entry.merge_commit ?? null;
-      entry.reason = null;
-      entry.question = null;
-      entry.resume = false;
-      entry.ended_at = now(env).toISOString();
-      return {
-        unit: unit.id,
-        status,
-        pr: entry.pr,
-        merge_commit: entry.merge_commit
-      };
-    },
-    env
-  );
-}
-
-/** unit failed and unit blocked: stop a pending, running or waiting unit. */
-function unitStop(dir, graph, unit, env, { status, reason, question }) {
-  return updateState(
-    dir,
-    (s) => {
-      const entry = s.units[unit.id];
-      const current = effectiveStatuses(s, graph)[unit.id];
-      if (TERMINAL.has(current))
-        throw new OrchestrateError(
-          `Unit ${unit.id} is already ${current}: only a pending, running or waiting unit stops`
-        );
-      const at = now(env).toISOString();
-      if (entry.status === "waiting" && s.waits[unit.id]) {
-        s.waits[unit.id].status = "stopped";
-        s.waits[unit.id].restart = false;
-        s.waits[unit.id].ended_at = at;
-      }
-      entry.status = status;
-      entry.reason = reason;
-      entry.question = question;
-      entry.resume = false;
-      entry.ended_at = at;
-      const blocked = refreshBlocked(s, graph, at);
-      return {
-        unit: unit.id,
-        status,
-        reason: entry.reason,
-        question,
-        blocked
-      };
-    },
-    env
-  );
-}
-
-export function cmdUnit(args, options, env = process.env) {
-  const [sub, id] = args;
-  if (!UNIT_COMMANDS.includes(sub))
-    throw new OrchestrateError(
-      `unit needs a command: ${UNIT_COMMANDS.join(", ")}, add, retry`,
-      2
-    );
-  const { dir, graph } = loadRun(options);
-  const unit = unitOf(graph, id, `unit ${sub}`);
-  switch (sub) {
-    case "start":
-      return unitStart(dir, graph, unit, options, env);
-    case "done":
-      if (isSessionGraph(graph))
-        throw new OrchestrateError(
-          `Unit ${unit.id} is run by an orchestrator session: land it with "record --unit ${unit.id}", which checks its pull request`
-        );
-      return unitDone(dir, graph, unit, options, env);
-    case "failed":
-      return unitStop(dir, graph, unit, env, {
-        status: choice(options, "status", FAILED_STATUSES, "failed"),
-        reason: required(options, "reason", "unit failed"),
-        question: null
-      });
-    default:
-      return unitStop(dir, graph, unit, env, {
-        status: "awaiting-human",
-        reason: required(options, "reason", "unit blocked"),
-        question: stringOption(options.question)?.trim() || null
-      });
+/** The wait-for.mjs arguments of a check or await-pr unit. */
+export function waitArgs(unit, runDir) {
+  const args = [];
+  if (unit.kind === "check") {
+    args.push("command", "--run", unit.command);
+    const cwd = unit.cwd ?? unit.repo_dir;
+    if (cwd) args.push("--cwd", cwd);
+  } else {
+    args.push("pr", "--repo", unit.repo);
+    for (const key of ["head", "author", "base", "title"])
+      if (unit.match?.[key]) args.push(`--${key}`, unit.match[key]);
   }
+  args.push("--state", waitStatePath(runDir, unit.id), "--run-dir", runDir);
+  if (unit.settings.timeout_minutes)
+    args.push("--timeout-minutes", String(unit.settings.timeout_minutes));
+  return args;
 }
 
-// ---------------------------------------------------------------------------
-// wait start|record
-// ---------------------------------------------------------------------------
+/** The wait of a check or await-pr unit, new or restarted. */
+export function waitAction(unit, { runDir, restart }) {
+  const script = join(SCRIPTS_DIR, "wait-for.mjs");
+  const args = waitArgs(unit, runDir);
+  return {
+    unit: unit.id,
+    kind: unit.kind,
+    title: unit.title,
+    wait: unit.kind === "check" ? "command" : "pr",
+    restart,
+    state_file: waitStatePath(runDir, unit.id),
+    script,
+    args,
+    command: `node ${quoteArg(script)} ${quoteArgs(args)}`,
+    record: `wait record ${unit.id} --result <json|file>`
+  };
+}
+
+function loadRun(options) {
+  const dir = runDirOf(options);
+  readState(dir);
+  const graph = readGraph(dir);
+  if (!graph)
+    throw new OrchestrateError(
+      `No graph.json in ${dir}: run "orchestrate.mjs intake --record" first`
+    );
+  return { dir, graph };
+}
+
+function unitOf(graph, id, command) {
+  if (!id) throw new OrchestrateError(`${command} needs a unit ID`, 2);
+  const unit = graph.units.find((u) => u.id === id);
+  if (!unit)
+    throw new OrchestrateError(
+      `Unknown unit ${id} (units: ${graph.units.map((u) => u.id).join(", ")})`
+    );
+  return unit;
+}
 
 function waitStart(dir, graph, unit, env) {
   return updateState(
     dir,
     (s) => {
-      requireRunPhase(s);
+      if (s.phase !== "run")
+        throw new OrchestrateError(
+          `The run is in phase ${s.phase}: waits start only in phase run`
+        );
       const entry = s.units[unit.id];
       if (!isWaitUnit(unit, entry))
         throw new OrchestrateError(
-          unit.kind === "await-pr"
-            ? `Unit ${unit.id} already found ${entry.pr}: start it with "unit start ${unit.id}"`
-            : `Unit ${unit.id} is a ${unit.kind} unit: start it with "unit start ${unit.id}"`
+          `Unit ${unit.id} already found ${entry.pr}: start its child with "child start ${unit.id}"`
         );
       const statuses = effectiveStatuses(s, graph);
       const wait = s.waits[unit.id];
@@ -380,7 +273,7 @@ function waitStart(dir, graph, unit, env) {
         if (!isReady(unit, statuses))
           throw new OrchestrateError(
             `Unit ${unit.id} is not ready: ${unit.depends_on
-              .filter((d) => !DONE_STATUSES.includes(statuses[d]))
+              .filter((d) => !LANDED.has(statuses[d]))
               .map((d) => `${d} is ${statuses[d]}`)
               .join(", ")}`
           );
@@ -401,16 +294,7 @@ function waitStart(dir, graph, unit, env) {
       entry.status = "waiting";
       entry.started_at = entry.started_at ?? at;
       entry.ended_at = null;
-      return {
-        unit: unit.id,
-        status: "waiting",
-        restart,
-        state_file: action.state_file,
-        script: action.script,
-        args: action.args,
-        command: action.command,
-        record: action.record
-      };
+      return { ...action, status: "waiting" };
     },
     env
   );
@@ -453,7 +337,13 @@ function waitRecord(dir, graph, unit, options, env) {
         entry.status = "pending";
         entry.pr = pr.url;
         entry.found_pr = pr;
-        return { ...out, status: "pending", pr: pr.url, ready: true };
+        return {
+          ...out,
+          status: "pending",
+          pr: pr.url,
+          ready: true,
+          next: `child start ${unit.id}`
+        };
       }
       entry.status = result.status;
       entry.ended_at = at;
@@ -465,6 +355,7 @@ function waitRecord(dir, graph, unit, options, env) {
   );
 }
 
+/** wait start|record <id>: the wait of a check or await-pr unit. */
 export function cmdWait(args, options, env = process.env) {
   const [sub, id] = args;
   if (!WAIT_COMMANDS.includes(sub))
@@ -484,181 +375,131 @@ export function cmdWait(args, options, env = process.env) {
 }
 
 // ---------------------------------------------------------------------------
-// approve, housekeep, resume, outcome
+// Housekeeping
 // ---------------------------------------------------------------------------
 
-/** Record the approval of the graph and the master plan. */
-export function cmdApprove(options, env = process.env) {
-  const { dir } = loadRun(options);
-  return updateState(
-    dir,
-    (s) => {
-      if (s.phase !== "approve" && s.phase !== "run")
-        throw new OrchestrateError(
-          `The run is in phase ${s.phase}: nothing to approve`
-        );
-      const already = s.approved;
-      s.approved = true;
-      s.approved_at = s.approved_at ?? now(env).toISOString();
-      s.phase = "run";
-      return { approved: true, already_approved: already, phase: s.phase };
-    },
-    env
-  );
-}
-
-/** Record the housekeep.mjs result of a merged unit. */
-export function cmdHousekeep(options, env = process.env) {
-  const id = stringOption(options.unit);
-  if (!id) throw new OrchestrateError("housekeep needs --unit <id>", 2);
-  const result = readResult(options.result, "result");
-  if (!HOUSEKEEP_RESULTS.includes(result?.status))
-    throw new OrchestrateError(
-      `--result: status must be one of ${HOUSEKEEP_RESULTS.join(", ")}, got ${JSON.stringify(result?.status)}`
-    );
-  if (result.steps !== undefined && !Array.isArray(result.steps))
-    throw new OrchestrateError("--result: steps must be a list");
-  const { dir, graph } = loadRun(options);
-  const unit = unitOf(graph, id, "housekeep");
-  return updateState(
-    dir,
-    (s) => {
-      const entry = s.units[unit.id];
-      if (entry.status !== "merged")
-        throw new OrchestrateError(
-          `Unit ${unit.id} is ${entry.status}: only a merged unit is housekept`
-        );
-      if (entry.housekept)
-        throw new OrchestrateError(`Unit ${unit.id} is already housekept`);
-      const at = now(env).toISOString();
-      const steps = result.steps ?? [];
-      entry.housekept = true;
-      entry.housekeeping = {
-        status: result.status,
-        summary: result.summary ?? null,
-        reason: result.reason ?? null,
-        files: result.files ?? [],
-        base: result.base ?? null,
-        at
-      };
-      const rebased = [];
-      const statuses = effectiveStatuses(s, graph);
-      for (const step of steps.filter((st) => st?.step === "rebase")) {
-        for (const other of graph.units) {
-          if (
-            other.id === unit.id ||
-            other.kind !== "build" ||
-            other.settings?.branch !== step.target ||
-            statuses[other.id] !== "pending" ||
-            !samePath(other.repo_dir, unit.repo_dir)
-          )
-            continue;
-          s.units[other.id].rebase = {
-            result: step.result ?? null,
-            detail: step.detail ?? null,
-            base: result.base ?? null,
-            by: unit.id,
-            at
-          };
-          rebased.push({
-            unit: other.id,
-            branch: step.target,
-            result: step.result ?? null
-          });
-        }
-      }
-      return {
-        unit: unit.id,
-        housekept: true,
-        status: result.status,
-        dirty: result.status === "skipped" && result.reason === "dirty",
-        rebased
-      };
-    },
-    env
-  );
+function readShip(path) {
+  if (!existsSync(path)) return null;
+  try {
+    return readJson(path);
+  } catch {
+    return null;
+  }
 }
 
 /**
- * Make the run resumable from disk: running units resume their esp-ship run
- * (--resume, same unit run directory), started waits restart with their
- * state file (keeping the deadline), and units that stopped awaiting a human
- * go again: an esp-ship unit resumes, a wait restarts with a new deadline.
- * Their blocked dependents become pending. A run stopped before its graph
- * was recorded or approved has nothing to resume: `next` picks it up. The
- * graph of an orchestrator session resumes in resume.mjs.
+ * The housekeep.mjs options of a merged unit, or a skipped result when its
+ * base is unknown. The worktrees removed are the run's own: the one of its
+ * background child and the one of its esp-ship run, never a Desktop worker's,
+ * which the pool reuses. A Desktop worker keeps the branch of its last unit
+ * checked out until its next unit, so that branch is left in place.
  */
-export function cmdResume(options, env = process.env) {
-  const dir = runDirOf(options);
+export function housekeepOptions(dir, unit, entry, pull) {
+  const ship = readShip(
+    join(
+      entry?.run_dir ?? unit.run_dir ?? unitRunDir(dir, unit.id),
+      "ship.json"
+    )
+  );
+  const child = entry?.child ?? null;
+  const base = ship?.base ?? child?.base ?? null;
+  if (!base)
+    return {
+      skip: {
+        status: "skipped",
+        reason: "no-base",
+        summary: `The base branch of unit ${unit.id} is unknown: nothing tidied`
+      }
+    };
+  const background = child?.launcher === "background";
+  const branch = pull?.headRefName ?? ship?.branch ?? child?.branch ?? null;
+  const pr = pull?.url ?? entry?.pr ?? null;
+  const keepBranch = child && !background;
+  return {
+    options: {
+      repoDir: unit.repo_dir,
+      base,
+      branch: branch && pr && !keepBranch ? branch : undefined,
+      pr: branch && pr && !keepBranch ? pr : undefined,
+      worktrees: [
+        ...new Set(
+          [background ? child.worktree : null, ship?.worktree].filter(Boolean)
+        )
+      ],
+      rebases: []
+    }
+  };
+}
+
+/**
+ * Tidy the checkout of a merged unit and record the result on it. Runs only
+ * when the run keeps housekeeping on and the unit has a checkout. Never
+ * throws: a failure is its result. Returns the result, or null when nothing
+ * ran.
+ */
+export function housekeepUnit(dir, unitId, { pull = null } = {}, env) {
   const state = readState(dir);
   const graph = readGraph(dir);
-  if (!graph || state.phase === "intake" || state.phase === "approve")
-    return {
-      phase: state.phase,
-      resumed: [],
-      restarted: [],
-      unblocked: [],
-      reason: `Nothing to resume in phase ${state.phase}`
-    };
-  const byId = new Map(graph.units.map((u) => [u.id, u]));
-  return updateState(
+  const unit = graph?.units.find((u) => u.id === unitId);
+  const entry = state.units[unitId];
+  if (
+    !state.settings.housekeeping ||
+    !unit?.repo_dir ||
+    entry?.status !== "merged" ||
+    entry.housekept
+  )
+    return null;
+  const { skip, options } = housekeepOptions(dir, unit, entry, pull);
+  let result = skip;
+  if (!result)
+    try {
+      result = housekeep(options, env);
+    } catch (err) {
+      result = { status: "failed", summary: err.message };
+    }
+  const path = housekeepPath(dir, unitId);
+  mkdirSync(dirname(path), { recursive: true });
+  writeJson(path, result);
+  const at = now(env).toISOString();
+  updateState(
     dir,
     (s) => {
-      const at = now(env).toISOString();
-      const resumed = [];
-      const restarted = [];
-      for (const id of topoOrder(graph)) {
-        const unit = byId.get(id);
-        const entry = s.units[id];
-        const wait = s.waits[id];
-        if (entry.status === "running") {
-          entry.resume = true;
-          resumed.push(id);
-        } else if (entry.status === "waiting" && wait) {
-          wait.restart = true;
-          restarted.push(id);
-        } else if (entry.status === "awaiting-human") {
-          entry.reason = null;
-          entry.question = null;
-          entry.ended_at = null;
-          if (isWaitUnit(unit, entry) && wait) {
-            entry.status = "waiting";
-            Object.assign(wait, {
-              status: "started",
-              restart: true,
-              ended_at: null
-            });
-            restarted.push(id);
-          } else if (entry.run_dir) {
-            entry.status = "running";
-            entry.resume = true;
-            resumed.push(id);
-          } else entry.status = "pending";
+      Object.assign(s.units[unitId], {
+        housekept: true,
+        housekeeping: {
+          status: result.status,
+          summary: result.summary ?? null,
+          reason: result.reason ?? null,
+          files: result.files ?? [],
+          base: result.base ?? options?.base ?? null,
+          at
         }
-      }
-      const unblocked = refreshBlocked(s, graph, at).filter(
-        (id) => s.units[id].status === "pending"
-      );
-      if (s.phase === "done") s.phase = "run";
-      return { phase: s.phase, resumed, restarted, unblocked };
+      });
     },
     env
   );
+  return { status: result.status, summary: result.summary ?? null, path };
 }
 
-/** The outcome of the run; marks the run done once every unit is terminal. */
-export function cmdOutcome(options, env = process.env) {
-  const dir = runDirOf(options);
-  const state = readState(dir);
-  const graph = readGraph(dir);
-  const outcome = outcomeOf(state, graph, dir);
-  if (outcome.finished && state.phase !== "done")
-    updateState(
-      dir,
-      (s) => {
-        s.phase = "done";
-      },
-      env
-    );
-  return outcome;
+/**
+ * The checkouts housekeeping left alone (`dirty`) and its other issues, for
+ * the outcome and the summary.
+ */
+export function housekeepingIssues(state, graph) {
+  const dirty = [];
+  const issues = [];
+  for (const unit of graph.units) {
+    const h = state.units[unit.id]?.housekeeping;
+    if (!h) continue;
+    if (h.status === "skipped" && h.reason === "dirty")
+      dirty.push({ unit: unit.id, repo_dir: unit.repo_dir, files: h.files });
+    else if (["partial", "failed"].includes(h.status))
+      issues.push({
+        unit: unit.id,
+        repo_dir: unit.repo_dir,
+        status: h.status,
+        summary: h.summary
+      });
+  }
+  return { dirty, issues };
 }

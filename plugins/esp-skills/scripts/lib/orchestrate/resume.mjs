@@ -30,8 +30,8 @@
 //
 // A dead child is never assumed to have failed, and nothing is changed for a
 // unit whose facts cannot be read (the session list or GitHub failed): it is
-// listed as unknown. The graph of the old engine (no child sessions) resumes
-// as before (units.mjs).
+// listed as unknown. A unit that lands here is housekept like one that
+// `record` lands (units.mjs).
 
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -46,7 +46,6 @@ import { topoOrder } from "./graph.mjs";
 import { startedRun } from "./launch-background.mjs";
 import { workersOf } from "./launch-desktop.mjs";
 import { criticalHoldOf, openStops } from "./limits.mjs";
-import { ACTIVE, isWaitUnit, LANDED, unitRunDir } from "./next.mjs";
 import {
   newUnitEntry,
   OrchestrateError,
@@ -55,9 +54,12 @@ import {
   updateState
 } from "./state.mjs";
 import {
-  cmdResume as cmdEngineResume,
-  isSessionGraph,
-  refreshBlocked
+  ACTIVE,
+  housekeepUnit,
+  isWaitUnit,
+  LANDED,
+  refreshBlocked,
+  unitRunDir
 } from "./units.mjs";
 import { currentReport } from "./wait.mjs";
 
@@ -502,6 +504,15 @@ export function resumeSession(
     },
     env
   );
+  for (const m of merged) {
+    const housekeeping = housekeepUnit(
+      dir,
+      m.unit,
+      { pull: fates.get(m.unit).pull },
+      env
+    );
+    if (housekeeping) m.housekeeping = housekeeping;
+  }
 
   appendDecision(
     dir,
@@ -539,20 +550,16 @@ export function resumeSession(
 }
 
 /**
- * `resume`: an orchestrator session's graph resumes from its live children,
- * run directories and GitHub (needs --session-id); the old engine's graph as
- * before.
+ * `resume --session-id <id>`: the graph resumes from its live children, run
+ * directories and GitHub. A run with no graph recorded has nothing to resume.
  */
 export function cmdResume(options, env = process.env, opts = {}) {
   const dir = runDirOf(options);
   const state = readState(dir);
-  const graph = readGraph(dir);
-  if (
-    !graph ||
-    !isSessionGraph(graph) ||
-    !["run", "done"].includes(state.phase)
-  )
-    return cmdEngineResume(options, env);
+  if (!readGraph(dir) || !["run", "done"].includes(state.phase))
+    throw new OrchestrateError(
+      `No task graph recorded in ${dir}: nothing to resume. Record one with "intake --record", then start its units`
+    );
   return resumeSession(dir, {
     sessionId: sessionIdOf(options),
     env,

@@ -1,7 +1,8 @@
 // esp-orchestrate child briefs: the one file a child session starts from.
 //
 // A brief is short and points to files instead of copying them. Each kind
-// (ship, adopt, plan, fix, investigate) has its own template, and every brief
+// (ship, adopt, plan, fix, investigate) has its own template, an await-pr
+// whose wait found its pull request takes the adopt one, and every brief
 // holds the goal, the command or the question, the worktree, the limits, the
 // decisions and notes that concern the unit, and the two commands a child
 // runs: `queue add` for anything outside its unit, and `report`, its last
@@ -17,17 +18,32 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readNotes } from "../../runs.mjs";
 import { replaceFile } from "../replace-file.mjs";
-import { quoteArg, SCRIPTS_DIR, unitRunDir } from "./next.mjs";
 import { QUEUE_KINDS, readQueue } from "./queue.mjs";
 import { OrchestrateError } from "./state.mjs";
+import { quoteArg, SCRIPTS_DIR, unitRunDir } from "./units.mjs";
 
-export const CHILD_KINDS = ["ship", "adopt", "plan", "fix", "investigate"];
+export const CHILD_KINDS = [
+  "ship",
+  "adopt",
+  "await-pr",
+  "plan",
+  "fix",
+  "investigate"
+];
 /** No brief is longer than this many lines. */
 export const CHILD_BRIEF_MAX_LINES = 60;
 /** The statuses a child of each kind may report. */
 export const REPORT_STATUSES = {
   ship: ["merged", "done", "paused", "awaiting-human", "halted", "failed"],
   adopt: ["merged", "done", "paused", "awaiting-human", "halted", "failed"],
+  "await-pr": [
+    "merged",
+    "done",
+    "paused",
+    "awaiting-human",
+    "halted",
+    "failed"
+  ],
   plan: ["merged", "done", "awaiting-human", "failed"],
   fix: ["merged", "done", "paused", "awaiting-human", "halted", "failed"],
   investigate: ["done", "failed"]
@@ -208,6 +224,10 @@ const TEMPLATES = {
       "- A problem outside this pull request goes to the queue with `queue add`, never into the diff."
     ];
   },
+  // The pull request its wait found (wait record) is adopted like an open one.
+  "await-pr"(unit, ctx) {
+    return TEMPLATES.adopt({ ...unit, pr: ctx.pr ?? unit.pr }, ctx);
+  },
   plan(unit, ctx) {
     return [
       "## Goal",
@@ -360,8 +380,9 @@ export function childBrief(unit, options) {
     epic: options.epic ?? null,
     alone: options.alone ?? true,
     resume: options.resume ?? false,
-    // The open pull request a ship child takes over (esp-ship --pr)
-    pr: unit.kind === "ship" ? (options.pr ?? null) : null,
+    // The open pull request a ship child takes over (esp-ship --pr), or the
+    // one the wait of an await-pr found
+    pr: ["ship", "await-pr"].includes(unit.kind) ? (options.pr ?? null) : null,
     autonomy: options.autonomy ?? "ask-important",
     timeoutMinutes:
       options.timeoutMinutes ?? unit.settings?.timeout_minutes ?? null,

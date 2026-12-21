@@ -11,7 +11,7 @@
 
 import { appendDecision } from "../../runs.mjs";
 import { configOf, runDirOf } from "../ship/state.mjs";
-import { LANDED } from "./next.mjs";
+import { LANDED } from "./units.mjs";
 import {
   itemIdOf,
   keyIn,

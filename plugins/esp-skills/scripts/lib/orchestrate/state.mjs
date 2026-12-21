@@ -2,19 +2,18 @@
 // their checks, and the helpers shared by the orchestrate modules.
 //
 // orchestrate.json records the request, the settings of the run, the phase
-// (intake, approve, run, done), the plan approval, the status of every unit,
-// the waits and the stop. graph.json holds the task graph written by intake
-// (see graph.mjs); the per-unit status lives in orchestrate.json, so the
-// graph is written once per intake. orchestrate.mjs is the only writer of
-// both files.
+// (intake, run, done), the status of every unit and the waits. graph.json
+// holds the task graph written by intake (see graph.mjs); the per-unit status
+// lives in orchestrate.json, so the graph is written once per intake.
+// orchestrate.mjs is the only writer of both files.
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { now } from "../../runs.mjs";
 import { withLock } from "../lock.mjs";
 import {
   configOf,
   freezeConfig,
-  INTERACTIVE_MODES,
   MERGE_POLICIES,
   positiveInt,
   projectDirOf,
@@ -23,7 +22,6 @@ import {
   stringOption,
   writeJson
 } from "../ship/state.mjs";
-import { now } from "../../runs.mjs";
 
 export class OrchestrateError extends Error {
   constructor(message, exitCode = 1) {
@@ -36,8 +34,7 @@ export class OrchestrateError extends Error {
 export const STATE_FORMAT = 1;
 export const GRAPH_FORMAT = 1;
 export const WORKFLOW = "esp-orchestrate";
-export const ORCHESTRATE_PHASES = ["intake", "approve", "run", "done"];
-export const UNIT_MODES = ["auto", "subagent", "inline"];
+export const ORCHESTRATE_PHASES = ["intake", "run", "done"];
 export const UNIT_STATUSES = [
   "pending",
   "running",
@@ -64,7 +61,7 @@ export const LAUNCHERS = ["auto", "desktop", "background"];
 const ONLY_PATTERN =
   /^[A-Za-z0-9_.]+(?:-[A-Za-z0-9_.]+)?(?:,[A-Za-z0-9_.]+(?:-[A-Za-z0-9_.]+)?)*$/;
 
-export { INTERACTIVE_MODES, MERGE_POLICIES };
+export { MERGE_POLICIES };
 
 export const statePath = (dir) => join(dir, "orchestrate.json");
 export const graphPath = (dir) => join(dir, "graph.json");
@@ -73,7 +70,6 @@ export const graphPath = (dir) => join(dir, "graph.json");
 export function newUnitEntry() {
   return {
     status: "pending",
-    mode: null,
     run_dir: null,
     pr: null,
     merge_commit: null,
@@ -105,17 +101,9 @@ export function checkState(state) {
     errors.push("request: expected a non-empty string");
   if (!ORCHESTRATE_PHASES.includes(state?.phase))
     errors.push(`phase: expected one of ${ORCHESTRATE_PHASES.join(", ")}`);
-  if (!INTERACTIVE_MODES.includes(state?.interactive))
-    errors.push(`interactive: expected one of ${INTERACTIVE_MODES.join(", ")}`);
-  if (typeof state?.approved !== "boolean")
-    errors.push("approved: expected a boolean");
   const s = state?.settings;
   if (!isObject(s)) errors.push("settings: expected an object");
   else {
-    if (!UNIT_MODES.includes(s.unit_mode))
-      errors.push(
-        `settings.unit_mode: expected one of ${UNIT_MODES.join(", ")}`
-      );
     if (!isInt(s.max_parallel, 1) || s.max_parallel > MAX_PARALLEL_LIMIT)
       errors.push(
         `settings.max_parallel: expected an integer from 1 to ${MAX_PARALLEL_LIMIT}`
@@ -126,9 +114,8 @@ export function checkState(state) {
       );
     if (!isInt(s.max_rounds, 1))
       errors.push("settings.max_rounds: expected an integer >= 1");
-    for (const key of ["housekeeping", "write_back"])
-      if (typeof s[key] !== "boolean")
-        errors.push(`settings.${key}: expected a boolean`);
+    if (typeof s.housekeeping !== "boolean")
+      errors.push("settings.housekeeping: expected a boolean");
     if (
       !isObject(s.wait) ||
       !isInt(s.wait.timeout_minutes, 1) ||
@@ -168,8 +155,6 @@ export function checkState(state) {
   )
     errors.push("usage_limit: expected null or { until: a time or null }");
   if (!isObject(state?.waits)) errors.push("waits: expected an object");
-  if (state?.stop !== null && !isObject(state?.stop))
-    errors.push("stop: expected null or an object");
   return errors;
 }
 
@@ -268,12 +253,6 @@ function initOptions(options) {
     );
   return {
     request,
-    interactive: choiceOf(
-      options.interactive,
-      INTERACTIVE_MODES,
-      "interactive"
-    ),
-    unitMode: choiceOf(options["unit-mode"], UNIT_MODES, "unit-mode"),
     mergePolicy: choiceOf(
       options["merge-policy"],
       MERGE_POLICIES,
@@ -318,21 +297,13 @@ export function cmdInit(options, env = process.env) {
   const snapshot = freezeConfig(dir, { projectDir });
   const config = configOf(snapshot);
   const orch = config.orchestrate ?? {};
-  const interactive = opts.interactive ?? config.defaults?.interactive ?? "off";
-  if (!INTERACTIVE_MODES.includes(interactive))
-    throw new OrchestrateError(
-      `interactive must be one of ${INTERACTIVE_MODES.join(", ")}`,
-      2
-    );
   const at = now(env).toISOString();
   const state = {
     state_format: STATE_FORMAT,
     workflow: WORKFLOW,
     request: opts.request,
     project_dir: projectDir,
-    interactive,
     settings: {
-      unit_mode: opts.unitMode ?? orch.unit_mode ?? "auto",
       max_parallel: Math.min(
         opts.maxParallel ?? orch.max_parallel ?? 2,
         MAX_PARALLEL_LIMIT
@@ -342,7 +313,6 @@ export function cmdInit(options, env = process.env) {
       housekeeping: options["no-housekeeping"]
         ? false
         : (orch.housekeeping ?? true),
-      write_back: options["no-write-back"] ? false : (orch.write_back ?? true),
       wait: {
         timeout_minutes: orch.wait?.timeout_minutes ?? 60,
         interval_seconds: orch.wait?.interval_seconds ?? 30
@@ -353,11 +323,9 @@ export function cmdInit(options, env = process.env) {
       ...(opts.only ? { only: opts.only } : {})
     },
     phase: "intake",
-    approved: false,
     graph_path: null,
     units: {},
     waits: {},
-    stop: null,
     config_snapshot: snapshot,
     created_at: at,
     updated_at: at

@@ -41,7 +41,7 @@ import {
   startedRun,
   worktreePathOf
 } from "./launch-background.mjs";
-import { LANDED, quoteArg, unitRunDir } from "./next.mjs";
+import { isWaitUnit, LANDED, quoteArg, unitRunDir } from "./units.mjs";
 import { isOutside, poolOf as plannedPool, scopeOf } from "./schedule.mjs";
 import {
   MAX_PARALLEL_LIMIT,
@@ -354,9 +354,11 @@ function prelude({ worker, held, branch, base, repo, dir }) {
 export function assignWorker(options, env = process.env) {
   const id = stringOption(options.unit);
   const { dir, state, graph, unit, entry } = loadUnit(options, id, "start");
-  if (!CHILD_KINDS.includes(unit.kind))
+  if (!CHILD_KINDS.includes(unit.kind) || isWaitUnit(unit, entry))
     throw new OrchestrateError(
-      `Unit ${id} is a ${unit.kind} unit: only ${CHILD_KINDS.join(", ")} units get a child`
+      CHILD_KINDS.includes(unit.kind)
+        ? `Unit ${id} still waits for its pull request: start its wait with "wait start ${id}"`
+        : `Unit ${id} is a ${unit.kind} unit: only ${CHILD_KINDS.join(", ")} units get a child`
     );
   if (state.phase !== "run")
     throw new OrchestrateError(

@@ -30,14 +30,13 @@ import { runDirOf, stringOption } from "../ship/state.mjs";
 import { findSessionTranscript } from "../transcript.mjs";
 import { childKey, childLabel } from "./claude-cli.mjs";
 import { REPO_KINDS } from "./graph.mjs";
-import { LANDED } from "./next.mjs";
 import {
   OrchestrateError,
   readGraph,
   readState,
   updateState
 } from "./state.mjs";
-import { refreshBlocked } from "./units.mjs";
+import { LANDED, refreshBlocked } from "./units.mjs";
 
 // ---------------------------------------------------------------------------
 // Time zones

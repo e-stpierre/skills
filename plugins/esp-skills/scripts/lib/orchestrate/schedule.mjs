@@ -19,7 +19,7 @@ import { configOf, runDirOf, stringOption } from "../ship/state.mjs";
 import { isLanded, parseEpic, readEpic } from "./epic.mjs";
 import { topoOrder } from "./graph.mjs";
 import { criticalHoldOf } from "./limits.mjs";
-import { isWaitUnit, LANDED } from "./next.mjs";
+import { isWaitUnit, LANDED } from "./units.mjs";
 import { readQueue } from "./queue.mjs";
 import {
   MAX_PARALLEL_LIMIT,
@@ -302,6 +302,9 @@ export function scheduleOf(
       repo_dir: unit.repo_dir ?? null,
       run_dir: entry.run_dir ?? unit.run_dir ?? null,
       pr: entry.pr ?? unit.pr ?? null,
+      // A check, or an await-pr still looking for its pull request, starts
+      // its wait (wait start) instead of a child.
+      ...(isWaitUnit(unit, entry) ? { wait: true } : {}),
       // A new child continues the work of the last one.
       ...(entry.resume ? { resume: true } : {})
     });
@@ -459,10 +462,6 @@ export function openedGates(state, graph) {
 /** schedule --run-dir <path>: what may start now, and why the rest waits. */
 export function cmdSchedule(options, env = process.env) {
   const { dir, state, graph } = recordedRun(options);
-  if (state.interactive !== "off" && !state.approved)
-    throw new OrchestrateError(
-      'The graph is not approved yet: run "orchestrate.mjs approve" first'
-    );
   return scheduleOf(state, graph, {
     opened: openedGates(state, graph),
     queue: readQueue(dir),

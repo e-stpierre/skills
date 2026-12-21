@@ -103,20 +103,15 @@ function setupRun(units) {
     request: "Open the bakery",
     project_dir: repo,
     phase: "run",
-    interactive: "off",
-    approved: true,
     settings: {
-      unit_mode: "auto",
       max_parallel: 3,
       merge_policy: "auto",
       max_rounds: 3,
       housekeeping: true,
-      write_back: true,
       wait: { timeout_minutes: 60, interval_seconds: 30 }
     },
     units: Object.fromEntries(units.map((u) => [u.id, newUnitEntry()])),
     waits: {},
-    stop: null,
     config_snapshot: snapshot
   });
   writeGraph(runDir, { units });
@@ -387,12 +382,17 @@ describe("child start", () => {
     assert.equal(launch[launch.indexOf("--effort") + 1], "medium");
   });
 
-  test("a landed unit or an engine unit gets no child", () => {
-    setupRun([unitOf("01"), unitOf("C1", { kind: "check" })]);
+  test("a check, an await-pr still waiting or an unknown unit gets no child", () => {
+    setupRun([
+      unitOf("01"),
+      unitOf("C1", { kind: "check" }),
+      unitOf("P1", { kind: "await-pr", match: { head: "bot/version" } })
+    ]);
     assert.throws(
       () => start("C1"),
-      /only ship, adopt, plan, fix, investigate/
+      /only ship, adopt, await-pr, plan, fix, investigate/
     );
+    assert.throws(() => start("P1"), /P1 still waits for its pull request/);
     assert.throws(() => start("ZZ"), /Unknown unit ZZ/);
   });
 });

@@ -22,7 +22,7 @@ Arguments work like a standard CLI: discrete values are named options with a sho
 - `/esp-skills:esp-ship https://github.com/o/r/issues/31` - Ship an issue: triage picks the inline track or a generated plan from its size
 - `/esp-skills:esp-ship ~/.esp-skills/runs/2026-11-10-add-oauth-login/plan.md` - Ship a plan: one verified commit per milestone, internal review, bot review and CI fixes, merge
 - `/esp-skills:esp-ship docs/backlog.md` - Ship the unchecked packages of a task list (checkbox list plus one heading per package), imported as a plan and built in parallel batches where their files do not overlap
-- `/esp-skills:esp-orchestrate docs/presets-rollout.md` - Take a change that spans several PRs or repositories to merged code: a task graph of esp-ship units, PR waits and release checks, with local cleanup after each merge
+- `/esp-skills:esp-orchestrate docs/epics/bakery/index.md` - Take an epic or a change that spans several PRs or repositories to merged code: one child session per unit, steered from Desktop or the phone, with local cleanup after each merge
 - `/esp-skills:esp-ralph docs/tasks/improvements.md` - Work through a task list (an improvement backlog, a findings document) as a ralph loop: one fresh agent and one task per iteration, run as a background workflow and steered by a message in the same session
 - `/esp-skills:esp-codex Explain why the export test is flaky` - Delegate a task to Codex in a read-only sandbox and report its answer; `--review` runs a Codex review instead
 - `/esp-skills:esp-recap --last 7d` - Recap the runs of the last week; `--risks` lists high-risk decisions and critical findings, and a question gets an answer with sources
@@ -98,11 +98,12 @@ How each skill group runs in each harness: `Full`, `Degraded` (runs with a limit
 | esp-config, esp-analyze, esp-create-skill, esp-plan, esp-recap        | Full        | Full                                   | Full                       | Unsupported         |
 | esp-retro                                                             | Full        | Degraded (run directories only)        | Full                       | Unsupported         |
 | esp-review, esp-fix-review, esp-merge                                 | Full        | Full (inline review without subagents) | Degraded (GraphQL)         | Unsupported         |
-| esp-ship, esp-orchestrate                                             | Full        | Degraded (sequential)                  | Degraded (GraphQL, waits)  | Unsupported         |
+| esp-ship                                                              | Full        | Degraded (sequential)                  | Degraded (GraphQL, waits)  | Unsupported         |
+| esp-orchestrate                                                       | Full        | Unsupported (refused)                  | Unsupported (no children)  | Unsupported         |
 | esp-ralph                                                             | Full        | Unsupported (refused)                  | Full                       | Unsupported         |
 | esp-codex                                                             | Full        | Unsupported (refused inside Codex)     | Unsupported (no Codex CLI) | Unsupported         |
 
-Codex shipping and orchestration stay `Degraded` until the pause-and-resume check of a later release. The Claude cloud cells come from research, not from a run: `gh` calls backed by GraphQL (PR threads, merge readiness) are expected to fail there.
+Codex shipping stays `Degraded` until the pause-and-resume check of a later release. The Claude cloud cells come from research, not from a run: `gh` calls backed by GraphQL (PR threads, merge readiness) are expected to fail there.
 
 ## Documentation
 
@@ -151,17 +152,17 @@ Subagents spawned by the workflow skills. Each ends with a short markdown reply 
 
 ### SDLC
 
-| Skill                         | Description                                                                               |
-| ----------------------------- | ----------------------------------------------------------------------------------------- |
-| `/esp-skills:esp-prd`         | **Beta** - Define or refine a product requirement as a PRD, with its open questions       |
-| `/esp-skills:esp-plan`        | **Beta** - Create or amend a machine-readable implementation plan                         |
-| `/esp-skills:esp-ship`        | **Beta** - Any task to merged PR: inline, or as verified milestones                       |
-| `/esp-skills:esp-orchestrate` | **Beta** - A change across several PRs or repositories, as a task graph of esp-ship units |
-| `/esp-skills:esp-epic`        | **Beta** - Design and plan a multi-PR epic: design, one plan per PR and the loop prompt   |
-| `/esp-skills:esp-ralph`       | **Beta** - Run a task list as a ralph loop workflow, one task per iteration               |
-| `/esp-skills:esp-recap`       | **Beta** - Recap runs, report their risks, or answer with sources                         |
-| `/esp-skills:esp-retro`       | **Beta** - Retro of runs and sessions: context budget, tokens, durations, errors          |
-| `/esp-skills:esp-analyze`     | **Beta** - Analyze codebase for bugs, debt, docs, security, or style                      |
+| Skill                         | Description                                                                             |
+| ----------------------------- | --------------------------------------------------------------------------------------- |
+| `/esp-skills:esp-prd`         | **Beta** - Define or refine a product requirement as a PRD, with its open questions     |
+| `/esp-skills:esp-plan`        | **Beta** - Create or amend a machine-readable implementation plan                       |
+| `/esp-skills:esp-ship`        | **Beta** - Any task to merged PR: inline, or as verified milestones                     |
+| `/esp-skills:esp-orchestrate` | **Beta** - An epic or a multi-PR change to merged code, through child sessions          |
+| `/esp-skills:esp-epic`        | **Beta** - Design and plan a multi-PR epic: design, one plan per PR and the loop prompt |
+| `/esp-skills:esp-ralph`       | **Beta** - Run a task list as a ralph loop workflow, one task per iteration             |
+| `/esp-skills:esp-recap`       | **Beta** - Recap runs, report their risks, or answer with sources                       |
+| `/esp-skills:esp-retro`       | **Beta** - Retro of runs and sessions: context budget, tokens, durations, errors        |
+| `/esp-skills:esp-analyze`     | **Beta** - Analyze codebase for bugs, debt, docs, security, or style                    |
 
 ### Runtime
 
@@ -303,12 +304,18 @@ Keys read by the current skills:
 | `codex.sandbox`                              | `read-only`                                                | `esp-codex`                               | Sandbox of a Codex task: `read-only` or `workspace-write`                                                    |
 | `codex.timeout_minutes`                      | `30`                                                       | `esp-codex`, `esp-review`                 | Minutes before the Codex process tree is killed                                                              |
 | `orchestrate.repos`                          | `{}`                                                       | `esp-orchestrate`                         | Map of `owner/name` to its local checkout, read before the sibling directory lookup                          |
-| `orchestrate.unit_mode`                      | `auto`                                                     | `esp-orchestrate`                         | `--unit-mode` default: `auto`, `subagent` (background subagent) or `inline` (the main session)               |
-| `orchestrate.max_parallel`                   | `3`                                                        | `esp-orchestrate`                         | `--max-parallel` default: units or waits running at once (`1` to `4`)                                        |
+| `orchestrate.max_parallel`                   | `3`                                                        | `esp-orchestrate`                         | `--max-parallel` default: children running at once (`1` to `4`)                                              |
+| `orchestrate.autonomy`                       | `ask-important`                                            | `esp-orchestrate`                         | `--autonomy` default: `ask-all`, `ask-important` or `full-auto`                                              |
+| `orchestrate.ask_on`                         | `scope, product, irreversible, repeated-failure`           | `esp-orchestrate`                         | Decision kinds that go to the owner at `ask-important`                                                       |
+| `orchestrate.launcher`                       | `auto`                                                     | `esp-orchestrate`                         | `--launcher` default: `auto`, `desktop` (a pool of Desktop workers) or `background` (background sessions)    |
+| `orchestrate.pool_spare`                     | `2`                                                        | `esp-orchestrate`                         | Workers opened on top of those the plan needs, for fixes and investigations                                  |
+| `orchestrate.max_recoveries`                 | `2`                                                        | `esp-orchestrate`                         | Recoveries of one unit before it counts as a repeated failure                                                |
+| `orchestrate.models`                         | `{ ship: { model: opus } }`                                | `esp-orchestrate`                         | Model of the children per unit kind; a child never gets a model above the orchestrator's                     |
+| `orchestrate.quiet_minutes`                  | `45`                                                       | `esp-orchestrate`                         | Minutes without change in a child's transcript and run before it counts as quiet                             |
+| `orchestrate.notify`                         | `question, critical, finished`                             | `esp-orchestrate`                         | Kinds of event that send a push to the owner                                                                 |
 | `orchestrate.wait.timeout_minutes`           | `60`                                                       | `esp-orchestrate`, `wait-for.mjs`         | Minutes before a `check` or `await-pr` wait hands the unit to a human                                        |
 | `orchestrate.wait.interval_seconds`          | `30`                                                       | `esp-orchestrate`, `wait-for.mjs`         | Seconds between two polls of a wait                                                                          |
-| `orchestrate.housekeeping`                   | `true`                                                     | `esp-orchestrate`                         | Tidy the local checkout after each merge (`false` is like `--no-housekeeping`)                               |
-| `orchestrate.write_back`                     | `true`                                                     | `esp-orchestrate`                         | Add the unit that ticks the source task document (`false` is like `--no-write-back`)                         |
+| `orchestrate.housekeeping`                   | `true`                                                     | `esp-orchestrate`                         | Tidy the local checkout after each merge                                                                     |
 | `recap.roots`                                | `["~/.esp-skills/runs"]`                                   | `esp-recap`                               | Runs roots read by the recap, besides `runs.root` (add any other runs root)                                  |
 | `recap.default_range_days`                   | `7`                                                        | `esp-recap`                               | Days covered when no date option is given                                                                    |
 | `recap.fan_out_threshold`                    | `5`                                                        | `esp-recap`                               | Above this many runs, digest them in parallel subagents                                                      |
@@ -514,23 +521,23 @@ node scripts/merge-ready.mjs merge 42 --run-dir <run>
 
 ### Orchestration
 
-`esp-orchestrate` takes one request that needs several PRs, possibly in several repositories, to merged code: `preflight -> intake -> graph + master plan -> [approve] -> schedule units -> (esp-ship unit | adopt PR | await PR | check) per unit -> housekeeping -> write-back -> summary`. `scripts/orchestrate.mjs` owns `orchestrate.json` and `graph.json` and decides the single next action from the files of the run, so an interrupted run resumes where it stopped:
+`esp-orchestrate` takes an epic or a request that needs several PRs, possibly in several repositories, to merged code from a session the owner starts on Claude Desktop or the phone: `preflight -> intake -> pool -> open workers -> start ready units -> wait -> (event wakes the session) -> brief -> record, decide, start -> ... -> outcome -> summary`. The session never does the work: it starts one child session per unit, ends its turn, and wakes when a script sees something happen. `scripts/orchestrate.mjs` is the only writer of `orchestrate.json` and `graph.json`, so a compaction or a restart loses nothing:
 
 ```bash
-node scripts/orchestrate.mjs init --request "Switch the app to the shared presets" --project-dir . --run-dir <run>
-node scripts/orchestrate.mjs intake --graph <run>/graph.draft.json --record --run-dir <run>
-node scripts/orchestrate.mjs next --run-dir <run>
-node scripts/orchestrate.mjs unit done app-presets --status merged --pr https://github.com/acme/app/pull/40 --run-dir <run>
+node scripts/orchestrate.mjs init --request "Ship the bakery epic" --project-dir . --run-dir <run>
+node scripts/orchestrate.mjs intake --epic docs/epics/bakery/index.md --record --run-dir <run>
+node scripts/orchestrate.mjs brief --run-dir <run>
+node scripts/orchestrate.mjs record --unit 02 --run-dir <run>
 node scripts/orchestrate.mjs outcome --run-dir <run>
 ```
 
-- **Intake**: the request (a prompt, a task document with `Depends on:` lines, an issue, or a run from esp-plan) becomes a master plan (`plan.md`), a plan per small `build` unit (`plans/<id>.md`) and a task graph. `intake` validates the graph (IDs, kinds, dependencies, cycles, settings) and resolves each repository from `orchestrate.repos`, the project or a sibling directory whose `origin` matches; a missing one is asked for, or cloned under `worktrees.root`
-- **Units**: `build` (a new change: esp-ship with the unit plan or its brief), `adopt` (`esp-ship --pr <url>`), `await-pr` (a wait for a PR someone else opens, then adopted) and `check` (a command polled until it exits 0, such as a release). Each unit has its own `settings`: merge policy, review mode, reviewers, fix rounds, draft, branch, checks mode and wait timeout
-- **Execution**: a unit is ready when its dependencies are `merged` or `done`. Up to `--max-parallel` units or waits run at once, never two units of one checkout. `--unit-mode auto` runs a unit in a background subagent, or inline in the main session with `-i all`, a subagent depth below 3, or for the last unit left. Every esp-ship unit gets `--parent-run` and `--project-dir`, so its run lives at `<run>/units/<id>` and starts from the parent config snapshot
-- **Stops**: a stopped unit blocks only its dependents; independent units still finish, the run ends `partial`, and a merged unit is never reverted. Unattended, units decide and log, except on the critical stops: an undecidable B-Decide or B-Scope item, an open security or data-loss finding, a destructive git operation, an unplanned architecture change
-- **Waits**: `scripts/wait-for.mjs` polls in the background with no tokens spent: `command --run <cmd>` until it exits 0, or `pr --repo <owner/name> --head <branch>` (or `--author`, with `--base` and a `--title` regex) until a matching PR exists. `--state <file>` keeps the deadline across restarts, and a reached deadline hands the unit to a human
-- **Housekeeping**: after each merge, `scripts/housekeep.mjs run` tidies a clean checkout: it fast-forwards the base, removes the run worktrees (their setup links first), deletes the merged local branch and rebases later unstarted branches, aborting on a conflict. It never pushes or forces, and leaves a dirty checkout alone (`--no-housekeeping` skips it)
-- **Write-back**: a last unit ticks the checkboxes of the source task document (`--no-write-back` skips it)
+- **Intake**: an epic index becomes a graph of its milestones, with the state of each read from GitHub and its run. Anything else (a prompt, a document, a task list, an issue or an open pull request) becomes a graph the session writes and `intake --graph` validates (IDs, kinds, dependencies, cycles, files, settings); each repository resolves from `orchestrate.repos`, the project or a sibling directory whose `origin` matches
+- **Units**: `ship` (one milestone or one request through esp-ship), `plan` (a request first planned as an epic by esp-epic), `fix` and `investigate` (added during the run for a blocker), `adopt` (`esp-ship --pr <url>`), `await-pr` (a wait for a PR someone else opens, then adopted by a child), `check` (a command polled until it exits 0, such as a release) and `gate` (an owner checkbox of the epic). Each unit has its own `settings`: merge policy, review mode, reviewers, fix rounds, draft, branch, checks mode and wait timeout
+- **Children**: a unit is ready when its dependencies landed and no running unit shares its files or resources. Up to `--max-parallel` children run at once, in a pool of Desktop workers that are cleared and reused from unit to unit, or as background sessions (`--launcher`). Each child gets a short brief and its own run under `<run>/units/<id>`, and reports its end with `orchestrate.mjs report`
+- **Waking**: `orchestrate.mjs wait` sleeps in the background with no tokens spent until something happens: a report, a dead or quiet child, a permission prompt, a usage limit, a merged or closed pull request, a raised item, a finished wait
+- **Recovery and decisions**: `record` reads what a child came to and returns the response: resume, a fix or an investigation, a decision, a question to the owner, or a critical stop. `--autonomy` picks who decides; at `ask-important`, a question never holds work: its default is applied and a later answer is applied where the work stands. A stopped unit blocks only its dependents, the run ends `partial`, and a merged unit is never reverted
+- **Waits**: `scripts/wait-for.mjs` polls in the background with no tokens spent: `command --run <cmd>` until it exits 0, or `pr --repo <owner/name> --head <branch>` (or `--author`, with `--base` and a `--title` regex) until a matching PR exists. `--state <file>` keeps the deadline across restarts, and a reached deadline hands the unit to the owner
+- **Housekeeping**: when `record` (or `resume`) lands a merged unit, it runs `scripts/housekeep.mjs` in the same call: it fast-forwards the base, removes the worktrees of the run (a background child's, the unit's esp-ship run's) and deletes the merged local branch. It never pushes or forces, keeps a Desktop worker's worktree and branch, and leaves a dirty checkout alone, named in the `outcome` (`orchestrate.housekeeping: false` skips it)
 
 ```bash
 node scripts/wait-for.mjs command --run "npm view @acme/presets@0.1.0 version" --state <run>/waits/lib-release.json --run-dir <run>
@@ -1065,41 +1072,35 @@ node scripts/codex.mjs doctor
 
 **Arguments:**
 
-- `[-u|--resume]` - Continue the run in `--run-dir` from `orchestrate.json`: running units resume their esp-ship run, started waits keep their deadline, units awaiting a human go again
-- `[-H|--no-housekeeping]` - Skip the git housekeeping after each merge (default: `orchestrate.housekeeping`)
-- `[-W|--no-write-back]` - Skip the unit that ticks the source task document (default: `orchestrate.write_back`)
-- `[-i|--interactive <mode>]` - `off`, `plan` (approve the graph and the master plan) or `all` (also stop before each unit, and run every unit inline with its own checkpoints) (default: `defaults.interactive`)
-- `[-d|--run-dir <path>]` - Run directory to use or to resume; a run that holds an esp-plan plan uses it as the master plan source (default: a new run under `runs.root`)
-- `[-U|--unit-mode <mode>]` - `auto`, `subagent` or `inline` (default: `orchestrate.unit_mode`)
-- `[-l|--max-parallel <n>]` - Units or waits running at once, `1` to `4` (default: `orchestrate.max_parallel`)
-- `[-g|--merge-policy <policy>]` - Default merge policy of the units: `auto`, `human` or `none`; a unit may set its own (default: `ship.merge_policy`)
-- `[-m|--max-rounds <n>]` - Default PR fix rounds of each unit (default: `fix-review.max_rounds`)
-- `[context]` - The request: a description, a task document path, an issue URL or `#<number>` (required unless resuming or `--run-dir` holds a plan)
+- `[-u|--resume]` - Continue a run from its files: the run in `--run-dir`, else the latest esp-orchestrate run still `running`. A unit whose child is alive keeps it; the others start again where their files say they stopped
+- `[-d|--run-dir <path>]` - Run directory to create or to resume (default: a new run under `runs.root`)
+- `[-a|--autonomy <level>]` - `ask-all`, `ask-important` (the kinds in `orchestrate.ask_on` go to the owner, with the default applied meanwhile) or `full-auto` (default: `orchestrate.autonomy`)
+- `[-l|--max-parallel <n>]` - Children running at once, `1` to `4` (default: `orchestrate.max_parallel`)
+- `[-L|--launcher <launcher>]` - `auto`, `desktop` (a pool of Desktop workers) or `background` (background sessions) (default: `orchestrate.launcher`)
+- `[-O|--only <range>]` - The milestones of an epic this run takes, as IDs and ranges in checklist order (`03-05`, `M2-M4,M7`); needs an epic
+- `[request]` - What to take to merged code: an epic index, a document or task list, a prompt, a GitHub issue or pull request URL (required unless resuming)
 
 **Examples:**
 
 ```bash
-# A task document across two repositories: adopt a PR, wait for the release bot, then build in the app
-/esp-skills:esp-orchestrate docs/presets-rollout.md
+# Ship an epic: one child session per milestone, questions sent to the phone
+/esp-skills:esp-orchestrate docs/epics/bakery/index.md
 
-# Approve the graph and the master plan first, with 3 units at a time
-/esp-skills:esp-orchestrate --interactive plan --max-parallel 3 Move the auth client to the shared SDK in acme/api and acme/web
-/esp-skills:esp-orchestrate -i plan -l 3 Move the auth client to the shared SDK in acme/api and acme/web
+# Only milestones 03 to 05, nothing asked, every decision logged
+/esp-skills:esp-orchestrate --only 03-05 --autonomy full-auto docs/epics/bakery/index.md
+/esp-skills:esp-orchestrate -O 03-05 -a full-auto docs/epics/bakery/index.md
 
-# Stop before each unit and each merge, every unit inline in this session
-/esp-skills:esp-orchestrate --interactive all --unit-mode inline https://github.com/acme/app/issues/77
+# A request too large for one PR: planned as an epic by a child, then shipped, 2 children at a time
+/esp-skills:esp-orchestrate --max-parallel 2 Move the auth client to the shared SDK in acme/api and acme/web
+/esp-skills:esp-orchestrate -l 2 Move the auth client to the shared SDK in acme/api and acme/web
 
-# Leave every PR for a person to merge, one fix round each, no local cleanup and no write-back
-/esp-skills:esp-orchestrate --merge-policy human --max-rounds 1 --no-housekeeping --no-write-back docs/presets-rollout.md
-/esp-skills:esp-orchestrate -g human -m 1 -H -W docs/presets-rollout.md
-
-# Orchestrate the plan of a run started by esp-plan, every unit in a background subagent
-/esp-skills:esp-orchestrate --run-dir ~/.esp-skills/runs/2026-11-24-shared-presets --unit-mode subagent
-/esp-skills:esp-orchestrate -d ~/.esp-skills/runs/2026-11-24-shared-presets -U subagent
+# Take an open pull request to merged in background sessions, every decision sent to the owner
+/esp-skills:esp-orchestrate --launcher background --autonomy ask-all https://github.com/acme/app/pull/77
+/esp-skills:esp-orchestrate -L background -a ask-all https://github.com/acme/app/pull/77
 
 # Continue an interrupted run
-/esp-skills:esp-orchestrate --resume --run-dir ~/.esp-skills/runs/2026-11-24-shared-presets
-/esp-skills:esp-orchestrate -u -d ~/.esp-skills/runs/2026-11-24-shared-presets
+/esp-skills:esp-orchestrate --resume --run-dir ~/.esp-skills/runs/2026-12-21-bakery-storefront
+/esp-skills:esp-orchestrate -u -d ~/.esp-skills/runs/2026-12-21-bakery-storefront
 ```
 
 ### /esp-skills:esp-prd

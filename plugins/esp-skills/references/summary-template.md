@@ -50,15 +50,15 @@ A parent run that shipped several units keeps every section above, written from 
 - **Outcome**: what landed in which repository, what is left, the dirty checkouts that housekeeping left alone, and the resume command when a unit is not done (the esp-orchestrate skill with `--resume --run-dir <run-dir>`)
 - **Units**: one line per unit, in dependency order: ID, kind, repository, status, pull request and merge commit, or the stop reason (a blocked unit names the dependency that stopped)
 - **Decisions**, **Critical Findings**, **Review Comment Resolution**: the parent decisions (intake, sizing, merge policy, critical stops), then the items of each unit worth attention, prefixed with the unit ID
-- **Metrics**: units landed and stopped, unit mode (subagent or inline), waits and their polls, housekeeping results, duration
+- **Metrics**: units landed and stopped, child sessions and their launcher, recoveries, waits and their polls, housekeeping results, duration
 
 ```markdown
 ## Units
 
 - lib-presets (adopt, acme/lib): merged, https://github.com/acme/lib/pull/12, 1a2b3c4
 - lib-release (check, acme/lib): done after 6 polls
-- app-presets (build, acme/app): awaiting-human, a review comment asks to rename a public export (B-Scope) on https://github.com/acme/app/pull/40
-- write-back (build, acme/docs): blocked, dependency app-presets is awaiting-human
+- app-presets (ship, acme/app): awaiting-human, a review comment asks to rename a public export (B-Scope) on https://github.com/acme/app/pull/40
+- docs-update (ship, acme/docs): blocked, dependency app-presets is awaiting-human
 ```
 
 ## Template

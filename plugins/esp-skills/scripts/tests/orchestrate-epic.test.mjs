@@ -468,9 +468,9 @@ describe("recording", () => {
     assert.equal(units["01"].merge_commit, "abc1234");
     assert.equal(units["02"].status, "pending");
     assert.match(units["02"].pr, /\/pull\//);
-    const next = cli(SCRIPT, "next", "--run-dir", run);
-    assert.equal(next.code, 1);
-    assert.match(next.stderr, /Unit 01 is a ship unit/);
+    // A milestone merged before the run is never housekept by it.
+    assert.equal(units["01"].housekept, true);
+    assert.equal(units["02"].housekept, false);
   });
 
   test("a milestone with an esp-ship run is offered to a child that resumes it", () => {

@@ -1,28 +1,31 @@
 #!/usr/bin/env node
 // esp-skills state and dispatch for esp-orchestrate.
 //
-// esp-orchestrate takes one request that spans several pull requests,
-// possibly across several repositories, to merged code. It runs a task graph
-// of units: `build` and `adopt` units ship through esp-ship, `await-pr` waits
-// for a pull request to appear then adopts it, and `check` polls a command
-// until it succeeds. This script keeps everything deterministic out of the
-// model: the orchestrator state, the graph and its validation, the
-// repositories of the units, what to run next, and the outcome of the run.
-// State lives in <run-dir>/orchestrate.json and the graph in
-// <run-dir>/graph.json; this script is the only writer of both, so an
-// interrupted run rebuilds what to do from disk.
+// esp-orchestrate takes a request, an epic or open pull requests to merged
+// code through child sessions, which an orchestrator session starts and
+// steers. Each unit of the task graph is a child (`ship`, `plan`, `adopt`,
+// `fix`, `investigate`), a wait with no session (`check`, an `await-pr` still
+// looking for its pull request) or an owner gate of an epic. This script keeps
+// everything deterministic out of the model: the run state, the graph and its
+// validation, the repositories of the units, what may start, the children
+// and their reports, the queue, the recoveries, the waits, the housekeeping
+// after a merge and the outcome. State lives in <run-dir>/orchestrate.json
+// and the graph in <run-dir>/graph.json; this script is the only writer of
+// both, so a compaction or a restart rebuilds the run from disk.
 //
 // The logic lives in lib/orchestrate/: state (orchestrate.json, graph.json,
 // init, show), graph (validation, order, repositories, intake), epic (the
 // graph of an epic index and the state of its milestones), schedule (which
-// units may run together, and the workers they need), next (the single next
-// action, its payload and the outcome), units (the unit, wait, approval,
-// housekeeping and resume transitions), queue (what the units raise outside
-// their own work, in queue.jsonl and ask-orchestrator.md), decide (the
-// autonomy level, and where an answer of the owner goes), recover (what a
-// child that ended means for its unit, and the next step), limits (usage
-// limits and the critical stops only the owner can lift) and resume (a new
-// session continues the run, and the locks of the run and of its epic).
+// units may run together, and the workers they need), units (the statuses,
+// the waits of check and await-pr units, and the housekeeping of a merged
+// unit), launch (the children, on Desktop workers or in the background),
+// report (what a child ends with), wait and events (sleep until something
+// happens), brief (the run in a short text, and the outcome), queue (what the
+// units raise outside their own work, in queue.jsonl and ask-orchestrator.md),
+// decide (the autonomy level, and where an answer of the owner goes), recover
+// (what a child that ended means for its unit, and the next step), limits
+// (usage limits and the critical stops only the owner can lift) and resume (a
+// new session continues the run, and the locks of the run and of its epic).
 //
 // Every command prints JSON to stdout. Exit codes: 0 ok, 1 failure or invalid
 // state, 2 usage.
@@ -41,7 +44,6 @@ import {
   cmdChild
 } from "./lib/orchestrate/launch.mjs";
 import { cmdCritical, cmdLimit } from "./lib/orchestrate/limits.mjs";
-import { cmdNext } from "./lib/orchestrate/next.mjs";
 import { cmdQueue } from "./lib/orchestrate/queue.mjs";
 import {
   cmdRecord,
@@ -56,12 +58,7 @@ import {
   cmdShow,
   OrchestrateError
 } from "./lib/orchestrate/state.mjs";
-import {
-  cmdApprove,
-  cmdHousekeep,
-  cmdUnit,
-  cmdWait
-} from "./lib/orchestrate/units.mjs";
+import { cmdWait } from "./lib/orchestrate/units.mjs";
 import { cmdWaitEvents } from "./lib/orchestrate/wait.mjs";
 
 export { OrchestrateError };
@@ -80,9 +77,9 @@ Commands:
                        the setting enums; fill the unit defaults from the run and resolve each
                        repository (orchestrate.repos, else the project or a sibling directory
                        whose origin matches): { units, order, unresolved, decisions }. --record
-                       writes graph.json, sets every unit pending, moves the run to approve (run
-                       with -i off) and logs one decision per sizing choice and per non-auto
-                       merge policy. An invalid graph exits 1 with every error and writes nothing.
+                       writes graph.json, sets every unit pending, moves the run to phase run
+                       and logs one decision per non-auto merge policy. An invalid graph exits
+                       1 with every error and writes nothing.
                        With --epic <index> instead, build the graph from the milestones checklist
                        of an epic, with no model: one ship unit per row with a plan, one gate per
                        row without, the dependencies of (needs ...), the branch and files of each
@@ -91,11 +88,10 @@ Commands:
                        merged, open-pr, resumable or not-started, and opened or closed for a gate.
                        Prints { mode, units, order, next, warnings }. Needs no run directory, and
                        writes only with --record. An unreadable row exits 1 with its line
-  approve              Record the approval of the graph and the master plan: phase run
-  schedule             What may start now and why the rest waits, for the units an orchestrator
-                       session runs. Reads only: { start, running, held, waiting, gates,
-                       stopped }, in checklist order, with the ready fix and investigate units
-                       first. A held unit has every dependency landed and a reason: decision
+  schedule             What may start now and why the rest waits. Reads only: { start,
+                       running, held, waiting, gates, stopped }, in checklist order, with the
+                       ready fix and investigate units first. A unit to start with wait: true
+                       starts its wait (wait start), any other its child. A held unit has every dependency landed and a reason: decision
                        (an ask-and-wait item of the queue blocks it), files (a shared file, or
                        a missing **Files** list), resource, sequential, limit (max_parallel
                        children) or usage-limit. A waiting unit names what it needs. gates:
@@ -106,36 +102,21 @@ Commands:
                        missing **Files** list keeps from overlapping (missing_files) and the
                        independent pairs that share a file or a resource (apart). Reads the
                        graph of --run-dir, or of --epic <index> before any run. Writes nothing
-  next                 What to run now, exactly one action, read from the files only:
-                       intake (no graph), checkpoint (approve-plan with -i plan or all,
-                       before-unit with -i all, unresolved-repo), housekeep (a merged unit
-                       not housekept: the housekeep.mjs run arguments, with --rebase for the
-                       branches of later unstarted build units of the checkout), spawn-unit or
-                       run-unit-inline (a unit to resume, then a ready build, adopt, or
-                       await-pr that found its pull request: the esp-ship skill
-                       arguments), start-wait (a wait to restart, then a ready check or
-                       await-pr: the wait-for.mjs arguments), idle (units or waits running)
-                       or finish (every unit terminal). A unit is ready when its dependencies
-                       are merged or done; at most max_parallel units or waits run at once,
-                       never two units of one checkout. Unit mode auto runs inline with -i
-                       all, with CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH below 3, or for the
-                       last unit left, else as a subagent
-  unit <cmd> <id>      Unit transitions: start [--mode subagent|inline] (pending and ready,
-                       or resumable, -> running), done --status merged|done [--pr <url>]
-                       [--merge-commit <sha>] (running -> merged or done; refused in a graph of
-                       session units, which record lands), failed --reason
-                       <text> [--status failed|halted] and blocked --reason <text>
-                       [--question <text>] (-> awaiting-human). A stopped unit blocks its
-                       dependents. For the units of an orchestrator session: add --kind
-                       fix|investigate --brief <text> [--title <text>] [--blocks <id>]
-                       [--files <path>] [--branch <name>] [--repo <owner/name>] puts a unit in
-                       the running graph (the blocked units wait for it, and the stopped ones go
-                       again after it; a fix gets their files by default), and retry [--by owner]
-                       sends a stopped unit again once its cause is gone
+  unit <cmd> <id>      Change the running graph: add --kind fix|investigate --brief <text>
+                       [--title <text>] [--blocks <id>] [--files <path>] [--branch <name>]
+                       [--repo <owner/name>] puts a unit in it (the blocked units wait for it,
+                       and the stopped ones go again after it; a fix gets their files by
+                       default), and retry [--by owner] sends a stopped unit again once its
+                       cause is gone. A stopped unit blocks its dependents
   record               What the child of a running unit came to (--unit <id>), from its report
                        (reports/<id>.json) and the ship.json of its run. A merged unit is checked
-                       with gh pr view, and refused while its pull request is open. Otherwise
-                       names the case and its first response: { case, status, response,
+                       with gh pr view, and refused while its pull request is open; once it
+                       lands, the housekeeping of its checkout runs in the same call (unless
+                       the run has --no-housekeeping): housekeep.mjs fast-forwards the base,
+                       removes the worktrees of its background child and of its esp-ship run,
+                       and deletes its merged local branch (kept while a Desktop worker holds
+                       it), never on a dirty checkout. The result is housekeeping, also in
+                       housekeep/<id>.json. Otherwise names the case and its first response: { case, status, response,
                        recoveries, dependents }, with response.action resume, fix, investigate,
                        decide, ask-owner, wait or critical-stop. --case names what the files do
                        not show, or corrects it. Past orchestrate.max_recoveries the case is
@@ -146,11 +127,12 @@ Commands:
                        investigation): writes reports/<id>.json. A report of an older attempt than
                        the brief of the unit is refused. With no --status, the ship.json of an ended
                        esp-ship run is the report of a ship unit
-  wait <cmd> <id>      Wait of a check or await-pr unit: start (pending and ready -> waiting,
-                       prints the wait-for.mjs arguments) or record --result <json|file>
-                       (the wait-for.mjs output: a check ends done, an await-pr keeps the
-                       found pull request and is ready to adopt, awaiting-human and failed
-                       stop the unit)
+  wait <cmd> <id>      Wait of a check or await-pr unit: start (pending and ready, or a
+                       started wait to restart, -> waiting; prints the wait-for.mjs command to
+                       run in the background) or record --result <json|file> (the wait-for.mjs
+                       output: a check ends done, an await-pr keeps the found pull request and
+                       is pending again for child start, which adopts it; awaiting-human and
+                       failed stop the unit)
   wait                 With no command: sleep until something happens, then print the events
                        (saved in events.jsonl first). Exits on a child report, a new queue item,
                        a child gone or quiet (orchestrate.quiet_minutes), a permission prompt, an
@@ -164,9 +146,6 @@ Commands:
                        line
   events <cmd> [<id>]  The events of the run: list (the unhandled ones) or done <id>... (handled:
                        a later wait no longer returns them)
-  housekeep           Record the housekeep.mjs result of a merged unit (--unit <id>
-                       --result <json|file>): the unit is housekept, the dirty checkout and
-                       the rebased branches are recorded
   queue <cmd> [<id>]   What the units raise outside their own work, in queue.jsonl, with
                        ask-orchestrator.md regenerated on each change: add (--unit <id> --kind
                        <kind> --title <text>: a new AO-<n>, or an update when the unit raised the
@@ -192,13 +171,11 @@ Commands:
                        items, and the next allowed actions from the scheduler, the
                        queue and the recoveries. Each list is cut at a limit and says
                        how many were left out
-  resume               Make running units resumable (--resume, same unit run directory),
-                       restart the started waits with their state file, and send the units
-                       awaiting a human again; their blocked dependents become pending. For a
-                       graph of session units (--session-id <id>): take the locks (lock take),
-                       then compare the state with the live sessions, the run directories and
-                       GitHub. A child alive is kept; a gone one with a report is left to
-                       record; a merged pull request lands its unit; any other unit is pending
+  resume               Continue the run in a new session (--session-id <id>): take the locks
+                       (lock take), then compare the state with the live sessions, the run
+                       directories and GitHub. A child alive is kept; a gone one with a report
+                       is left to record; a merged pull request lands its unit, housekept as
+                       by record; any other unit is pending
                        again for child start, whose child runs esp-ship --resume (its run
                        exists), --pr (only its open pull request does) or starts anew, with no
                        recovery counted. Units awaiting a human go again (resumed), except
@@ -211,11 +188,11 @@ Commands:
                        (<runs.root>/.locks/epic-<slug>.json), each naming the session. A lock
                        of another live session is refused, one whose session is gone is taken
                        over. show; release --session-id <id>
-  outcome              For a graph of session units: what landed, what did not and why, the
-                       decisions by risk, and the deferred and open items. Else the outcome of
-                       the run: merged, partial, awaiting-human, halted or failed
-                       (running until every unit is terminal), one entry per unit, the dirty
-                       checkouts, and the command that resumes the run
+  outcome              What landed, what did not and why, the decisions by risk, the deferred
+                       and open items, the checkouts housekeeping left dirty and its other
+                       issues, and the command that resumes the run. status: merged, partial,
+                       awaiting-human, halted or failed (running until every unit in the scope
+                       of the run is terminal)
   child <cmd> [<id>]   The child of a unit, on the launcher of the run (orchestrate.launcher or
                        --launcher: auto takes the Desktop worker pool with --session-tools, else
                        background children). start <unit> --permission-mode <mode> [--model]
@@ -249,16 +226,14 @@ Options:
   --project-dir <path>      init: the repository the request starts from (default: the git root);
                             sibling directories are searched for the unit repositories
   --request <text>          init: the request
-  --interactive <mode>      init: off, plan or all (default: defaults.interactive)
-  --unit-mode <mode>        init: auto, subagent or inline (default: orchestrate.unit_mode)
-  --max-parallel <n>        init: units or waits running at once, 1 to 4
+  --max-parallel <n>        init: children running at once, 1 to 4
                             (default: orchestrate.max_parallel)
   --merge-policy <policy>   init: default merge policy of the units: auto, human or none
                             (default: ship.merge_policy)
   --max-rounds <n>          init: default pull request fix rounds of the units
                             (default: fix-review.max_rounds)
   --no-housekeeping         init: skip the git housekeeping after each merge
-  --no-write-back           init: skip the write-back unit
+                            (default: orchestrate.housekeeping)
   --autonomy <level>        init: ask-all, ask-important or full-auto, for this run
                             (default: orchestrate.autonomy)
   --only <ids>              init: the units of this run, as IDs and ranges in checklist order,
@@ -269,20 +244,17 @@ Options:
                             --run-dir (pool);
                             --project-dir names its checkout (default: the repository of the index)
   --record                  intake: write graph.json and the decisions
-  --mode <mode>             unit start: subagent or inline (default: the mode next resolved)
-  --status <status>         unit done: merged or done; unit failed: failed or halted; queue list:
-                            waiting, open, deferred or resolved
-  --pr <url>                unit done: the pull request of the unit
-  --merge-commit <sha>      unit done: the merge commit
-  --reason <text>           unit failed, unit blocked: why the unit stopped; queue defer: why
-                            the item can wait
-  --question <text>         unit blocked: what the human has to answer
-  --result <json|file>      report: the path of result.md; wait record, housekeep: the JSON output of wait-for.mjs or
-                            housekeep.mjs, inline or as a file (its last JSON line)
+  --status <status>         report: what the child came to; queue list: waiting, open, deferred
+                            or resolved
+  --pr <url>                report: the pull request of the unit
+  --reason <text>           queue defer: why the item can wait; child refused: the error of the
+                            refused call
+  --result <json|file>      report: the path of result.md; wait record: the JSON output of
+                            wait-for.mjs, inline or as a file (its last JSON line)
   --attempt <n>             report: the attempt number printed in the brief of the child
   --summary <text>          report: what the child did, in one line
-  --unit <id>               housekeep: the merged unit; queue add: the unit that raises the item,
-                            or orchestrator; queue list: only its items; record: the unit
+  --unit <id>               report, record: the unit; queue add: the unit that raises the item,
+                            or orchestrator; queue list: only its items
   --case <case>             record: paused, time-budget, conflict, verification, ci (fails on
                             something the branch did not touch), decision, died, quiet,
                             permission, usage-limit, critical (billing, an expired login, a missing
@@ -348,7 +320,6 @@ const BOOLEAN_FLAGS = new Set([
   "record",
   "resume",
   "no-housekeeping",
-  "no-write-back",
   "help",
   ...CHILD_FLAGS
 ]);
@@ -377,20 +348,16 @@ const KNOWN_OPTIONS = new Set([
   "epic",
   "graph",
   "importance",
-  "interactive",
   "item",
   "kind",
   "max-parallel",
   "max-rounds",
-  "merge-commit",
   "merge-policy",
-  "mode",
   "needs",
   "only",
   "option",
   "pr",
   "project-dir",
-  "question",
   "reason",
   "recommended",
   "repo",
@@ -402,7 +369,6 @@ const KNOWN_OPTIONS = new Set([
   "timeout-minutes",
   "title",
   "unit",
-  "unit-mode",
   "until"
 ]);
 
@@ -446,20 +412,17 @@ export function run(argv, env = process.env) {
             ? cmdIntake(options, env)
             : cmdIntakeEpic(options, env)
       };
-    case "approve":
-      return { output: cmdApprove(options, env) };
     case "schedule":
       return { output: cmdSchedule(options, env) };
     case "pool":
       return { output: cmdPool(options, env) };
-    case "next":
-      return { output: cmdNext(options, env) };
     case "unit":
-      return {
-        output: GRAPH_COMMANDS.includes(args[0])
-          ? cmdUnitGraph(args, options, env)
-          : cmdUnit(args, options, env)
-      };
+      if (!GRAPH_COMMANDS.includes(args[0]))
+        throw new OrchestrateError(
+          `unit needs a command: ${GRAPH_COMMANDS.join(", ")}`,
+          2
+        );
+      return { output: cmdUnitGraph(args, options, env) };
     case "record":
       return { output: cmdRecord(options, env) };
     case "report":
@@ -474,8 +437,6 @@ export function run(argv, env = process.env) {
       };
     case "events":
       return { output: cmdEvents(args, options, env) };
-    case "housekeep":
-      return { output: cmdHousekeep(options, env) };
     case "queue":
       return { output: cmdQueue(args, options, env) };
     case "decide":

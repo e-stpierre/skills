@@ -72,15 +72,11 @@ function setup(units, running = []) {
     request: "Open the bakery",
     project_dir: dir,
     phase: "run",
-    interactive: "off",
-    approved: true,
     settings: {
-      unit_mode: "auto",
       max_parallel: 4,
       merge_policy: "auto",
       max_rounds: 3,
       housekeeping: true,
-      write_back: true,
       wait: { timeout_minutes: 60, interval_seconds: 30 }
     },
     units: Object.fromEntries(
@@ -98,7 +94,6 @@ function setup(units, running = []) {
       ])
     ),
     waits: {},
-    stop: null,
     config_snapshot: join(dir, "config.snapshot.json")
   });
   writeGraph(dir, { mode: "auto", units });
