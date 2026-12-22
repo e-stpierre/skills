@@ -265,6 +265,7 @@ Keys read by the current skills:
 | `fix-review.wait.reviewers.<name>.reactions` | `codex`: `+1` done, `eyes` started                         | `esp-fix-review`, `esp-ship`              | Reactions on the pull request description that report a review as done or started                            |
 | `fix-review.max_rounds`                      | `3`                                                        | `esp-ship`                                | PR fix rounds when `esp-ship --max-rounds` is not given                                                      |
 | `fix-review.fix_ci`                          | `true`                                                     | `esp-fix-review`                          | Diagnose and fix failing CI checks                                                                           |
+| `fix-review.max_ci_attempts`                 | `2`                                                        | `esp-ship`                                | Fix rounds spent on failing checks before the run stops, past `max_rounds` when the merge is blocked         |
 | `fix-review.reply_to_rejected`               | `true`                                                     | `esp-fix-review`                          | Reply with the reason to rejected comments                                                                   |
 | `fix-review.deferred_items`                  | `follow-up`                                                | `esp-fix-review`                          | `follow-up` (reply, resolve, discovered item) or `block`                                                     |
 | `merge.enabled`                              | `true`                                                     | `esp-merge`                               | `false` leaves the PR open                                                                                   |
@@ -317,8 +318,9 @@ Keys read by the current skills:
 | `orchestrate.ask_on`                         | `scope, product, irreversible, repeated-failure`           | `esp-orchestrate`                         | Decision kinds that go to the owner at `ask-important`                                                       |
 | `orchestrate.launcher`                       | `auto`                                                     | `esp-orchestrate`                         | `--launcher` default: `auto`, `desktop` (a pool of Desktop workers) or `background` (background sessions)    |
 | `orchestrate.pool_spare`                     | `2`                                                        | `esp-orchestrate`                         | Workers opened on top of those the plan needs, for fixes and investigations                                  |
-| `orchestrate.max_recoveries`                 | `2`                                                        | `esp-orchestrate`                         | Recoveries of one unit before it counts as a repeated failure                                                |
+| `orchestrate.max_recoveries`                 | `2`                                                        | `esp-orchestrate`                         | Recoveries of one unit before its last attempt; the count restarts when the unit advances                    |
 | `orchestrate.models`                         | `{ ship: { model: opus } }`                                | `esp-orchestrate`                         | Model of the children per unit kind; a child never gets a model above the orchestrator's                     |
+| `orchestrate.models.last_attempt`            | `{ model: opus, effort: xhigh }`                           | `esp-orchestrate`                         | The child of the last attempt of a unit, before the owner is asked                                           |
 | `orchestrate.quiet_minutes`                  | `45`                                                       | `esp-orchestrate`                         | Minutes without change in a child's transcript and run before it counts as quiet                             |
 | `orchestrate.notify`                         | `question, critical, finished`                             | `esp-orchestrate`                         | Kinds of event that send a push to the owner                                                                 |
 | `orchestrate.wait.timeout_minutes`           | `60`                                                       | `esp-orchestrate`, `wait-for.mjs`         | Minutes before a `check` or `await-pr` wait hands the unit to a human                                        |
@@ -1087,6 +1089,7 @@ node scripts/codex.mjs doctor
 **Arguments:**
 
 - `[-u|--resume]` - Continue a run from its files: the run in `--run-dir`, else the latest esp-orchestrate run still `running`. A unit whose child is alive keeps it; the others start again where their files say they stopped
+- `[-c|--check]` - Only look whether the orchestrator of each running run still works, and push an alert for one that stalled; starts nothing
 - `[-d|--run-dir <path>]` - Run directory to create or to resume (default: a new run under `runs.root`)
 - `[-a|--autonomy <level>]` - `ask-all`, `ask-important` (the kinds in `orchestrate.ask_on` go to the owner, with the default applied meanwhile) or `full-auto` (default: `orchestrate.autonomy`)
 - `[-l|--max-parallel <n>]` - Children running at once, `1` to `4` (default: `orchestrate.max_parallel`)
@@ -1115,6 +1118,10 @@ node scripts/codex.mjs doctor
 # Continue an interrupted run
 /esp-skills:esp-orchestrate --resume --run-dir ~/.esp-skills/runs/2026-12-21-bakery-storefront
 /esp-skills:esp-orchestrate -u -d ~/.esp-skills/runs/2026-12-21-bakery-storefront
+
+# Alert when an orchestrator stopped, from a scheduled task
+/esp-skills:esp-orchestrate --check
+/esp-skills:esp-orchestrate -c
 ```
 
 ### /esp-skills:esp-prd

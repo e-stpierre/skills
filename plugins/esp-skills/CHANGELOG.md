@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- `esp-ship` no longer stops at the first blocked merge: `ship.mjs pr-loop --after merge` sends failing checks, unresolved threads and requested changes back to a fix round, up to `fix-review.max_ci_attempts` (2) attempts. `--resume` gives the attempts again instead of only retrying the merge, and `--resume --project-dir <worktree>` continues the run in the worktree that holds its branch
+- `esp-orchestrate` answers a pull request that still cannot merge (`pr-blocked`) with one fresh worker before it asks the owner, and one with pending checks or a moved base (`merge-wait`) with a resume
+- Recoveries of a unit restart when it advances. After `orchestrate.max_recoveries`, a last attempt runs on `orchestrate.models.last_attempt`; a `repeated-failure` then waits for the owner at `ask-important`, since no default is left to apply
+- A conflict fix gets the branch even when a stopped child's worktree still holds it, and the unit finds the fixed branch when it resumes
+- Only a message written by Claude Code counts as a usage limit: a child that mentions one no longer holds the run
+- `record` lands a unit whose blocked pull request the owner merged, and drops the fixes only it waited for
+- New `esp-orchestrate --check` and `orchestrate.mjs health`: a push when an orchestrator stalled, for a scheduled task. A permission prompt of a child also sends a push
+- `esp-fix-review` offers a failing check left `open` again, with its last diagnosis
+
 ## 0.18.0
 
 - `esp-orchestrate` is now a session loop: one Claude Code session on Desktop or the phone reads the run with `brief` on every turn, starts each ready unit as a child session (a pool of reusable Desktop workers, or background sessions), sleeps in `orchestrate.mjs wait` until something happens, and answers a failure with a recovery or a decision instead of a stop. Its options are `--autonomy`, `--max-parallel`, `--launcher`, `--only` and `--resume`. It takes an epic, a prompt or document that fits one pull request, a larger request that first becomes an epic, or open pull requests across repositories

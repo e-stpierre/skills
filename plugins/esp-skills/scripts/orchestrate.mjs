@@ -38,6 +38,7 @@ import { cmdAnswer, cmdDecide } from "./lib/orchestrate/decide.mjs";
 import { cmdIntakeEpic } from "./lib/orchestrate/epic.mjs";
 import { cmdEvents } from "./lib/orchestrate/events.mjs";
 import { cmdIntake } from "./lib/orchestrate/graph.mjs";
+import { cmdHealth } from "./lib/orchestrate/health.mjs";
 import {
   CHILD_FLAGS,
   CHILD_OPTIONS,
@@ -188,6 +189,11 @@ Commands:
                        (<runs.root>/.locks/epic-<slug>.json), each naming the session. A lock
                        of another live session is refused, one whose session is gone is taken
                        over. show; release --session-id <id>
+  health               Whether the orchestrator of each running run still works (no run
+                       directory): ok, stalled (its session is gone, waits on a permission
+                       prompt, or is idle with no wait, for --stale-minutes, 15 by default),
+                       abandoned (stalled for over 7 days) or unknown. A stalled run has its resume command, and new is true the first
+                       time a stall is printed. Starts nothing
   lock --epic <index>  Whether an orchestrator holds the epic (no sub-command, no run directory;
                        [--project-dir <path>] picks the config that gives runs.root). Prints
                        { epic, held, session_id, run_dir, taken_at, path }: exit 1 with held true
@@ -370,6 +376,7 @@ const KNOWN_OPTIONS = new Set([
   "request",
   "result",
   "run-dir",
+  "stale-minutes",
   "status",
   "summary",
   "timeout-minutes",
@@ -457,6 +464,8 @@ export function run(argv, env = process.env) {
       if (args.length === 0 && options.epic !== undefined)
         return cmdLockEpic(options, env);
       return { output: cmdLock(args, options, env) };
+    case "health":
+      return { output: cmdHealth(options, env) };
     case "outcome":
       return { output: cmdOutcome(options, env) };
     case "child":

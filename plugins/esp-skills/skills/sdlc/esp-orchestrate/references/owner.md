@@ -31,7 +31,7 @@ Applied meanwhile: a. Depends on it: 04, and 05 which reads its config.
 
 Send a push with `PushNotification` only for the kinds in `orchestrate.notify` (default `question`, `critical`, `finished`):
 
-- **`question`**: a question the owner has to answer. One push per batch of questions
+- **`question`**: a question the owner has to answer. One push per batch of questions. A child that waits on a permission prompt counts as one: `Action needed: unit 04 waits on a permission prompt (git push). Open it on the PC - bakery-storefront`
 - **`critical`**: a critical stop (`critical add` prints the push text to use)
 - **`finished`**: the end of the run (step 9 of the skill)
 
