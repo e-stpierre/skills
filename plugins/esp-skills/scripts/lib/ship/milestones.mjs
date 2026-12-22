@@ -1062,11 +1062,25 @@ export function cmdReuse(id, options, env = process.env) {
 }
 
 /**
+ * The reply the builder of the current attempt of `id` recorded (its
+ * `build-<id>` step), or null: a step older than the attempt is the one of an
+ * earlier builder.
+ */
+function buildReply(ship, id, m) {
+  const step = (ship?.steps ?? []).find((r) => r.name === `build-${id}`);
+  if (!step) return null;
+  return Date.parse(step.at ?? "") < Date.parse(m.started_at ?? "")
+    ? null
+    : step;
+}
+
+/**
  * Record the builder agent that ran (an attempt of) milestone `id`: the same
  * agent ID as the last builder continues it, any other starts a new one.
  * `--tokens` is the usage the subagent result reported, which replaces the
  * estimate. `--worktree` marks a builder of a parallel batch: it never
- * continues.
+ * continues. In an esp-ship run, a builder with no recorded reply is refused:
+ * it still works, and its transcript would give the usage of its first calls.
  */
 export function cmdAgent(id, options, env = process.env) {
   const dir = runDirOf(options);
@@ -1080,6 +1094,10 @@ export function cmdAgent(id, options, env = process.env) {
   }
   const worktree = options.worktree === true;
   const ship = shipJson(dir);
+  if (ship && !buildReply(ship, id, milestoneOf(readMilestoneState(dir), id)))
+    throw new ShipError(
+      `${id} has no build-${id} step for its current attempt: run "milestone agent" after the builder returns, never when it is spawned. When it returned without recording its reply, record it first with "ship.mjs record build-${id}"`
+    );
   // The builder has returned: its transcript holds the context it used.
   const usage = agentUsage(agentId, {
     projectDir: stringOption(options["project-dir"]) ?? ship?.project_dir,

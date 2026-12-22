@@ -149,7 +149,8 @@ Commands:
                        ship.reuse.cost and the median growth this run measured (cost_source); logs a
                        policy decision (--agent-id <id> held by this session, --parallel,
                        --model, --effort)
-    agent <id>         Record the builder agent of the current attempt (--agent-id <id>
+    agent <id>         After the builder returned (its build-<id> step is recorded, else this is
+                       refused), record the builder agent of the current attempt (--agent-id <id>
                        [--tokens <n> reported by the subagent result] [--worktree]
                        [--model <m>] [--effort <e>] as given to milestone models); records its
                        context growth and token use from its transcript (state.json usage,

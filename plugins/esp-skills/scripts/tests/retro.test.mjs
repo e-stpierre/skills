@@ -177,6 +177,83 @@ describe("transcript usage", () => {
   });
 });
 
+describe("subagent transcripts", () => {
+  const report = (at, id) => [
+    assistant(
+      at,
+      `h${id}`,
+      usage(10, 30000, 10),
+      toolUse(id, "SubagentHandback")
+    ),
+    user(at, [
+      { type: "tool_result", tool_use_id: id, content: "Report delivered" }
+    ])
+  ];
+  const handOver = (at) => ({
+    ...user(at, "The coordinator sent a message while you were working:\nM2"),
+    isMeta: true
+  });
+  const read = (name, records) => {
+    const path = join(tmp, `${name}.jsonl`);
+    jsonl(path, records);
+    return transcriptUsage(path, { subagent: true });
+  };
+
+  test("the time span starts at the first model call", () => {
+    // Claude Code stamps the first lines with the start of the session's
+    // first subagent, here 75 minutes earlier.
+    const records = [
+      user("2026-11-01T09:00:00Z", "Build M4"),
+      assistant("2026-11-01T10:15:00Z", "c1", usage(14000, 0, 10)),
+      ...report("2026-11-01T10:20:00Z", "t1")
+    ];
+    const u = read("late", records);
+    assert.equal(u.start, "2026-11-01T10:15:00Z");
+    assert.equal(u.minutes, 5);
+    // A main session keeps its first line as its start.
+    assert.equal(transcriptUsage(join(tmp, "late.jsonl")).minutes, 80);
+  });
+
+  test("a delivered report is a finish", () => {
+    const u = read("reported", [
+      user("2026-11-01T10:00:00Z", "Build M1"),
+      ...report("2026-11-01T10:20:00Z", "t1")
+    ]);
+    assert.equal(u.last_event, "handback");
+    assert.equal(u.ended_with_answer, true);
+  });
+
+  test("new work with no report of its own is cut, even on an answer", () => {
+    const waiting = assistant(
+      "2026-11-01T10:40:00Z",
+      "w1",
+      usage(10, 40000, 10),
+      [{ type: "text", text: "I'll wait for the tests." }]
+    );
+    const first = [
+      user("2026-11-01T10:00:00Z", "Build M1"),
+      ...report("2026-11-01T10:20:00Z", "t1")
+    ];
+    const cut = read("waiting", [
+      ...first,
+      handOver("2026-11-01T10:30:00Z"),
+      waiting
+    ]);
+    assert.equal(cut.last_event, "answer");
+    assert.equal(cut.ended_with_answer, false);
+    assert.equal(cut.continuations.length, 1);
+    const done = read("second", [
+      ...first,
+      handOver("2026-11-01T10:30:00Z"),
+      waiting,
+      ...report("2026-11-01T10:50:00Z", "t2")
+    ]);
+    assert.equal(done.ended_with_answer, true);
+    // Closing words after the report are not new work.
+    assert.equal(read("words", [...first, waiting]).ended_with_answer, true);
+  });
+});
+
 describe("collect", () => {
   test("a run directory selects the sessions of its window", () => {
     const out = collect("--run-dir", runDir);

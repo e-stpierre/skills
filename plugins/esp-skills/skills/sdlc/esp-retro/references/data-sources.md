@@ -8,8 +8,10 @@ Claude Code writes one JSONL transcript per main session and per subagent while 
 
 - **Main session**: `<config>/projects/<project>/<session>.jsonl`. The first user line is the prompt that started it: a loop runner's iteration prompt, or the user's request
 - **Subagent**: `<config>/projects/<project>/<session>/subagents/agent-<id>.jsonl`, one per agent the session started
-- **Subagent metadata**: `agent-<id>.meta.json` beside it, with `agentType`, `description`, `model`, and `finished: true` once the agent returned. An agent with no `finished` flag was cut off, or is still running
+- **Subagent metadata**: `agent-<id>.meta.json` beside it, with `agentType`, `description`, `model`, and `finished: true` once the agent returned. An agent with no `finished` flag was cut off, or is still running, unless its transcript ends on a delivered report
 - **Records**: each `assistant` line carries the `usage` of its model call and its content blocks (`text`, `tool_use`); each `user` line carries a prompt or `tool_result` blocks (`is_error` on a failed call). An `assistant` line with `isApiErrorMessage` is an API error (a usage limit, an overload). A `system` line with subtype `compact_boundary` marks a compaction
+- **Report of a subagent**: a subagent delivers its report with the `SubagentHandback` tool, so the transcript of a finished one ends on that tool's result (`last_event: handback`), or on a few closing words after it
+- **First lines of a subagent**: they carry the time the session started its first subagent, which can be an hour early. `start` and `minutes` count from the first `assistant` line
 - **Streamed messages**: one model call can span several `assistant` lines with the same `message.id`; it counts once, with its largest output
 
 Other harnesses write no such files: the retro then covers the run directories only.
@@ -42,7 +44,7 @@ The context of a model call is its input (uncached input, cache reads and cache 
 ## Gotchas
 
 - **Killed sessions record no cost**: a session killed by a timeout writes no final cost or usage summary. Report any recorded cost as a lower bound, and count the sessions that have none
-- **Hand-over to a finished subagent**: a message sent to a subagent that already returned runs it again in the background. If the session is killed meanwhile, that work is lost and the agent has no `finished` flag
+- **Hand-over to a finished subagent**: a message sent to a subagent that already returned runs it again in the background. If the session is killed meanwhile, that work is lost, but the `finished` flag of its earlier work can remain: the script flags an agent that was handed new work after its last report and never reported again
 - **Reports inside a running loop**: an untracked file written into the working tree of a running loop can be swept into the next commit. Write the report into the run directory or outside the working tree while a loop runs
 - **Live sessions**: the session running the retro, and any running loop, appear in the scope with a cut end reason. Say so rather than flag them
 - **Clock**: transcript timestamps are UTC; run directory dates are local

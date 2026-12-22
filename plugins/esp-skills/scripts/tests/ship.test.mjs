@@ -71,6 +71,8 @@ function cli(script, args, extraEnv = {}) {
 }
 
 const ship = (...args) => cli(SCRIPT, [...args, "--run-dir", runDir]);
+const shipEnv = (env, ...args) =>
+  cli(SCRIPT, [...args, "--run-dir", runDir], env);
 const state = () => JSON.parse(readFileSync(join(runDir, "ship.json"), "utf8"));
 const milestones = () =>
   JSON.parse(readFileSync(join(runDir, "state.json"), "utf8"));
@@ -3075,6 +3077,7 @@ describe("milestone models", () => {
       { model: "opus" }
     );
     ship("milestone", "start", "M1", "--base", SHA1);
+    writeStep("build-M1", done({}, { commit: SHA2 }));
     ship("milestone", "agent", "M1", "--agent-id", "a1", "--tokens", "10000");
     assert.equal(milestones().builder.model, "haiku");
     ship("milestone", "finish", "M1", "--status", "done", "--commit", SHA2);
@@ -3219,6 +3222,9 @@ describe("budgets, progress, carried failures and probes", () => {
     mkdirSync(projects(), { recursive: true });
     writeFileSync(join(projects(), `${id}.jsonl`), lines.join("\n"));
   };
+  /** The builder of the current attempt recorded its reply. */
+  const built = (id, facts = {}) =>
+    writeStep(`build-${id}`, { status: "done", commit: SHA2, ...facts });
   const setup = (...items) => {
     writeFileSync(join(runDir, "plan.md"), planText(1, items));
     init();
@@ -3239,6 +3245,12 @@ describe("budgets, progress, carried failures and probes", () => {
     agentTranscript("a1", [prompt("M1"), call(14000), call(150000, 1000)]);
     agentTranscript("v1", [prompt("verify"), call(16000, 200)]);
     ship("milestone", "start", "M1", "--base", SHA1);
+    // At the spawn, the transcript holds only the first calls: refused.
+    const early = ship("milestone", "agent", "M1", "--agent-id", "a1");
+    assert.equal(early.code, 1);
+    assert.match(early.stderr, /after the builder returns/);
+    assert.equal(milestones().milestones.M1.usage, undefined);
+    built("M1");
     const rec = ship("milestone", "agent", "M1", "--agent-id", "a1").json();
     assert.equal(rec.usage.start_context, 14000);
     assert.equal(rec.usage.end_context, 151000);
@@ -3271,6 +3283,7 @@ describe("budgets, progress, carried failures and probes", () => {
     agentTranscript("a2", [prompt("M1 retry"), call(12000), call(60000, 400)]);
     agentTranscript("v2", [prompt("verify"), call(16000, 200)]);
     ship("milestone", "start", "M1", "--base", SHA1);
+    built("M1");
     ship("milestone", "agent", "M1", "--agent-id", "a1");
     ship(
       "milestone",
@@ -3283,7 +3296,20 @@ describe("budgets, progress, carried failures and probes", () => {
       "--reason",
       "T1 fails"
     );
-    ship("milestone", "start", "M1", "--base", SHA1);
+    // The reply of the first builder does not stand for the second one.
+    const later = { ESP_RUNS_NOW: "2026-11-08T12:10:00.000Z" };
+    shipEnv(later, "milestone", "start", "M1", "--base", SHA1);
+    assert.equal(
+      shipEnv(later, "milestone", "agent", "M1", "--agent-id", "a2").code,
+      1
+    );
+    shipEnv(
+      later,
+      "record",
+      "build-M1",
+      "--json",
+      JSON.stringify({ status: "done", commit: SHA2 })
+    );
     ship("milestone", "agent", "M1", "--agent-id", "a2");
     const fin = ship(
       "milestone",
@@ -3318,6 +3344,7 @@ describe("budgets, progress, carried failures and probes", () => {
     // M1 grows by 200000, above the 170000 medium default.
     agentTranscript("a1", [prompt("M1"), call(10000), call(209500)]);
     ship("milestone", "start", "M1", "--base", SHA1);
+    built("M1");
     ship("milestone", "agent", "M1", "--agent-id", "a1");
     ship("milestone", "finish", "M1", "--status", "done", "--commit", SHA2);
     const out = ship("milestone", "reuse", "M2", "--agent-id", "a1").json();

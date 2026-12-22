@@ -126,6 +126,11 @@ export function measuredSessionContext(sessionId, options = {}) {
   return tokens === null ? null : { tokens, path };
 }
 
+/** The tool a subagent delivers its report with. */
+const HANDBACK = "SubagentHandback";
+/** How a message sent to a subagent (SendMessage) opens in its transcript. */
+const HAND_OVER = /^The coordinator sent a message\b/;
+
 const textOf = (content) =>
   typeof content === "string"
     ? content
@@ -151,12 +156,20 @@ const textOf = (content) =>
  * compactions, time span, the last model, the first user prompt, and the
  * points where a finished agent was handed new work (`continuations`, the
  * context at hand-over), and the last event (`last_event`: `answer`,
- * `tool`, `tool_result`, `prompt` or `error`). `ended_with_answer` is
- * false when the transcript stops anywhere but on a final answer, as a cut
- * agent does. A streamed message that spans several lines counts
- * once. Returns null when the file cannot be read.
+ * `handback`, `tool`, `tool_result`, `prompt` or `error`).
+ * `ended_with_answer` is false when the transcript stops anywhere but on a
+ * final answer or a delivered report, as a cut agent does. `handback` is the
+ * report a subagent delivers through the SubagentHandback tool. An agent that
+ * delivered one, was handed new work and then stopped without another is cut,
+ * even on an answer ("I'll wait for the tests"). A streamed message that spans
+ * several lines counts once. With `subagent`, the time span starts at the
+ * first model call: the lines before it carry the time the session started its
+ * first subagent. Returns null when the file cannot be read.
  */
-export function transcriptUsage(path, { errorChars = 300 } = {}) {
+export function transcriptUsage(
+  path,
+  { errorChars = 300, subagent = false } = {}
+) {
   const lines = readLines(path);
   if (!lines) return null;
   const u = {
@@ -187,6 +200,8 @@ export function transcriptUsage(path, { errorChars = 300 } = {}) {
   const toolNames = new Map();
   let assistantSeen = false;
   let last = null;
+  // null: no report delivered yet; true: work handed over since the last one.
+  let unreported = null;
   for (const line of lines) {
     if (!line.trim()) continue;
     let r;
@@ -197,7 +212,7 @@ export function transcriptUsage(path, { errorChars = 300 } = {}) {
     }
     const at = typeof r.timestamp === "string" ? r.timestamp : null;
     if (at) {
-      u.start ??= at;
+      if (!subagent || assistantSeen || r.type === "assistant") u.start ??= at;
       u.end = at;
     }
     if (r.type === "system" && r.subtype === "compact_boundary")
@@ -270,20 +285,35 @@ export function transcriptUsage(path, { errorChars = 300 } = {}) {
       const isToolResult =
         Array.isArray(content) &&
         content.some((c) => c?.type === "tool_result");
-      if (isToolResult) last = "tool_result";
-      if (!isToolResult && !r.isMeta) {
-        const text = textOf(content).trim();
+      if (isToolResult) {
+        const reported = content.some(
+          (c) =>
+            c?.type === "tool_result" &&
+            !c.is_error &&
+            toolNames.get(c.tool_use_id)?.tool === HANDBACK
+        );
+        last = reported ? "handback" : "tool_result";
+        if (reported) unreported = false;
+      }
+      const text = isToolResult ? "" : textOf(content).trim();
+      // New work for an agent that reported: Claude Code marks it as meta.
+      const handedOver =
+        r.isMeta && unreported === false && HAND_OVER.test(text);
+      if (!isToolResult && (!r.isMeta || handedOver)) {
         if (text) last = "prompt";
         if (text && u.first_prompt === null)
           u.first_prompt = text.slice(0, 2000);
         // A new prompt after the agent already answered: work handed over.
-        else if (text && assistantSeen)
+        else if (text && assistantSeen) {
           u.continuations.push({ at, context: u.last_context });
+          if (unreported === false) unreported = true;
+        }
       }
     }
   }
   u.last_event = last;
-  u.ended_with_answer = last === "answer";
+  u.ended_with_answer =
+    last === "handback" || (last === "answer" && unreported !== true);
   u.output_tokens = [...outputs.values()].reduce((a, b) => a + b, 0);
   const start = Date.parse(u.start ?? "");
   const end = Date.parse(u.end ?? "");
