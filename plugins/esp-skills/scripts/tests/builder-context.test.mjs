@@ -61,44 +61,45 @@ function hook(tokens, input = {}) {
 }
 
 describe("builder context limit hook", () => {
-  test("a builder at the limit is told to hand over", () => {
+  const setLimit = (limit) =>
+    writeFileSync(
+      join(home, "config.json"),
+      JSON.stringify({ version: 1, ship: { builder: { limit_tokens: limit } } })
+    );
+
+  test("there is no limit by default", () => {
+    assert.equal(hook(900000), null);
+  });
+
+  test("a builder past ship.builder.limit_tokens is told to hand over", () => {
+    setLimit(300000);
     assert.equal(hook(299999), null);
     const notice = hook(312000);
     assert.match(notice, /312k of 300k tokens/);
     assert.match(notice, /Status: partial/);
   });
 
-  test("the limit comes from ship.builder.limit_tokens", () => {
-    writeFileSync(
-      join(home, "config.json"),
-      JSON.stringify({ version: 1, ship: { builder: { limit_tokens: 90000 } } })
-    );
-    assert.match(hook(95000), /95k of 90k/);
-    writeFileSync(
-      join(home, "config.json"),
-      JSON.stringify({ version: 1, ship: { builder: { limit_tokens: null } } })
-    );
-    assert.equal(hook(900000), null);
-  });
-
   test("other agents and the main session are never told", () => {
+    setLimit(300000);
     assert.equal(hook(500000, { agent_type: "general-purpose" }), null);
     assert.equal(hook(500000, { agent_type: "esp-skills:esp-verifier" }), null);
     assert.equal(hook(500000, { agent_id: undefined }), null);
   });
 
   test("a missing transcript, a bad config or a bad input stays silent", () => {
+    setLimit(300000);
     assert.equal(hook(500000, { agent_id: "gone" }), null);
     assert.equal(hook(500000, "not json"), null);
     writeFileSync(join(home, "config.json"), "{");
     assert.equal(hook(500000), null);
   });
 
-  test("hooks.json runs a script that exists", () => {
+  test("hooks.json runs only for the progress command", () => {
     const { hooks } = JSON.parse(
       readFileSync(join(PLUGIN, "hooks", "hooks.json"), "utf8")
     );
     const [{ hooks: commands }] = hooks.PostToolUse;
+    assert.equal(commands[0].if, "Bash(*milestone progress*)");
     for (const arg of commands[0].args)
       assert.ok(existsSync(arg.replace("${CLAUDE_PLUGIN_ROOT}", PLUGIN)), arg);
   });

@@ -34,9 +34,7 @@ An attempt killed while `in-progress` (a session limit, a reboot, a closed termi
 
 ## Builder Context Limit
 
-A builder has a context limit, `ship.builder.limit_tokens` (`300000`, `null` for none). Past it, the builder commits what passes, records a progress line and replies `partial`. `milestone next` then returns a `retry` with `partial: true`, the same `attempt`, the commit to `amend` and the `progress` lines, and `milestone reuse` returns `fresh`: a new builder amends the commit and finishes the milestone, still as one commit, which the verifier then checks whole. A hand-over uses none of the milestone's attempts, up to five per milestone: past them it counts, since the milestone does not converge.
-
-In Claude Code, a hook of the plugin (`hooks/hooks.json`) measures the builder after its tool calls and tells it. In a harness without the hook, no builder is told, and the limit has no effect.
+Off by default: `ship.builder.limit_tokens` is `null`, and the automatic compaction of the harness handles a long context. With a limit, in Claude Code, a builder that finishes a task past it commits what passes and replies `partial`. `milestone next` then returns a `retry` with `partial: true`, the same `attempt`, the commit to `amend` and the `progress` lines, and `milestone reuse` returns `fresh`: a new builder amends the commit and finishes the milestone, still as one commit, which the verifier checks whole. A hand-over uses none of the milestone's attempts, up to five per milestone.
 
 ## Carried Failures
 

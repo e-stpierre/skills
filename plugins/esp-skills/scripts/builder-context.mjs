@@ -1,15 +1,12 @@
 #!/usr/bin/env node
-// PostToolUse hook of Claude Code (hooks/hooks.json): the context limit of a
-// builder. A builder cannot see its own context, and past a few hundred
-// thousand tokens each call costs more and the harness may compact or stop
-// it. This hook measures the context of an esp-builder from its transcript
-// after each tool call, and past `ship.builder.limit_tokens` tells it to
-// commit what passes and reply `partial`: a fresh builder then continues the
-// milestone (see "Context Limit" in agents/esp-builder.md).
-//
-// It runs after the tool calls of every agent, so it reads its input and
-// exits before it loads anything else unless the agent is an esp-builder. It
-// never fails a tool call: any error is silent, and the builder works on.
+// PostToolUse hook of Claude Code (hooks/hooks.json): the optional context
+// limit of a builder, `ship.builder.limit_tokens` (null by default: the
+// automatic compaction handles a long context). The hook only runs after the
+// command that records the progress of a milestone (`milestone progress`, once
+// per task), so other tool calls and other sessions pay nothing. Past the
+// limit, it tells the builder to commit what passes and reply `partial`: a
+// fresh builder then continues the milestone. It never fails a tool call: any
+// error is silent, and the builder works on.
 
 import { readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -31,20 +28,21 @@ const thousands = (n) => `${Math.round(n / 1000)}k`;
 /** The notice for a builder at `tokens` of context, or null below `limit`. */
 export const contextNotice = (tokens, limit) =>
   Number.isInteger(tokens) && Number.isInteger(limit) && tokens >= limit
-    ? `[esp-skills] Builder context limit reached: ${thousands(tokens)} of ${thousands(limit)} tokens (ship.builder.limit_tokens). Follow "Context Limit" in your esp-builder instructions now: start no new task, commit what passes, record a progress line, and reply "Status: partial" (or finish, when at most a few calls are left).`
+    ? `[esp-skills] Builder context limit reached: ${thousands(tokens)} of ${thousands(limit)} tokens (ship.builder.limit_tokens). When at most a few calls are left before the commit, finish as usual. Otherwise start no new task: commit the finished tasks with their gates passing (amend on a retry; no commit when nothing is finished), record a progress line with what is left and what stays uncommitted, then record the step and reply with "Status: partial".`
     : null;
 
 async function main() {
   const input = JSON.parse(readFileSync(0, "utf8"));
   if (!input.agent_id || !BUILDER.test(input.agent_type ?? "")) return;
-  const [{ transcriptContext }, { loadConfig }] = await Promise.all([
-    import("./lib/transcript.mjs"),
-    import("./config.mjs")
-  ]);
-  const tokens = transcriptContext(agentTranscript(input));
-  if (tokens === null) return;
-  const { config } = loadConfig({ projectDir: input.cwd });
-  const notice = contextNotice(tokens, config.ship?.builder?.limit_tokens);
+  const { loadConfig } = await import("./config.mjs");
+  const limit = loadConfig({ projectDir: input.cwd }).config.ship?.builder
+    ?.limit_tokens;
+  if (!limit) return;
+  const { transcriptContext } = await import("./lib/transcript.mjs");
+  const notice = contextNotice(
+    transcriptContext(agentTranscript(input)),
+    limit
+  );
   if (!notice) return;
   process.stdout.write(
     JSON.stringify({

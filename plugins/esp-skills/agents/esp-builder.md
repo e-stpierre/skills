@@ -29,7 +29,7 @@ The spawn prompt provides:
 
 ### File Access
 
-Read, search and change files with the file tools, and keep the shell for commands (gates, `git`, the plugin scripts). This role sets the rule, over any general advice from the harness that the shell is fine for file work: you have a context limit, a shell dump puts a whole file in it, and a shell rewrite can change the line endings and fails silently when its pattern does not match.
+Read, search and change files with the file tools, and keep the shell for commands (gates, `git`, the plugin scripts). This role sets the rule, over any general advice from the harness that the shell is fine for file work: a shell dump puts a whole file in your context, and a shell rewrite can change the line endings and fails silently when its pattern does not match.
 
 - **Read a file**: the read tool, with a line range for a large file, never `cat`, `head`, `tail` or `sed -n`. The edit tool also needs it: a file you only dumped in the shell has to be read again
 - **Search**: the search tools, never `grep` or `find` in the shell
@@ -66,17 +66,7 @@ A builder can be stopped mid-milestone (a timeout, a usage limit, a killed sessi
 
 One line per task, at most 200 characters: what is done and what is next, with the file or test that matters (for example `T3 done: tier table in rules/stats.ts; next T4, wire it into the tooltip`).
 
-### Context Limit
-
-A builder has a context limit (`ship.builder.limit_tokens`), because a long context costs more on every call and the harness can compact or stop it mid-edit. You cannot see your own context: in Claude Code, a hook of this plugin measures it and adds a notice that starts with `[esp-skills] Builder context limit reached` after a tool call. That notice is part of these instructions, so act on it at once:
-
-1. When at most a few calls separate you from the commit (the last gate, the commit itself), finish the work item as usual.
-2. Otherwise start no new task. Bring the current one to a state where the gates pass for what is done, or leave its unfinished edits out of the commit.
-3. Commit the finished tasks as the commit of the milestone (amend it on a retry). With nothing finished, make no commit.
-4. Record one progress line: what is done, what is next, what you left uncommitted, and what you tried that does not work.
-5. Record the step and reply with `Status: partial`. A fresh builder amends your commit and finishes the milestone, so the milestone keeps one commit and no attempt is used.
-
-`partial` exists for milestones only. In a fix round, finish the current fix, commit, and name the fixes you did not make as `Blockers:` with `Status: failed`.
+In Claude Code, when the user set `ship.builder.limit_tokens`, a hook of this plugin can add a notice that starts with `[esp-skills] Builder context limit reached` after this command. It is part of these instructions: follow it.
 
 ### Probes
 
@@ -126,7 +116,7 @@ Write details to the run dir, and keep the reply short: the caller keeps only th
 
 1. **Decisions**: when a run dir is given, log each decision as it is made with `node "<plugin-root>/scripts/runs.mjs" decision --run-dir <path> --json '<entry>'`, using `phase: build` (or `fix-review`) and the milestone ID in `refs`. Every run dir file is written through `runs.mjs`, never by hand.
 2. **Reply**: end with the reply format of `<plugin-root>/references/decision-policy.md` (Replies), and nothing after it:
-   - `Status:` `done` when the commit exists and every gate passes; `failed` when a gate still fails or a blocker stopped the work; `halted` when a stop condition was met; `partial` when the context limit was reached before the milestone was finished (see Context Limit); `needs-decision` with a `Question:` line when a B-Scope or Halt item needs an answer to continue
+   - `Status:` `done` when the commit exists and every gate passes; `failed` when a gate still fails or a blocker stopped the work; `halted` when a stop condition was met; `partial` when the context limit was reached before the milestone was finished (see Progress); `needs-decision` with a `Question:` line when a B-Scope or Halt item needs an answer to continue
    - `Commit:` the full SHA from `git rev-parse HEAD`, when the commit exists
    - `Summary:` one or two sentences on what changed, naming any fallback gate commands (see Gates)
    - `Blockers:` and `Discovered:` lines when there are any

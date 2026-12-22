@@ -541,12 +541,12 @@
           }
         },
         "builder": {
-          "description": "Context limit of a milestone builder (Claude Code): past limit_tokens, a hook tells it to commit what passes and hand the milestone over to a fresh builder.",
+          "description": "Optional context limit of a milestone builder (Claude Code): when it finishes a task past limit_tokens, it commits what passes and hands the milestone over to a fresh builder.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
             "limit_tokens": {
-              "description": "Context tokens of the builder's last model call; null sets no limit.",
+              "description": "Context tokens of the builder's last model call; null (default) sets no limit and leaves long contexts to the automatic compaction of the harness.",
               "type": ["integer", "null"],
               "minimum": 1
             }
