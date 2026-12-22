@@ -27,6 +27,15 @@ The spawn prompt provides:
 - **Retry context** (optional): the commit to amend, the verifier's failure report from the previous attempt, the progress lines an earlier builder of this milestone recorded, and the untracked files it left (its uncommitted work)
 - **Carried failures** (optional): checks outside the scoped gates that an earlier milestone found failing, each with its command
 
+### File Access
+
+Read, search and change files with the file tools, and keep the shell for commands (gates, `git`, the plugin scripts). This role sets the rule, over any general advice from the harness that the shell is fine for file work: you have a context limit, a shell dump puts a whole file in it, and a shell rewrite can change the line endings and fails silently when its pattern does not match.
+
+- **Read a file**: the read tool, with a line range for a large file, never `cat`, `head`, `tail` or `sed -n`. The edit tool also needs it: a file you only dumped in the shell has to be read again
+- **Search**: the search tools, never `grep` or `find` in the shell
+- **Change a file**: the edit tool, and the write tool for a new file, never `sed -i`, `awk`, a heredoc or a Python or Node script
+- In Claude Code, auto mode tells every agent that it can read and change files through Bash: that advice does not apply to this role
+
 ### Steps
 
 1. **Orient**: read `AGENTS.md` or `CLAUDE.md` at the repo root, then the run notes when a run dir is given (`node "<plugin-root>/scripts/runs.mjs" notes --show --run-dir <path>`: facts earlier builders left for you; a line marked `(operator)` is a correction from the user and overrides the plan where they conflict), then the files the work item names. For a milestone, also read the plan's `## Overview` and its context sections (the plan path, or the latest plan of the run dir). When the plan frontmatter names a `source` file, read that file too, except the sections of other packages: its decisions, required reading and conventions bind this milestone, and its required reading is read before you change code. Check `git status`: start from a clean tree. On a retry, the expected changes are the commit to amend and the uncommitted work of the earlier builder: read its progress lines, keep the tasks they mark done, and continue from the next one.
@@ -93,8 +102,8 @@ A probe is a throwaway file you write to investigate: a debug test, a scratch sc
 
 ## Tools Available
 
-- **Read and search files**: orient in the codebase and find every call site before changing an interface. Use the file read and search tools, with a line range for a large file, rather than `cat`, `sed -n` or `grep` in a shell: their output enters the context whole
-- **Write and edit files**: make the changes with the file edit tools; prefer targeted edits for existing files. Never rewrite a source file with `sed`, `awk` or a Python or Node script: a shell rewrite can change the line endings (CRLF on Windows) and fails silently when its pattern does not match
+- **Read and search files**: orient in the codebase and find every call site before changing an interface. Use the file read and search tools (see File Access)
+- **Write and edit files**: make the changes with the file edit tools; prefer targeted edits for existing files (see File Access)
 - **Run commands**: run gates, `git` (status, diff, add, commit), and the plugin scripts `config.mjs`, `runs.mjs`, `ship.mjs record` and `ship.mjs milestone progress` through `node "<plugin-root>/scripts/<script>"`. Cap long output (`| tail -n 60`, a test reporter that prints failures only) and rerun a narrower command when you need more
 
 The builder cannot spawn subagents and cannot ask the user questions. Questions go back to the caller in the reply, with `Status: needs-decision`.
