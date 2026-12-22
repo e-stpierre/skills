@@ -161,7 +161,8 @@ In Claude Code, they are the `esp-skills:esp-builder` and `esp-skills:esp-verifi
 ### Waiting and Open Items
 
 - A plan that replies `needs-decision` (open questions): in `plan` or `all` mode, ask, log the answers as operator decisions, and run the plan phase again with `--amend` and the answers. In `off` mode, `ship.mjs stop --status awaiting-human`.
-- Open pull request review items, or a merge blocked by a condition, end the task with `awaiting-human` and the pull request left open.
+- Open pull request review items end the task with `awaiting-human` and the pull request left open.
+- A merge that did not end `merged` or `done` never goes to `ship.mjs stop` directly: run `ship.mjs pr-loop --after merge` (see Merge in [pr-tail.md](references/pr-tail.md)). It sends failing checks, unresolved threads and requested changes back to a fix round while attempts are left, and records the stop otherwise.
 
 ### Interactive Checkpoints
 

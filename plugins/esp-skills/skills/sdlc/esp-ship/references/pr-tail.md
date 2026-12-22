@@ -2,7 +2,7 @@
 
 The phases both tracks share once the work is committed: `pr`, `fix-review` and `merge`. Each fix round starts with a wait for the reviews and the CI checks of the head commit, run by this session as step `fix-review-wait` of the `fix-review` phase. `--no-pr` drops the tail, and `--no-merge` or `--merge-policy none` drops the merge. An adopted pull request (`--pr`) skips the `pr` phase and starts at the review wait.
 
-`base sync -> PR -> [wait (reviews + checks) <-> fix rounds] -> update description -> merge (esp-merge, or the human merge wait)`
+`base sync -> PR -> [wait (reviews + checks) <-> fix rounds] -> update description -> merge (esp-merge, or the human merge wait) -> [blocked: one more fix round, while attempts are left]`
 
 ## Base Sync
 
@@ -64,4 +64,9 @@ Only in `all` mode, before each fix round. This session shows the round and asks
 3. `phase merge --status started`, then merge per `merge_policy`:
    - **`auto`**: spawn the `fixer` phase subagent on `skills/github/esp-merge/SKILL.md` with `--pr <pr url>`, plus `--checks none-expected` when `checks` is `none-expected`
    - **`human`**: a person merges. Run `node "../../../../scripts/merge-ready.mjs" wait-merge <pr url> --run-dir <run-dir>` in this session, in the background with an exit notification as for the review wait (with a shell timeout above `merge.human_wait_minutes`), and pipe its output into `ship.mjs record merge --run-dir <run-dir>`. It never merges: it polls until the pull request is merged (`merged`, with `outputs.merge_commit`), closed (`failed`) or still open at the deadline (`awaiting-human`). The deadline is kept in `<run-dir>/merge-wait.json`, so a rerun after the shell killed it keeps the first one, and a rerun after an `awaiting-human` deadline (for example on `--resume`) starts a new one
-4. `phase merge --status done` when it ended `merged` or `done`. A merge blocked by a condition, or a human merge wait that reached its deadline, ends the task with `awaiting-human` and the pull request left open. A pull request closed without merging ends it `failed`.
+4. `phase merge --status done` when it ended `merged` or `done`. Otherwise run `ship.mjs pr-loop --after merge`, which reads the recorded merge step:
+   - **`repair`**: failing checks, unresolved threads or requested changes block the merge, and an attempt is left (`attempt` of `max_attempts`, `fix-review.max_ci_attempts`). The `fix-review` phase is open again: go back to the loop, and run its wait and its fix round as usual. In the fixer's `<extra context>`, name the `failing` reasons, and say that an earlier fix did not clear them: find the root cause again instead of repeating it
+   - **`stop`**: the stop is recorded, with the pull request left open. `awaiting-human` when the attempts are used up, when what blocks the merge needs a person (an approval, a branch rule, a draft), on a conflict, or when a human merge wait reached its deadline; `failed` when the pull request was closed without merging
+   - **`merge`**: the merge subagent recorded nothing. Run the merge once more, then `ship.mjs stop --status failed` when it still records nothing
+
+A fix round started for failing checks counts as an attempt too, so the attempts cover the whole run, not only those after a blocked merge. `--resume` of a run stopped here gives it the same number of attempts again.

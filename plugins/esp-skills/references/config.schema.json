@@ -254,6 +254,11 @@
       "properties": {
         "max_rounds": { "type": "integer", "minimum": 1 },
         "fix_ci": { "type": "boolean" },
+        "max_ci_attempts": {
+          "description": "esp-ship: fix rounds spent on failing checks before the run stops. A merge blocked by a failing check, an unresolved thread or a requested change reopens a fix round while attempts are left, past max_rounds. A resumed run gets the same number again.",
+          "type": "integer",
+          "minimum": 0
+        },
         "reply_to_rejected": { "type": "boolean" },
         "deferred_items": {
           "description": "follow-up: record a follow-up item, reply and resolve. block: leave open, block the merge.",

@@ -1236,7 +1236,105 @@ describe("loops", () => {
       assert.equal(state().stop.status, "awaiting-human");
       assert.equal(ship("next").json().action, "finish");
     }
-    assert.equal(ship("pr-loop", "--after", "merge").code, 2);
+  });
+
+  const blockedMerge = (conditions = { checks: "fail" }, outcome = "blocked") =>
+    writeStep("merge", {
+      status: "awaiting-human",
+      summary: "Did not merge",
+      outputs: { outcome, conditions, failing: ["ci: test"] }
+    });
+  const failingWait = () =>
+    writeStep(
+      "fix-review-wait",
+      done({ checks: { failing: ["test"], pending: [], passing: [] } })
+    );
+  const fixRound = (n) =>
+    writeStep(
+      "fix-review",
+      done({ rounds: n, commits: Array.from({ length: n }, (_, i) => `c${i}`) })
+    );
+  const toMerge = () => {
+    for (const p of state().phases) {
+      if (p === "merge") break;
+      const facts =
+        p === "branch"
+          ? ["--branch", "feature/oauth"]
+          : p === "pr"
+            ? ["--pr", PR]
+            : [];
+      assert.equal(ship("phase", p, "--status", "done", ...facts).code, 0, p);
+    }
+  };
+  const afterMerge = () => ship("pr-loop", "--after", "merge").json();
+
+  test("pr-loop --after merge: two attempts on a failing check, then a stop; a resume gives two more", () => {
+    initInline("--max-rounds", "1");
+    assert.equal(afterMerge().action, "merge");
+    toMerge();
+    const attempt = (round) => {
+      failingWait();
+      const fix = ship("pr-loop", "--after", "wait").json();
+      assert.equal(fix.action, "fix");
+      assert.equal(fix.round, round);
+      fixRound(round);
+      assert.equal(ship("pr-loop", "--after", "fix").json().action, "merge");
+      ship("phase", "fix-review", "--status", "done");
+      blockedMerge();
+    };
+    attempt(1);
+    const repair = afterMerge();
+    assert.equal(repair.action, "repair");
+    assert.equal(repair.attempt, 2);
+    assert.deepEqual(repair.failing, ["ci: test"]);
+    assert.equal(ship("next").json().phase, "fix-review");
+    // The round of a repair is counted once: by the merge, not by its wait.
+    attempt(2);
+    const stopped = afterMerge();
+    assert.equal(stopped.action, "stop");
+    assert.equal(stopped.status, "awaiting-human");
+    assert.match(stopped.reason, /after 2 fix attempt/);
+    assert.equal(ship("next").json().action, "finish");
+
+    ship("init", "--resume");
+    assert.equal(state().stop, null);
+    assert.equal(ship("next").json().phase, "fix-review");
+    attempt(3);
+    assert.equal(afterMerge().action, "repair");
+    attempt(4);
+    assert.equal(afterMerge().action, "stop");
+  });
+
+  test("pr-loop --after merge: only what a fix clears reopens the rounds", () => {
+    const outcome = (conditions, name) => {
+      rmSync(join(runDir, "ship.json"), { force: true });
+      initInline();
+      toMerge();
+      blockedMerge(conditions, name);
+      return afterMerge().action;
+    };
+    assert.equal(outcome({ threads: "fail" }), "repair");
+    assert.equal(outcome({ "changes-requested": "fail" }), "repair");
+    assert.equal(outcome({ draft: "fail", checks: "fail" }), "stop");
+    assert.equal(outcome({}, "conflict"), "stop");
+    assert.equal(outcome({}, "protected"), "stop");
+    writeStep("merge", { status: "merged", summary: "Merged" });
+    assert.equal(afterMerge().action, "done");
+  });
+
+  test("--resume --project-dir follows the branch to another worktree", () => {
+    initInline();
+    git("checkout", "-q", "-b", "feature/moved");
+    ship("phase", "branch", "--status", "done", "--branch", "feature/moved");
+    const other = join(tmp, "other worktree");
+    git("checkout", "-q", "--detach");
+    git("worktree", "add", "-q", "--detach", other);
+    const resume = () =>
+      ship("init", "--resume", "--project-dir", other).json().project_dir;
+    // Not on the branch of the run: the run stays where it was.
+    assert.notEqual(resume(), other);
+    spawnSync("git", ["switch", "-q", "feature/moved"], { cwd: other });
+    assert.equal(resume(), other);
   });
 });
 

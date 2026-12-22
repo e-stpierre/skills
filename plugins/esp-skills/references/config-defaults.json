@@ -63,6 +63,7 @@
   "fix-review": {
     "max_rounds": 3,
     "fix_ci": true,
+    "max_ci_attempts": 2,
     "reply_to_rejected": true,
     "deferred_items": "follow-up",
     "wait": {

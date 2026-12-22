@@ -175,7 +175,7 @@ When `fix-review.fix_ci` is on, in pull request mode, after the comments of a ro
 1. Take the failing checks: `outputs.checks.failing` of the wait that started the round, else `fix-review.mjs checks`. Never start a `gh pr checks --watch`: a check still pending is handled in the next round, after the next wait.
 2. For each failing check not yet `handled` (`fix-review.mjs checks` gives the `check:` IDs and the `handled` state): read its log (`gh run view <run-id> --log-failed`, the run ID from the check `link`), find the root cause, reproduce it locally with the matching project command, and fix it.
 3. Lint and format failures: run the project's auto-fix command when it has one. Test failures: fix them as Core Principles says for tests.
-4. Record each check with its `check:` ID: `fixed` with the commit, or `open` with the diagnosis when you cannot fix it.
+4. Record each check with its `check:` ID: `fixed` with the commit, or `open` with the diagnosis when you cannot fix it. A check left `open` is offered again to the next round or session, with `last_diagnosis`: start from it, and try another cause. Within one round, a check you recorded is done.
 
 ### The Round Loop
 

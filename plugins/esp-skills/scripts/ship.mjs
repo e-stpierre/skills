@@ -97,7 +97,8 @@ Commands:
                        ship.review.always_paths; a skip marks the review phase skipped. Logs
                        one policy decision; later calls print the recorded gate
   review-loop          Internal review loop state: review, fix, done, stop or halt
-  pr-loop              Pull request rounds after a step (--after wait|fix): wait, fix, merge or stop
+  pr-loop              Pull request rounds after a step (--after wait|fix|merge): wait, fix, merge,
+                       repair (a blocked merge: the fix rounds are open again), done or stop
   workspace            Branch phase: pick the workspace (checkout, existing-branch, worktree) from
                        --branch <name>, the current branch, the dirty files and ship.dirty_tree,
                        and apply it; without a branch name it may return action name-branch.

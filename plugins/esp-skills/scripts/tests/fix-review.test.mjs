@@ -667,6 +667,17 @@ describe("checks", () => {
     assert.equal(summary.pending.length, 1);
   });
 
+  test("a failing check left open is offered again, a fixed one is not", () => {
+    const id = `check:lint@${HEAD.slice(0, 7)}`;
+    const failing = (resolution) =>
+      summarizeChecks([{ name: "lint", bucket: "fail" }], HEAD, {
+        [id]: { resolution, decision: "The linter crashes" }
+      }).failing[0];
+    assert.equal(failing("open").handled, false);
+    assert.equal(failing("open").last_diagnosis, "The linter crashes");
+    assert.equal(failing("fixed").handled, true);
+  });
+
   test("failing checks become recordable items", () => {
     const client = fakeClient(prData(), {
       checks: [{ name: "lint", bucket: "fail", state: "FAILURE" }]
