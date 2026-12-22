@@ -123,7 +123,7 @@ export function zonedTime({ year, month, day, hour, minute }, timeZone) {
 
 /** Words of a usage limit message, as Claude Code writes them. */
 const LIMIT_TEXT =
-  /\b(?:usage|session|weekly|daily|5-hour|hourly)\s+limit\b|\blimit (?:reached|hit)\b|\b(?:hit|reached) your (?:[\w-]+ )?limit\b/i;
+  /\b(?:usage|session|weekly|daily|5-hour|hourly)\s+limit\b|(?<!\brate )\blimit (?:reached|hit)\b|\b(?:hit|reached) your (?:[\w-]+ )?limit\b/i;
 /** The older form: the reset time in epoch seconds after a pipe. */
 const EPOCH = /\blimit reached\s*\|\s*(\d{9,11})\b/i;
 const RESET = new RegExp(
@@ -195,8 +195,6 @@ export function parseLimitMessage(text, { at, timeZone } = {}) {
 
 /** The end of a transcript read for a limit message, in bytes. */
 const TAIL_BYTES = 256 * 1024;
-/** The longest unmarked entry read as a limit message, in characters. */
-const MESSAGE_MAX = 300;
 
 function tailOf(path) {
   let fd;
@@ -251,12 +249,11 @@ export function limitFromTranscript(path, { since, timeZone } = {}) {
     const at = Date.parse(entry.timestamp ?? "");
     if (!Number.isNaN(from) && !Number.isNaN(at) && at < from) return null;
     const text = textOf(entry);
-    // A limit message is short, or marked as an error of the API: a long
-    // answer that talks about usage limits is not one.
+    // Claude Code writes a limit message itself, as an error of the API with
+    // no real model: whatever the child says about usage limits is not one.
     const marked =
       entry.isApiErrorMessage === true ||
-      entry.message?.model === "<synthetic>" ||
-      text.length <= MESSAGE_MAX;
+      entry.message?.model === "<synthetic>";
     const limit = marked
       ? parseLimitMessage(text, {
           at: Number.isNaN(at) ? undefined : at,

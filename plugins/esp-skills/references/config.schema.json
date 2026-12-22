@@ -666,7 +666,11 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "ship": { "$ref": "#/$defs/modelChoice" }
+            "ship": { "$ref": "#/$defs/modelChoice" },
+            "last_attempt": {
+              "description": "The child that gets the last attempt of a unit, before the owner is asked. A Desktop worker never gets a model above the one of the orchestrator.",
+              "$ref": "#/$defs/modelChoice"
+            }
           }
         },
         "quiet_minutes": {

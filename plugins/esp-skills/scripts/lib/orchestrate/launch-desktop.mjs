@@ -34,6 +34,7 @@ import {
 import {
   branchOf,
   freeBranch,
+  leftWorktrees,
   loadUnit,
   modelOf,
   openPrOf,
@@ -64,7 +65,7 @@ export const SESSION_TOOLS = {
 /** The calls a session may report as refused. */
 export const REFUSABLE_CALLS = ["model", "message", "clear"];
 /** Recorded cases after which a unit keeps its worker: it resumes there. */
-const HOLD_CASES = ["paused", "usage-limit"];
+const HOLD_CASES = ["paused", "usage-limit", "pr-blocked"];
 /** Model families from the smallest to the largest. */
 const MODEL_FAMILIES = ["haiku", "sonnet", "opus"];
 const DEFAULT_ORCHESTRATOR_MODEL = "opus";
@@ -331,7 +332,13 @@ function prelude({ worker, held, branch, base, repo, dir }) {
     return [
       "## First: Your Worktree",
       "",
-      `- ${wt} already holds this unit${branch ? ` on ${quoteArg(branch)}` : ""}: stay on it, keep its commits, and reset nothing.`
+      `- ${wt} already holds this unit${branch ? ` on ${quoteArg(branch)}` : ""}: stay on it, keep its commits, and reset nothing.`,
+      // A fix that took the branch left this worktree detached on an old commit.
+      ...(branch
+        ? [
+            `- \`git -C ${wt} switch ${quoteArg(branch)}\` first: it changes nothing when the worktree is on the branch, and brings back the commits of a fix when it was detached.`
+          ]
+        : [])
     ];
   const move = branch
     ? `\`git -C ${wt} fetch origin\`, then \`git -C ${wt} switch ${quoteArg(branch)}\` when that branch exists, locally or on origin, else \`git -C ${wt} switch -c ${quoteArg(branch)} --no-track origin/${quoteArg(base)}\`.`
@@ -409,7 +416,7 @@ export function assignWorker(options, env = process.env) {
 
   const config = configOf(state.config_snapshot);
   const top = orchestratorModel(options, config);
-  const asked = modelOf(unit, config, options);
+  const asked = modelOf(unit, config, options, entry);
   const { model, narrowed } = workerModel(asked.model, top);
   const base = stringOption(options.base) ?? defaultBranchOf(repo) ?? "main";
   const branch = branchOf(unit, dir);
@@ -417,7 +424,8 @@ export function assignWorker(options, env = process.env) {
   // Another worker's worktree, or the unit's own background worktree, left
   // on the branch would make the switch fail.
   const detached = freeBranch(state, branch, worker.worktree, [
-    worktreePathOf(config, dir, unit)
+    worktreePathOf(config, dir, unit),
+    ...leftWorktrees(state, id)
   ]);
   const attempt = (entry?.attempts ?? 0) + 1;
   const others = Object.entries(state.units).filter(
@@ -437,10 +445,20 @@ export function assignWorker(options, env = process.env) {
     prelude: prelude({ worker, held, branch, base, repo, dir })
   });
   const calls = [
+    // A last attempt starts with no memory of the ones that failed.
+    ...(held && entry?.last_attempt
+      ? [
+          call(
+            "clear",
+            { session_id: worker.session_id },
+            "First: a fresh context for the last attempt. When it is refused, go on with the next calls"
+          )
+        ]
+      : []),
     call(
       "model",
       { session_id: worker.session_id, model },
-      "First: the model of the unit"
+      "The model of the unit, before the brief"
     ),
     call(
       "message",

@@ -788,6 +788,82 @@ describe("desktop worker pool", () => {
     assert.equal(git(bg, "rev-parse", "--abbrev-ref", "HEAD"), "bake/01");
   });
 
+  test("a conflict fix takes the branch from the stopped child of its unit, which finds it back", () => {
+    const fix = unitOf("f1", { kind: "fix" });
+    fix.settings.branch = "bake/01";
+    setupRun([noMerge("01"), fix]);
+    // The unit failed in a background child, whose worktree keeps bake/01.
+    const bg = begin("01").worktree.path;
+    finish("01", "failed");
+    setSessions(listed().map((s) => ({ ...s, state: "done" })));
+
+    scenario({ start: { id: "b2c3d4e5" } });
+    const fixed = begin("f1", { launcher: "background" });
+    const wt = fixed.worktree.path;
+    assert.equal(git(bg, "rev-parse", "--abbrev-ref", "HEAD"), "HEAD");
+    assert.equal(git(wt, "rev-parse", "--abbrev-ref", "HEAD"), "bake/01");
+    write(join(wt, "menu.txt"), "resolved\n");
+    git(wt, "add", ".");
+    git(wt, "commit", "--quiet", "-m", "Resolve the menu");
+    finish("f1");
+    setSessions(listed().map((s) => ({ ...s, state: "done" })));
+
+    scenario({ start: { id: "c3d4e5f6" } });
+    begin("01", { launcher: "background" });
+    assert.equal(git(bg, "rev-parse", "--abbrev-ref", "HEAD"), "bake/01");
+    assert.ok(existsSync(join(bg, "menu.txt")));
+  });
+
+  test("the idle child of a recorded unit is stopped, so a fresh one starts", () => {
+    setupRun([noMerge("01")]);
+    begin("01");
+    finish("01", "failed");
+    setSessions(listed().map((s) => ({ ...s, status: "idle" })));
+    scenario({ start: { id: "b2c3d4e5" } });
+    const out = begin("01", { launcher: "background" });
+    assert.equal(out.child.id, "b2c3d4e5");
+    assert.ok(calls().some((c) => c.argv.includes("stop")));
+  });
+
+  test("a last attempt starts with a clear context and its own model", () => {
+    setupRun([noMerge("01")]);
+    const snapshot = join(runDir, "config.snapshot.json");
+    write(snapshot, {
+      worktrees: { root: join(dir, "work trees") },
+      orchestrate: {
+        models: {
+          ship: { model: "sonnet" },
+          last_attempt: { model: "opus", effort: "xhigh" }
+        }
+      }
+    });
+    openWorker(1);
+    const first = begin("01", { "orchestrator-model": "opus" });
+    assert.deepEqual(
+      first.calls.map((c) => c.purpose),
+      ["model", "message"]
+    );
+    assert.equal(first.calls[0].input.model, "sonnet");
+    desktop(first.calls);
+    finish("01", "paused");
+    const path = join(runDir, "orchestrate.json");
+    const state = JSON.parse(readFileSync(path, "utf8"));
+    state.units["01"].last_attempt = true;
+    state.units["01"].recovery.case = "pr-blocked";
+    write(path, state);
+    assert.throws(() => launch("release", "01"), /01/);
+
+    const last = begin("01", { "orchestrator-model": "opus" });
+    assert.equal(last.worker, "W1");
+    assert.deepEqual(
+      last.calls.map((c) => c.purpose),
+      ["clear", "model", "message"]
+    );
+    assert.equal(last.calls[1].input.model, "opus");
+    const brief = readFileSync(join(runDir, "briefs", "01.md"), "utf8");
+    assert.match(brief, /switch bake\/01/);
+  });
+
   test("a worker whose session is gone is lost, and not assigned", () => {
     setupRun([noMerge("01")]);
     openWorker(1);

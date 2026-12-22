@@ -52,6 +52,7 @@ import { topoOrder } from "./graph.mjs";
 import { startedRun } from "./launch-background.mjs";
 import { workersOf } from "./launch-desktop.mjs";
 import { criticalHoldOf, openStops } from "./limits.mjs";
+import { REPEATED } from "./recover.mjs";
 import {
   newUnitEntry,
   OrchestrateError,
@@ -476,6 +477,8 @@ export function resumeSession(
         const wait = s.waits[id];
         if (
           entry?.status === "awaiting-human" &&
+          // Only the owner sends a repeated failure again (unit retry).
+          entry.recovery?.case !== REPEATED &&
           !fates.has(id) &&
           !criticalHoldOf(s, unit)
         ) {

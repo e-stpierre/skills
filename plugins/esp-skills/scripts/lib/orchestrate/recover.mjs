@@ -4,9 +4,12 @@
 // `record` reads the report of the child (reports/<unit>.json) and the
 // ship.json of its esp-ship run, and names one case of RECOVERIES. A unit that
 // says it merged is checked on GitHub first. Each case has one first response;
-// the session carries it out. Past orchestrate.max_recoveries, the case
-// becomes repeated-failure: the unit waits for the owner, or is stuck when the
-// autonomy level asks nobody.
+// the session carries it out. After orchestrate.max_recoveries, a unit gets one
+// last attempt on orchestrate.models.last_attempt, then the case becomes
+// repeated-failure: the unit waits for the owner, or is stuck when the
+// autonomy level asks nobody. The count starts again once the unit advances (a
+// milestone finished, its pull request opened). A pull request that cannot
+// merge has its own limit: esp-ship tries first, then one fresh worker.
 //
 // A unit that has to run again is pending with `resume: true`, so the
 // scheduler offers it. A unit that needs a fix or an investigation first stays
@@ -18,7 +21,9 @@ import { join, resolve } from "node:path";
 import { appendDecision, now } from "../../runs.mjs";
 import {
   configOf,
+  FINISHED,
   readJson,
+  repairable,
   runDirOf,
   stringOption,
   WAIT_STEP
@@ -57,6 +62,11 @@ export const RECOVERIES = {
   verification: { action: "investigate", counts: true },
   // CI fails on something the branch did not touch
   ci: { action: "investigate", counts: true },
+  // Failing checks, open threads or requested changes that esp-ship could not
+  // clear: a fresh worker tries, with its own limit (PR_WORKERS)
+  "pr-blocked": { action: "resume", counts: true },
+  // Checks still pending, or a base that kept moving
+  "merge-wait": { action: "resume", counts: true },
   // A criterion that cannot be met, or a choice of the owner
   decision: { action: "decide", counts: true },
   died: { action: "resume", counts: true },
@@ -70,6 +80,8 @@ export const RECOVERIES = {
 };
 export const CASES = Object.keys(RECOVERIES);
 export const REPEATED = "repeated-failure";
+/** Fresh workers sent on a blocked pull request before the owner is asked. */
+export const PR_WORKERS = 1;
 
 const NOTES = {
   resume: "Start a new child that continues the unit",
@@ -86,6 +98,9 @@ const NOTES = {
 };
 const CASE_NOTES = {
   ci: "Add an investigate unit. When the base branch is broken, add one fix unit that blocks every unit it stops",
+  "pr-blocked":
+    "Start the unit again: a fresh worker tries to clear the pull request. When the report says the base branch is broken, record it with --case ci instead",
+  "merge-wait": "Start the unit again: it waits for the checks and merges",
   quiet: "Stop the quiet child, then start a new one that continues the unit",
   [REPEATED]:
     "The unit used up its recoveries: only the owner sends it again, with unit retry --by owner"
@@ -121,7 +136,8 @@ const HALTS = {
  * from a model, so --case corrects a wrong guess.
  */
 const WORDING = [
-  ["usage-limit", /\b(?:usage|session|weekly) limit\b/i],
+  // The words of Claude Code itself: a report that talks about limits is none.
+  ["usage-limit", /\b(?:hit|reached) your (?:[\w-]+ )?limit\b/i],
   [
     "critical",
     /\bbilling\b|\bspending limit\b|\bnot logged in\b|\bexpired\b[^.]*\b(?:login|token|credentials?)\b|\b(?:login|token|credentials?)\b[^.]*\bexpired\b|\bmissing\b[^.]*\bsecrets?\b|\bsecrets?\b[^.]*\b(?:missing|not set)\b/i
@@ -200,6 +216,22 @@ function progressed(ship, shipDir) {
   ].some((at) => Date.parse(at) > since);
 }
 
+/** How far a unit is: what makes its recoveries start again when it grows. */
+function markOf(shipDir, pr) {
+  const path = join(shipDir, "state.json");
+  const milestones = existsSync(path)
+    ? Object.values(readJson(path).milestones ?? {})
+    : [];
+  return {
+    milestones: milestones.filter((m) => m.status === "done").length,
+    pr: Boolean(pr)
+  };
+}
+
+const advanced = (mark, before) =>
+  Boolean(before) &&
+  (mark.milestones > before.milestones || (mark.pr && !before.pr));
+
 const PR_REPO = /^https?:\/\/[^\s/]+\/([^\s/]+\/[^\s/]+)\/pull\/\d+\/?$/;
 
 /** The pull request of a unit on GitHub, or null when it has none. */
@@ -231,10 +263,32 @@ function viewPull({ unit, pr, branch }, env) {
   return pull;
 }
 
+/**
+ * The case of a merge that did not happen, from the conditions GitHub gave, or
+ * null when the run did not end on its merge step.
+ */
+function mergeCase(ship) {
+  const steps = ship?.steps ?? [];
+  const merge = steps.findLast((s) => s.name === "merge");
+  if (!merge || FINISHED.has(merge.status)) return null;
+  const last = Date.parse(merge.at ?? "");
+  if (steps.some((s) => Date.parse(s.at ?? "") > last)) return null;
+  if (repairable(merge).length > 0) return ["pr-blocked"];
+  const { outcome, conditions } = merge.outputs ?? {};
+  if (outcome === "conflict") return ["conflict"];
+  if (outcome === "behind" || outcome === "pending") return ["merge-wait"];
+  // An approval, a protection rule or a draft: only the owner clears it.
+  if (outcome === "protected" || conditions?.draft === "fail")
+    return ["decision", "owner-only"];
+  return null;
+}
+
 /** The case of a child that did not finish, and the importance of a decision. */
 function nameCase({ status, halt, text, ship }) {
   if (status === "paused") return ["paused"];
   if (HALTS[halt]) return HALTS[halt];
+  const blocked = mergeCase(ship);
+  if (blocked) return blocked;
   const found = WORDING.find(([, pattern]) => pattern.test(text));
   if (found) return [found[0]];
   if (!["awaiting-human", "needs-decision"].includes(status))
@@ -421,6 +475,58 @@ function tryLanding(
   return {};
 }
 
+/**
+ * Land a unit that does not run and whose pull request someone else merged,
+ * as the owner does with a blocked one. Null when it was not merged. A fix or
+ * an investigation that only this unit waited for, and never started, is
+ * dropped with it.
+ */
+function landMerged({ dir, state, graph, unit, entry }, env) {
+  if (![...MERGE_KINDS, "fix"].includes(unit.kind)) return null;
+  if (LANDED.has(entry.status) || entry.status === "waiting") return null;
+  const ship = readShip(shipDirOf(dir, unit, entry));
+  const pr = entry.pr ?? ship?.pr ?? unit.pr ?? null;
+  if (!pr || borrowedBy({ dir, state, graph, unit }).pull(pr)) return null;
+  const branch = unit.settings?.branch ?? ship?.branch ?? null;
+  const pull = viewPull({ unit, pr, branch }, env);
+  if (pull?.state !== "MERGED") return null;
+  const landed = land({ dir, graph, unit }, { pull }, env);
+  const dropped = [];
+  updateState(
+    dir,
+    (s) => {
+      for (const u of graph.units) {
+        const e = s.units[u.id];
+        if (!ADDED_KINDS.includes(u.kind) || !e || e.started_at) continue;
+        if (!["pending", "blocked"].includes(e.status)) continue;
+        const waiting = graph.units.filter((o) => o.depends_on.includes(u.id));
+        if (!waiting.some((o) => o.id === unit.id)) continue;
+        if (!waiting.every((o) => LANDED.has(s.units[o.id]?.status))) continue;
+        Object.assign(e, {
+          status: "done",
+          reason: `Not needed: ${unit.id} was merged without it`,
+          ended_at: now(env).toISOString()
+        });
+        dropped.push(u.id);
+      }
+    },
+    env
+  );
+  appendDecision(
+    dir,
+    {
+      phase: "run",
+      source: "policy",
+      risk: "low",
+      decision: `Unit ${unit.id}: landed, its pull request was merged outside the run`,
+      rationale: `${pull.url} is merged${dropped.length > 0 ? `; dropped ${dropped.join(", ")}` : ""}`,
+      refs: [unit.id, ...dropped]
+    },
+    env
+  );
+  return { ...landed, dropped };
+}
+
 /** The status of a unit after a response. */
 const STATUS_AFTER = {
   resume: "pending",
@@ -463,10 +569,15 @@ export function cmdRecord(options, env = process.env) {
     given === "usage-limit" &&
     entry.status === "pending" &&
     entry.recovery?.case === "usage-limit";
-  if (entry.status !== "running" && !again)
+  if (entry.status !== "running" && !again) {
+    const landed = given
+      ? null
+      : landMerged({ dir, state, graph, unit, entry }, env);
+    if (landed) return landed;
     throw new OrchestrateError(
-      `Unit ${id} is ${entry.status}: only a running unit is recorded`
+      `Unit ${id} is ${entry.status}: only a running unit, or one whose pull request was merged, is recorded`
     );
+  }
 
   const shipDir = shipDirOf(dir, unit, entry);
   const ship = readShip(shipDir);
@@ -496,8 +607,16 @@ export function cmdRecord(options, env = process.env) {
   const named = given ?? guess[0];
   const { counts } = RECOVERIES[named];
   const max = configOf(state.config_snapshot).orchestrate.max_recoveries;
-  const used = entry.recoveries ?? 0;
-  const repeated = counts && used >= max;
+  const mark = markOf(shipDir, pr);
+  const restarted = advanced(mark, entry.recovery_mark);
+  const used = restarted ? 0 : (entry.recoveries ?? 0);
+  const prWorkers = entry.pr_workers ?? 0;
+  const ofPr = named === "pr-blocked";
+  const repeated = ofPr
+    ? prWorkers >= PR_WORKERS
+    : counts && (max > 0 ? used > max : true);
+  // The last try before the owner is asked: a fresh child, a stronger model.
+  const last = !repeated && (ofPr || (counts && used === max));
   const name = repeated ? REPEATED : named;
   const stalled = named === "time-budget" && !progressed(ship, shipDir);
   const action = repeated
@@ -514,7 +633,7 @@ export function cmdRecord(options, env = process.env) {
   const stuck =
     repeated && actionFor({ ...autonomyOf(state), importance }) === "apply";
   const next = stuck ? "stuck" : STATUS_AFTER[action];
-  const recoveries = used + (counts && !repeated ? 1 : 0);
+  const recoveries = used + (counts && !repeated && !ofPr ? 1 : 0);
   const reason = text || `${named}, with no reason given`;
   // A pull request that was closed without a merge is not continued.
   const knownPr = pull ? (pull.state === "OPEN" ? pull.url : null) : pr;
@@ -533,6 +652,10 @@ export function cmdRecord(options, env = process.env) {
       Object.assign(target, {
         status: next,
         recoveries,
+        recovery_mark: mark,
+        pr_workers: prWorkers + (ofPr && !repeated ? 1 : 0),
+        // What does not count (a limit, a pause) keeps a last attempt going.
+        last_attempt: counts ? last : Boolean(entry.last_attempt),
         pr: knownPr,
         reason: stopped ? reason : null,
         resume: true,
@@ -549,7 +672,7 @@ export function cmdRecord(options, env = process.env) {
         phase: "run",
         source: "policy",
         risk: repeated || action === "critical-stop" ? "high" : "low",
-        decision: `Unit ${id} (${name}): ${action}`,
+        decision: `Unit ${id} (${name}): ${action}${last ? ", last attempt" : ""}`,
         rationale: reason,
         refs: [id]
       },
@@ -565,6 +688,8 @@ export function cmdRecord(options, env = process.env) {
       run_dir: shipDir,
       pr: knownPr
     };
+  if (last)
+    response.note += `. Last attempt before the owner is asked: child start gives it, or the unit you add for it, the model of orchestrate.models.last_attempt`;
   if (importance) response.importance = importance;
   if (limit) response.until = limit.until;
   if (ADDED_KINDS.includes(action))
@@ -586,6 +711,7 @@ export function cmdRecord(options, env = process.env) {
     response,
     recoveries,
     max_recoveries: max,
+    last_attempt: last,
     dependents: dependentsOf(graph, state, id)
   };
 }
@@ -705,6 +831,9 @@ function unitAdd(id, options, env) {
         );
       writeGraph(dir, next);
       s.units[id] = newUnitEntry();
+      // The work that unblocks a last attempt is part of it.
+      if (blocks.some((b) => s.units[b]?.last_attempt))
+        s.units[id].last_attempt = true;
       for (const b of blocks) {
         const entry = s.units[b];
         if (!STOPPED_STATUSES.includes(entry?.status)) continue;
@@ -746,7 +875,11 @@ function unitRetry(id, options, env) {
           throw new OrchestrateError(
             `Unit ${id} used up its recoveries: only the owner sends it again (--by owner)`
           );
-        entry.recoveries = 0;
+        Object.assign(entry, {
+          recoveries: 0,
+          pr_workers: 0,
+          last_attempt: false
+        });
       }
       sendAgain(entry);
       entry.recovery = null;

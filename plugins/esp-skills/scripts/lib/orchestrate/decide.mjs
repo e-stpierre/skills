@@ -31,12 +31,14 @@ import {
 } from "./state.mjs";
 
 export { AUTONOMY_LEVELS };
+/** A unit that used up its recoveries, its last attempt included. */
+const REPEATED_FAILURE = "repeated-failure";
 /** The important kinds, which orchestrate.ask_on chooses from. */
 export const IMPORTANT_KINDS = [
   "scope",
   "product",
   "irreversible",
-  "repeated-failure"
+  REPEATED_FAILURE
 ];
 /** Never decided on a default, at any level. */
 export const NEVER_DEFAULT = [
@@ -71,9 +73,10 @@ export function actionFor({ autonomy, askOn, importance }) {
     );
   if (NEVER_DEFAULT.includes(importance) || autonomy === "ask-all")
     return "ask-and-wait";
-  return autonomy === "ask-important" && askOn.includes(importance)
-    ? "ask-and-apply"
-    : "apply";
+  if (autonomy !== "ask-important" || !askOn.includes(importance))
+    return "apply";
+  // Its last attempt already failed: no default is left to apply.
+  return importance === REPEATED_FAILURE ? "ask-and-wait" : "ask-and-apply";
 }
 
 function riskOf(importance) {

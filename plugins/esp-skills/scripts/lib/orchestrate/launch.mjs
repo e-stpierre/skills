@@ -14,12 +14,11 @@ import { configOf, runDirOf, stringOption } from "../ship/state.mjs";
 import {
   CHILD_OPTIONS as BACKGROUND_OPTIONS,
   childState,
+  endRecordedChild,
   LAUNCHER as BACKGROUND,
   openChild,
-  sessionOf,
   startChild,
-  stopChild,
-  withCli
+  stopChild
 } from "./launch-background.mjs";
 import {
   archiveWorkers,
@@ -138,13 +137,8 @@ export function start(options, env = process.env) {
     };
   // startChild refuses a live background child; the pool must refuse it too,
   // or the unit runs twice.
-  if (entry?.child?.launcher === BACKGROUND) {
-    const live = withCli(() => sessionOf(entry.child, env));
-    if (live.state !== "gone")
-      throw new OrchestrateError(
-        `Unit ${options.unit} already has a live child (${entry.child.id}, ${live.state}): stop it first with "child stop ${options.unit}", or wait for its report`
-      );
-  }
+  if (entry?.child?.launcher === BACKGROUND)
+    endRecordedChild(entry, options.unit, env);
   const out = assignWorker(options, env);
   if (!out.fallback) return { ...out, why: choice.why };
   return {

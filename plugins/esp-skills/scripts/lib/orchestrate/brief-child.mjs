@@ -144,9 +144,16 @@ export function relevantContext(runDir, unitId) {
 }
 
 /** The esp-ship arguments of a child, without its request. */
-function shipArgs(unit, { runDir, resume, pr }) {
+function shipArgs(unit, { runDir, resume, pr, worktree }) {
   const runPath = unit.run_dir ?? unitRunDir(runDir, unit.id);
-  if (resume) return ["--resume", "--run-dir", pathArg(runPath)];
+  // The run may have started in another worktree: it goes on in this one.
+  if (resume)
+    return [
+      "--resume",
+      "--run-dir",
+      pathArg(runPath),
+      ...(worktree ? ["--project-dir", pathArg(worktree)] : [])
+    ];
   const s = unit.settings ?? {};
   const args = [
     "--run-dir",

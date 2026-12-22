@@ -256,8 +256,10 @@ describe("transcripts", () => {
     const limited = entry(
       "assistant",
       "Session limit reached \u2219 resets 3pm (UTC)",
-      "2026-12-20T10:00:00Z"
+      "2026-12-20T10:00:00Z",
+      { isApiErrorMessage: true }
     );
+    assert.ok(limitFromTranscript(transcript([limited])));
     const resumed = transcript([
       limited,
       entry("assistant", "Back at work", "2026-12-20T15:05:00Z")
@@ -268,14 +270,24 @@ describe("transcripts", () => {
       limitFromTranscript(older, { since: "2026-12-20T11:00:00Z" }),
       null
     );
-    const talk = transcript([
-      entry(
-        "assistant",
-        `The usage limit reached message is parsed here. ${"x".repeat(400)}`,
-        "2026-12-20T10:00:00Z"
-      )
+    // Whatever the child says, short or long, only Claude Code reports a limit.
+    for (const text of [
+      `The usage limit reached message is parsed here. ${"x".repeat(400)}`,
+      "Added the usage limit handling and its tests. Waiting on CI.",
+      "You've hit your limit, resets 3pm (UTC)"
+    ])
+      assert.equal(
+        limitFromTranscript(
+          transcript([entry("assistant", text, "2026-12-20T10:00:00Z")])
+        ),
+        null
+      );
+    const throttled = transcript([
+      entry("assistant", "Rate limit reached", "2026-12-20T10:00:00Z", {
+        isApiErrorMessage: true
+      })
     ]);
-    assert.equal(limitFromTranscript(talk), null);
+    assert.equal(limitFromTranscript(throttled), null);
     assert.equal(limitFromTranscript(join(dir, "none.jsonl")), null);
   });
 });

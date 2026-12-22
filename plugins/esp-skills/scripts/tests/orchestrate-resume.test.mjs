@@ -429,6 +429,21 @@ describe("resume after a restart", () => {
     assert.equal(s.units["01"].recovery.case, "usage-limit");
   });
 
+  test("a repeated failure waits for the owner, not for a resume", () => {
+    setup({
+      units: [ship("01")],
+      entries: {
+        "01": {
+          status: "awaiting-human",
+          run_dir: join(dir, "units", "01"),
+          recovery: { case: "repeated-failure", action: "decide" }
+        }
+      }
+    });
+    assert.deepEqual(resume(fakeIo().io).resumed, []);
+    assert.equal(entry("01").status, "awaiting-human");
+  });
+
   test("units awaiting a human go again, unless an open critical stop holds them", () => {
     const blocked = (extra = {}) => ({
       status: "awaiting-human",

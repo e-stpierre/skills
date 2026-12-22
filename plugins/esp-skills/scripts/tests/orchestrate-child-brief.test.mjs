@@ -145,7 +145,7 @@ describe("child briefs", () => {
     const resumed = childBrief(unit, optionsOf({ resume: true }));
     assert.match(
       resumed,
-      /esp-skills:esp-ship --resume --run-dir '[^']*bakery-M03'`/
+      /esp-skills:esp-ship --resume --run-dir '[^']*bakery-M03' --project-dir [^`]+`/
     );
     assert.match(resumed, /attempt 2, resumed/);
   });

@@ -177,7 +177,10 @@ describe("schema and defaults", () => {
       ask_on: ["scope", "product", "irreversible", "repeated-failure"],
       pool_spare: 2,
       max_recoveries: 2,
-      models: { ship: { model: "opus" } },
+      models: {
+        ship: { model: "opus" },
+        last_attempt: { model: "opus", effort: "xhigh" }
+      },
       quiet_minutes: 45,
       launcher: "auto",
       notify: ["question", "critical", "finished"],
