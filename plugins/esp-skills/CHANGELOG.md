@@ -15,6 +15,7 @@
 - New `ship.gates.fix`: a command (e.g., `npm run lint -- --fix`) that runs once before the full gates and commits what it changed, so a formatting miss no longer costs a fixer subagent
 - New builder context limit, `ship.builder.limit_tokens` (300000, Claude Code): a hook tells a builder past it to commit what passes and reply `partial`, and a fresh builder finishes the milestone in the same commit, without using an attempt
 - A conflict with the base before the pull request no longer stops `esp-ship`: `base-sync --record --result conflict` returns `fix`, one builder merges `origin/<base>`, resolves and runs the full gates (`--result merged`), and the task waits for a person only when that builder fails. `esp-merge` merges the base again, instead of rebasing, into a branch that holds such a merge
+- `esp-plan`, `esp-epic` and the epic reviewer size a milestone by its builder's context (Milestone Size in `plan-format.md`): rules and content before the wiring, a search as its own milestone with a limit and a fallback, and no reviewer score as a criterion of the builder
 
 ## 0.18.0
 
