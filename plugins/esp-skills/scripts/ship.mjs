@@ -130,7 +130,8 @@ Commands:
                        by init); a retry returns the progress lines of earlier attempts;
                        --session-id <id> returns pause before a milestone when the main session's
                        context would pass ship.session.limit_tokens
-    start <id>         Begin an attempt of a milestone; removes untracked zz-* probe files from the
+    start <id>         Begin an attempt of a milestone (a killed one starts again without using an
+                       attempt, at most 3 times: interrupted); removes untracked zz-* probe files from the
                        workspace first ({ removed_probes, untracked })
     finish <id>        End the attempt: --status done|failed|halted [--commit <sha>] [--reason <text>]
                        [--failures <json>] (the verifier's failures, returned by next on the retry)

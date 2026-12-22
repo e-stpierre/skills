@@ -329,8 +329,10 @@ export { filesOverlap };
  * - `halt`: `milestone` exhausted its retries or is halted
  * - `done`: every milestone is done
  * - `blocked`: nothing is runnable (a dependency is missing from the plan)
+ * `replies` holds the reply each in-progress builder recorded, by milestone:
+ * a `retry` of an attempt that was killed (`interrupted`) keeps its number.
  */
-export function nextStep(state, { parallel = false } = {}) {
+export function nextStep(state, { parallel = false, replies = {} } = {}) {
   const ms = state.milestones;
   const order = state.order;
   const remaining = order.filter((id) => ms[id].status !== "done");
@@ -354,7 +356,8 @@ export function nextStep(state, { parallel = false } = {}) {
   );
   if (current) {
     const m = ms[current];
-    if (m.attempts >= attemptsAllowed(state, m))
+    const free = freeRestart(m, replies[current]);
+    if (!free && m.attempts >= attemptsAllowed(state, m))
       return {
         ...base,
         action: "halt",
@@ -366,7 +369,8 @@ export function nextStep(state, { parallel = false } = {}) {
       action: "retry",
       milestone: current,
       batch: [current],
-      attempt: m.attempts + 1,
+      attempt: free ? m.attempts : m.attempts + 1,
+      ...(free ? { interrupted: true } : {}),
       amend: m.commit ?? null,
       last_failure: m.last_failure,
       failures: m.last_failures ?? [],
@@ -421,7 +425,10 @@ function parallelOf(dir, state, options) {
 export function cmdMilestoneNext(options, env = process.env) {
   const dir = runDirOf(options);
   const state = readMilestoneState(dir);
-  const step = nextStep(state, { parallel: parallelOf(dir, state, options) });
+  const step = nextStep(state, {
+    parallel: parallelOf(dir, state, options),
+    replies: buildReplies(shipJson(dir), state)
+  });
   const carried = openCarried(state);
   if (carried.length > 0) step.carried_failures = carried;
   // The main session pauses before it starts another milestone when its own
@@ -464,6 +471,31 @@ export function attemptsAllowed(state, m) {
   return 1 + state.max_retries + (m.extra_attempts ?? 0);
 }
 
+/** Killed attempts of a milestone that start again without using an attempt. */
+export const FREE_RESTARTS = 3;
+
+/**
+ * Whether the attempt of `m` was killed, so starting it again is free: it was
+ * never finished (no verifier result), and its builder reported no failure
+ * (`reply`, its `build-<id>` step, is absent or done). A session limit, a
+ * reboot or a closed terminal says nothing about the work. After
+ * FREE_RESTARTS, a killed attempt counts: the milestone itself may be the
+ * cause.
+ */
+export const freeRestart = (m, reply = null) =>
+  m.status === "in-progress" &&
+  m.attempts > 0 &&
+  (!reply || reply.status === "done") &&
+  (m.interruptions ?? 0) < FREE_RESTARTS;
+
+/** The current reply of each in-progress milestone, by ID. */
+const buildReplies = (ship, state) =>
+  Object.fromEntries(
+    Object.entries(state.milestones)
+      .filter(([, m]) => m.status === "in-progress")
+      .map(([id, m]) => [id, buildReply(ship, id, m)])
+  );
+
 /**
  * On a resume, give the milestone that blocked the build one more attempt: a
  * halted milestone, or a failed one with no attempt left, becomes `failed`
@@ -504,21 +536,24 @@ function milestoneOf(state, id) {
 }
 
 /** Throws when attempt `id` cannot start: done, halted, or out of attempts. */
-function assertStartable(state, id) {
+function assertStartable(state, id, ship) {
   const m = milestoneOf(state, id);
   if (m.status === "done" || m.status === "halted")
     throw new ShipError(`${id} is ${m.status}; it cannot start again`);
-  if (m.attempts >= attemptsAllowed(state, m))
+  if (
+    !freeRestart(m, buildReply(ship, id, m)) &&
+    m.attempts >= attemptsAllowed(state, m)
+  )
     throw new ShipError(`${id} has no attempts left (${m.attempts})`);
   return m;
 }
 
 export function cmdStart(id, options, env = process.env) {
   const dir = runDirOf(options);
-  // Check before touching the tree: a refused start deletes nothing.
-  assertStartable(readMilestoneState(dir), id);
-  // Probes (zz-*) a killed builder left behind never reach the next commit.
   const ship = shipJson(dir);
+  // Check before touching the tree: a refused start deletes nothing.
+  assertStartable(readMilestoneState(dir), id, ship);
+  // Probes (zz-*) a killed builder left behind never reach the next commit.
   const cwd =
     stringOption(options["project-dir"]) ??
     ship?.worktree ??
@@ -543,10 +578,12 @@ export function cmdStart(id, options, env = process.env) {
   const entry = updateState(
     dir,
     (state) => {
-      const m = assertStartable(state, id);
-      // An interrupted attempt (status still in-progress) counts as used.
+      const m = assertStartable(state, id, ship);
+      const free = freeRestart(m, buildReply(ship, id, m));
+      if (m.status === "in-progress")
+        m.interruptions = (m.interruptions ?? 0) + 1;
       m.status = "in-progress";
-      m.attempts += 1;
+      if (!free) m.attempts += 1;
       m.started_at = now(env).toISOString();
       m.ended_at = null;
       // A retry with no commit to amend starts from the new HEAD (for example
@@ -556,12 +593,27 @@ export function cmdStart(id, options, env = process.env) {
       return {
         milestone: id,
         attempt: m.attempts,
+        ...(free ? { interrupted: true } : {}),
         base: m.base,
         amend: m.commit
       };
     },
     env
   );
+  if (entry.interrupted)
+    appendDecision(
+      dir,
+      {
+        phase: "build",
+        source: "policy",
+        risk: "low",
+        decision: `Start attempt ${entry.attempt} of ${id} again`,
+        rationale:
+          "The attempt was killed: no verifier result and no failure from its builder, so it uses no attempt",
+        refs: [id]
+      },
+      env
+    );
   const out = { ...entry, removed_probes: probes.removed };
   // Other untracked files: an interrupted attempt's work, or the user's.
   if (probes.untracked.length > 0)
@@ -997,7 +1049,8 @@ export function cmdReuse(id, options, env = process.env) {
     throw new ShipError(`${id} is ${m.status}; nothing to build`, 2);
   const { limit, cost } = reuseSettings(configOf(state.config_snapshot));
   const next = nextStep(state, {
-    parallel: parallelOf(dir, state, options)
+    parallel: parallelOf(dir, state, options),
+    replies: buildReplies(shipJson(dir), state)
   });
   const agentId = stringOption(options["agent-id"]);
   // The transcript gives the exact context of the builder this session holds.

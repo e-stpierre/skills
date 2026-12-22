@@ -30,7 +30,7 @@ For one milestone:
 6. **Finish**: pass `--verifier-agent-id <agent-id>` to `milestone finish` when the harness returned one, so the verifier's usage is recorded. Verifier `Status: done` runs `milestone finish <id> --status done --commit <commit>`. Otherwise `milestone finish <id> --status failed --commit <commit> --reason <first blocker> --failures '<the Blockers lines as a JSON list of strings>'`: `milestone next` returns them as `failures` on the `retry`. In `all` mode, show the verifier's summary before continuing.
 7. **Carried failures**: `milestone finish` and `milestone next` return the open `carried_failures` (see Carried Failures). After a verified milestone, run the command of each one, with its output capped (`| tail -n 40`). One that passes runs `milestone carry --clear <C<n>>`.
 
-An attempt interrupted while `in-progress` comes back from `next` as a `retry` and counts as used. Its `progress` lists the progress lines the interrupted builder recorded, one per task: pass them to the retry's builder, so it resumes after the last task done instead of rediscovering the work.
+An attempt killed while `in-progress` (a session limit, a reboot, a closed terminal) comes back from `next` as a `retry` with `interrupted: true` and the same `attempt`: `milestone start` begins it again without using one of the milestone's attempts, at most three times per milestone. It counts as used when its builder had reported anything but `done`. Its `progress` lists the progress lines the interrupted builder recorded, one per task: pass them to the retry's builder, so it resumes after the last task done instead of rediscovering the work.
 
 ## Carried Failures
 

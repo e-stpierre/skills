@@ -19,6 +19,7 @@ import { gateFailureAction, scopeCheck } from "../lib/ship/inline.mjs";
 import {
   builderUsed,
   filesOverlap,
+  freeRestart,
   nextStep,
   parallelDecision,
   resolveModels,
@@ -2358,7 +2359,47 @@ describe("milestone loop", () => {
     const next = ship("milestone", "next").json();
     assert.equal(next.action, "retry");
     assert.equal(next.milestone, "M1");
-    assert.equal(next.attempt, 2);
+    assert.equal(next.attempt, 1);
+    assert.equal(next.interrupted, true);
+  });
+
+  test("a killed attempt starts again without using an attempt, three times", () => {
+    const start = () => ship("milestone", "start", "M1").json();
+    assert.equal(start().attempt, 1);
+    // Killed twice: the milestone still has all its attempts.
+    for (let i = 0; i < 2; i++) {
+      const again = start();
+      assert.equal(again.attempt, 1);
+      assert.equal(again.interrupted, true);
+    }
+    assert.equal(
+      jsonl("decisions.jsonl").filter(
+        (d) => d.decision === "Start attempt 1 of M1 again"
+      ).length,
+      2
+    );
+    const failed = ship("milestone", "finish", "M1", "--status", "failed");
+    assert.equal(failed.json().attempts_left, 2);
+    // A failed attempt is not a killed one.
+    assert.equal(start().attempt, 2);
+    assert.equal(start().attempt, 2);
+    // Past three kills, the milestone may be the cause: each one counts.
+    assert.equal(ship("milestone", "next").json().attempt, 3);
+    assert.equal(start().attempt, 3);
+    assert.equal(ship("milestone", "next").json().action, "halt");
+    assert.equal(ship("milestone", "start", "M1").code, 1);
+  });
+
+  test("a killed last attempt is retried instead of halting", () => {
+    for (let i = 0; i < 2; i++) {
+      ship("milestone", "start", "M1");
+      ship("milestone", "finish", "M1", "--status", "failed");
+    }
+    assert.equal(ship("milestone", "start", "M1").json().attempt, 3);
+    const next = ship("milestone", "next").json();
+    assert.equal(next.action, "retry");
+    assert.equal(next.attempt, 3);
+    assert.equal(ship("milestone", "start", "M1").json().attempt, 3);
   });
 
   test("a halted milestone stops the loop", () => {
@@ -3296,6 +3337,16 @@ describe("budgets, progress, carried failures and probes", () => {
       "--reason",
       "T1 fails"
     );
+    // The attempt of a builder that reported a failure is used, even when the
+    // session stopped before it finished the milestone.
+    const reported = {
+      milestones: { M1: { status: "in-progress", attempts: 1 } }
+    };
+    assert.equal(
+      freeRestart(reported.milestones.M1, { status: "failed" }),
+      false
+    );
+    assert.equal(freeRestart(reported.milestones.M1, { status: "done" }), true);
     // The reply of the first builder does not stand for the second one.
     const later = { ESP_RUNS_NOW: "2026-11-08T12:10:00.000Z" };
     shipEnv(later, "milestone", "start", "M1", "--base", SHA1);
