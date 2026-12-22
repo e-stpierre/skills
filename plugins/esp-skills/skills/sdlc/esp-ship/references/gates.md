@@ -10,7 +10,9 @@ Resolve them once per run:
 node "../../../../scripts/ship.mjs" milestone gates --run-dir <run-dir> --project-dir <repo-root>
 ```
 
-It prints `{ gates, sources, scope, commands, fallback, reason }`. Each gate comes from `ship.gates.<name>` (`source: config`). Without a configured command, it comes from the project files (`source: detected`): the `package.json` scripts with the package manager of the lockfile, `pyproject.toml`, `Cargo.toml`, `go.mod` or a `Makefile`. With neither, the gate has no command (`source: none`) and is skipped. With `--run-dir`, it reads the frozen config and the plan of the run. `scripts/gates.mjs resolve` takes the same options and prints the same result; the phase skills (esp-fix-review, esp-merge) use it, since they also run outside esp-ship.
+It prints `{ gates, sources, fix, scope, commands, fallback, reason }`. Each gate comes from `ship.gates.<name>` (`source: config`). Without a configured command, it comes from the project files (`source: detected`): the `package.json` scripts with the package manager of the lockfile, `pyproject.toml`, `Cargo.toml`, `go.mod` or a `Makefile`. With neither, the gate has no command (`source: none`) and is skipped. With `--run-dir`, it reads the frozen config and the plan of the run. `scripts/gates.mjs resolve` takes the same options and prints the same result; the phase skills (esp-fix-review, esp-merge) use it, since they also run outside esp-ship.
+
+`fix` is `ship.gates.fix`, or `null`: a command that rewrites what a formatter or a linter can fix (for example `npm run format && npm run lint -- --fix`). It is never detected. It runs right before the full gates, so a formatting miss costs one command instead of a fixer subagent. It is not a gate: its exit code decides nothing, the gates do.
 
 ## Scoped Checks
 
@@ -23,11 +25,12 @@ It prints `{ gates, sources, scope, commands, fallback, reason }`. Each gate com
 
 ## Final Gates
 
-The `final-gates` phase of the orchestrated track runs after `build` and before `review`, so the internal review and the push only see code that passes every gate. `ship.mjs next` returns `phase: final-gates` with `commands` (the full gates), `runs` and `fix_rounds`. This session runs it, in the main tree (`cwd`):
+The `final-gates` phase of the orchestrated track runs after `build` and before `review`, so the internal review and the push only see code that passes every gate. `ship.mjs next` returns `phase: final-gates` with `commands` (the full gates), `autofix`, `runs` and `fix_rounds`. This session runs it, in the main tree (`cwd`):
 
 1. `phase final-gates --status started`.
-2. Run every command of `commands`.
-3. Record the run with `ship.mjs final-gates --result pass|fail --gates '{"test":"pass","lint":"fail"}' [--reason "<gate>: <first error>"]` and act on `action`:
+2. When `autofix` is set (`ship.gates.fix`, not yet run since the last gate run), run `autofix.command`, whatever its exit code. When it changed tracked files (`git status --porcelain --untracked-files=no`), stage them with `git add -u` and commit them with the title `autofix.commit_title`. Then record it with `ship.mjs final-gates --fixed [--commit <sha>]`, so a resumed run does not repeat it.
+3. Run every command of `commands`.
+4. Record the run with `ship.mjs final-gates --result pass|fail --gates '{"test":"pass","lint":"fail"}' [--reason "<gate>: <first error>"]` and act on `action`:
    - **`continue`**: every gate passes. The phase is done; go on with `ship.mjs next`
    - **`fix`**: delegate to one builder subagent with a fresh context window, briefed with [esp-builder.md](../../../../agents/esp-builder.md) as the `fixer` role (`role`, `model` and `effort` from the output; without subagents, follow it in this session), with the plugin root (`<plugin-root>`, see Phase Subagents in SKILL.md), the failing gates and their output, step `final-gates-fix-<round>`, and the commit title `commit_title` from the output, per `commit.style` (`plain`: `Fix gate failures: <what changed>`, `conventional`: `fix(gates): <what changed>`). Then run `ship.mjs next`: it returns `final-gates` again, so the full gates run once more
      - In Claude Code, the fixer is the `esp-skills:esp-builder` agent type
@@ -36,7 +39,7 @@ The `final-gates` phase of the orchestrated track runs after `build` and before 
 
 ## Who Runs What
 
-- **Inline track**: this session runs the checks that cover the change while it implements, then the full gates once before the one commit (see inline.md)
+- **Inline track**: this session runs the checks that cover the change while it implements, then `fix` when it is set and the full gates once, before the one commit (see inline.md)
 - **Builders and verifiers**: the scoped checks of their milestone, never the full suite unless their gate commands are the full gates (see milestones.md)
 - **After a parallel batch**: the combined checks of the integrated milestones (`milestone gates --files <a,b>`) run once in the main tree, then the full gates in `final-gates` (see milestones.md)
 - **Review fixes** (internal and pull request rounds): the fixer runs the scoped checks of the files it touches (`gates.mjs resolve --run-dir <run-dir> --files <a,b>`, the same as `milestone gates --files`) while it fixes, then the full gates once before its commit (internal rounds, which come after `final-gates`) or before its push (pull request rounds)

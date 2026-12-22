@@ -91,7 +91,8 @@ Commands:
                        outputs }; an outcome key is unwrapped). Recording a step again replaces it
   final-gates          Record one run of the full gates in the main tree (--result pass|fail
                        [--gates <json>] [--reason <text>]): continue, fix (one fixer round),
-                       halt (gates-exhausted) or continue-failing
+                       halt (gates-exhausted) or continue-failing. --fixed [--commit <sha>]:
+                       record that the automatic fix (ship.gates.fix) ran before the gates
   review-gate          After the build, review_mode auto: decide the internal review from the
                        diff (files, lines), the milestone complexities, max_risk and
                        ship.review.always_paths; a skip marks the review phase skipped. Logs
@@ -209,6 +210,7 @@ const BOOLEAN_FLAGS = new Set([
   "record",
   "parallel",
   "new-branch",
+  "fixed",
   "help"
 ]);
 

@@ -14,7 +14,7 @@ import {
   now
 } from "../../runs.mjs";
 import { recordSessionUsage } from "./budget.mjs";
-import { finalGatesState, gatesFor } from "./gates.mjs";
+import { finalGatesAutofix, finalGatesState, gatesFor } from "./gates.mjs";
 import { grantRetry, readMilestoneState } from "./milestones.mjs";
 import {
   modeOf,
@@ -825,7 +825,7 @@ export function dispatch(dir, state, at, config) {
   }
   if (phase === "final-gates") {
     const fg = finalGatesState(state);
-    const { gates, sources, commands } = gatesFor({
+    const { gates, sources, commands, fix } = gatesFor({
       projectDir: cwd,
       snapshot: state.config_snapshot,
       scope: "full"
@@ -834,6 +834,7 @@ export function dispatch(dir, state, at, config) {
       gates,
       sources,
       commands,
+      autofix: finalGatesAutofix(fg, fix, config),
       runs: fg.runs,
       fix_rounds: fg.fix_rounds,
       max_fix_rounds: fg.max_fix_rounds

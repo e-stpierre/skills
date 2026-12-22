@@ -12,6 +12,7 @@
 - `esp-fix-review` offers a failing check left `open` again, with its last diagnosis
 - Builder and retro measurements: a subagent's time counts from its first model call (it could start an hour early), `esp-retro` flags only the subagents that were really cut (one that delivered its report is finished, one handed new work that never reported again is cut), and `milestone agent` refuses a builder that has not returned, whose usage would be the one of its first calls
 - A killed milestone attempt (a session limit, a reboot) no longer uses one of the milestone's attempts: `milestone start` begins it again for free, at most three times. Two kills could halt a run whose work was fine
+- New `ship.gates.fix`: a command (e.g., `npm run lint -- --fix`) that runs once before the full gates and commits what it changed, so a formatting miss no longer costs a fixer subagent
 
 ## 0.18.0
 

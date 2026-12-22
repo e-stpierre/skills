@@ -520,7 +520,7 @@
           "enum": ["milestone", "full"]
         },
         "gates": {
-          "description": "Gate commands (null auto-detects the command from the project), and the gates that always run in scoped validation (always).",
+          "description": "Gate commands (null auto-detects the command from the project), the gates that always run in scoped validation (always), and the command that fixes formatting and lint before the full gates (fix).",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -528,6 +528,11 @@
             "lint": { "$ref": "#/$defs/gateCommand" },
             "typecheck": { "$ref": "#/$defs/gateCommand" },
             "build": { "$ref": "#/$defs/gateCommand" },
+            "fix": {
+              "description": "Command that rewrites the files a formatter or a linter can fix (for example `npm run lint -- --fix`), run once before the full gates; null runs none. Never auto-detected.",
+              "type": ["string", "null"],
+              "minLength": 1
+            },
             "always": {
               "type": "array",
               "items": { "enum": ["test", "lint", "typecheck", "build"] },

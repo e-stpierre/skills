@@ -135,6 +135,7 @@
       "lint": null,
       "typecheck": null,
       "build": null,
+      "fix": null,
       "always": []
     },
     "reuse": {
