@@ -350,7 +350,8 @@ export function gatesForOptions(options) {
 // final-gates phase
 // ---------------------------------------------------------------------------
 
-function fixerModel(config) {
+/** The `fixer` role with its configured model and effort. */
+export function fixerModel(config) {
   const entry = config.defaults?.models?.fixer;
   if (!entry?.model) return { role: "fixer", model: "inherit" };
   return entry.effort

@@ -213,20 +213,92 @@ describe("base-sync --record", () => {
     assert.equal(state().stop ?? null, null);
   });
 
-  test("conflict stops awaiting-human", () => {
+  const conflict = (reason = "docs/guide.md, b.txt") =>
+    baseSync("--record", "--result", "conflict", "--reason", reason);
+
+  /** The task and origin/main change the same lines of two files. */
+  function startConflict() {
     startTask();
-    const out = baseSync(
-      "--record",
-      "--result",
-      "conflict",
-      "--reason",
-      "b.txt conflicts"
+    if (!existsSync(other)) gitIn(tmp, "clone", "-q", origin, other);
+    for (const [cwd, text] of [
+      [repo, "task\n"],
+      [other, "upstream\n"]
+    ]) {
+      commitIn(cwd, "guide.md", text, "document it");
+      commitIn(cwd, "b.txt", text, "change it");
+    }
+    gitIn(other, "push", "-q", "origin", "main");
+    assert.equal(baseSync().action, "rebase");
+  }
+
+  test("a conflict goes to one builder that merges the base", () => {
+    startConflict();
+    const out = conflict();
+    assert.equal(out.action, "fix");
+    assert.equal(out.role, "fixer");
+    assert.ok(out.model);
+    assert.equal(out.step, "base-conflict-fix");
+    assert.equal(out.merge, "origin/main");
+    assert.equal(out.commit_title, "Merge origin/main");
+    assert.equal(state().stop ?? null, null);
+    assert.ok(
+      jsonl("decisions.jsonl").some(
+        (d) => d.decision === "Merge origin/main to resolve a base conflict"
+      )
     );
+    // Interrupted before the merge: the builder starts again.
+    const resumed = baseSync();
+    assert.equal(resumed.action, "fix");
+    assert.equal(resumed.reason, "docs/guide.md, b.txt");
+    // A merge that did not happen, or is not committed, is not recorded.
+    assert.equal(ship("base-sync", "--record", "--result", "merged").code, 1);
+    spawnSync(
+      "git",
+      [
+        "-c",
+        "user.email=t@example.com",
+        "-c",
+        "user.name=T",
+        "merge",
+        "origin/main"
+      ],
+      { cwd: repo }
+    );
+    assert.equal(ship("base-sync", "--record", "--result", "merged").code, 1);
+    for (const f of ["guide.md", "b.txt"])
+      writeFileSync(join(repo, f), "task and upstream\n");
+    git("add", ".");
+    git("commit", "-qm", out.commit_title);
+    // Interrupted after the merge, before its record: run the gates again.
+    assert.equal(baseSync().action, "gates");
+    const merged = baseSync("--record", "--result", "merged");
+    assert.equal(merged.action, "recorded");
+    assert.equal(merged.base_sha, git("rev-parse", "origin/main"));
+    assert.equal(state().base_sha, merged.base_sha);
+    assert.equal(baseSync().action, "push");
+  });
+
+  test("a conflict its builder cannot resolve stops awaiting-human", () => {
+    startConflict();
+    conflict();
+    const out = conflict("b.txt: both sides rename the option");
     assert.equal(out.action, "stop");
     const s = state();
     assert.equal(s.stop.status, "awaiting-human");
-    assert.match(s.stop.reason, /b\.txt conflicts/);
-    assert.equal(s.base_sync.last.result, "conflict");
+    // The orchestrator recognizes the case from this wording.
+    assert.match(s.stop.reason, /^base sync: rebase conflict: b\.txt/);
+    // A resume gets one more try.
+    assert.equal(ship("init", "--resume").code, 0);
+    assert.equal(baseSync().action, "rebase");
+    assert.equal(conflict().action, "fix");
+  });
+
+  test("gates recorded after an unreported merge move base_sha", () => {
+    startConflict();
+    conflict();
+    git("merge", "-q", "-s", "ours", "-m", "Merge origin/main", "origin/main");
+    baseSync("--record", "--result", "pass");
+    assert.equal(state().base_sha, git("rev-parse", "origin/main"));
   });
 
   test("fail halts with gates-exhausted", () => {
@@ -287,7 +359,7 @@ describe("base-sync --record", () => {
   test("usage errors exit 2", () => {
     startTask();
     assert.equal(ship("base-sync", "--record").code, 2);
-    assert.equal(ship("base-sync", "--record", "--result", "merged").code, 2);
+    assert.equal(ship("base-sync", "--record", "--result", "mergd").code, 2);
     assert.equal(ship("base-sync", "--record", "--result", "conflict").code, 2);
     assert.equal(ship("base-sync", "--record", "--result", "fail").code, 2);
   });

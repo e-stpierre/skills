@@ -8,13 +8,22 @@ The phases both tracks share once the work is committed: `pr`, `fix-review` and 
 
 Before the pull request opens, the branch is rebased onto `origin/<base>` when the base moved since the branch started (another pull request merged meanwhile), so the pull request and its checks see the code that will land. It runs in this session, at the start of the `pr` phase, in `cwd` from `next`:
 
-1. Run `ship.mjs base-sync --run-dir <run-dir>`. It fetches `origin/<base>` in the workspace (the task worktree, else the project directory) and prints `{ action, base, onto, behind, branch_base }`: `onto` is the `origin/<base>` commit, `behind` the commits the branch lacks. With `action: none` (an up-to-date branch, or an adopted pull request, with a `reason`), go to Pull Request. A resumed `pr` phase whose base sync stopped midway gets `action: gates` (rebase recorded and gates not yet run, or post-rebase gates that failed): go to step 4; or `action: push` (gates passed): go to step 5.
-2. With `action: rebase`, run `git rebase origin/<base>`. On a conflict, run `git rebase --abort` (never resolve it here), then `ship.mjs base-sync --record --result conflict --reason "<conflicting files>"`: it stops the task `awaiting-human`, with the branch as it was before the rebase.
+1. Run `ship.mjs base-sync --run-dir <run-dir>`. It fetches `origin/<base>` in the workspace (the task worktree, else the project directory) and prints `{ action, base, onto, behind, branch_base }`: `onto` is the `origin/<base>` commit, `behind` the commits the branch lacks. With `action: none` (an up-to-date branch, or an adopted pull request, with a `reason`), go to Pull Request. A resumed `pr` phase whose base sync stopped midway gets `action: gates` (rebase recorded and gates not yet run, or post-rebase gates that failed): go to step 4; or `action: push` (gates passed): go to step 5. A base conflict whose builder was interrupted gets `action: fix`: go to Base Conflict.
+2. With `action: rebase`, run `git rebase origin/<base>`. On a conflict, run `git rebase --abort` (never resolve it here), then `ship.mjs base-sync --record --result conflict --reason "<conflicting files>"`, and act on `action`: `fix` goes to Base Conflict, `stop` ends the task.
 3. After a clean rebase, record it: `ship.mjs base-sync --record --result rebased`. It moves `base_sha` to the new merge-base, so `scope`, the review gate and the outcome count only the task's own changes.
 4. Run the full gates in `cwd` (the `commands` of `ship.mjs milestone gates --scope full --run-dir <run-dir> --project-dir <cwd>`, see gates.md), then record them: `--record --result pass`, or `--record --result fail --reason "<gate>: <first error>"`. A failure halts the task with `gates-exhausted` (a `failed` stop when `gates-exhausted` is not in `ship.halt_on`): read `action` (`recorded`, `stop` or `halt`) and end the task on `stop` or `halt`.
 5. After the gates pass, when the branch is already on `origin` (`git ls-remote --exit-code --heads origin <branch>` exits 0), run `git push --force-with-lease origin HEAD:<branch>` in `cwd`, so the Pull Request step finds the branch up to date and its plain push succeeds.
 
 A branch not yet on `origin` needs no force-push: the Pull Request step pushes it. A branch already there (reused by `workspace`, named by `--branch`, or pushed by a resumed run) is force-pushed by step 5, with `--force-with-lease` and the task branch only.
+
+### Base Conflict
+
+Other work often lands while a task runs, and a conflict with it rarely needs a person. `action: fix` starts one builder on it (`role`, `model`, `effort`, `step`, `merge`, `commit_title` and `reason` in the output):
+
+1. Delegate to one builder subagent with a fresh context window, briefed with [esp-builder.md](../../../../agents/esp-builder.md) as the `fixer` role (without subagents, follow it in this session), with the plugin root (`<plugin-root>`, see Phase Subagents in SKILL.md), the run dir, the plan path or the request, `step`, `cwd`, and this work item: merge `merge` into the branch with `git merge`, resolve every conflict so that both changes keep working (read the commits of the base that touched these files), run the full gates, and commit the merge with the title `commit_title`. A merge already in progress in the tree is its own to finish.
+   - In Claude Code, it is the `esp-skills:esp-builder` agent type
+2. On `Status: done`, record it: `ship.mjs base-sync --record --result merged`. It checks that the branch contains the base and moves `base_sha`. The full gates of the builder count as the gate run, so go to step 5 of Base Sync.
+3. On any other status, run `git merge --abort` when a merge is in progress, then record `--result conflict --reason "<conflicting files>: <why the builder stopped>"`: it stops the task `awaiting-human`, and the conflict is the question. A resumed run tries again from step 1 of Base Sync.
 
 ## Pull Request
 

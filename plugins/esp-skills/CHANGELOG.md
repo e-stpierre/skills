@@ -14,6 +14,7 @@
 - A killed milestone attempt (a session limit, a reboot) no longer uses one of the milestone's attempts: `milestone start` begins it again for free, at most three times. Two kills could halt a run whose work was fine
 - New `ship.gates.fix`: a command (e.g., `npm run lint -- --fix`) that runs once before the full gates and commits what it changed, so a formatting miss no longer costs a fixer subagent
 - New builder context limit, `ship.builder.limit_tokens` (300000, Claude Code): a hook tells a builder past it to commit what passes and reply `partial`, and a fresh builder finishes the milestone in the same commit, without using an attempt
+- A conflict with the base before the pull request no longer stops `esp-ship`: `base-sync --record --result conflict` returns `fix`, one builder merges `origin/<base>`, resolves and runs the full gates (`--result merged`), and the task waits for a person only when that builder fails. `esp-merge` merges the base again, instead of rebasing, into a branch that holds such a merge
 
 ## 0.18.0
 

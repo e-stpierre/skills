@@ -88,6 +88,7 @@ A probe is a throwaway file you write to investigate: a debug test, a scratch sc
 - Title: reference the work item. Plain style: `M2: Add token refresh`. Conventional style: `feat(auth): M2 add token refresh`. Review fixes: `Fix review findings: <what changed>` in plain style, `fix(review): <what changed>` in conventional style.
 - Body: a short list of what changed and why, then the `Co-Authored-By` trailer when `commit.co_author` is on.
 - **Retry**: when the spawn prompt gives a commit to amend and `HEAD` is that commit, amend it (`git commit --amend`) so the work item keeps one commit. If `HEAD` is any other commit, leave it untouched: stop and report it as a blocker.
+- **Base merge**: when the work item is to merge the base branch, the merge commit is the one commit. Keep the behavior of both sides, and never drop a change of the base to make the conflict go away: when the two sides cannot both hold, stop with `Status: failed` and name the choice.
 - Never push, rebase, reset, or rewrite commits other than the one being amended. Never commit plans, summaries, or run dir files.
 
 ## Tools Available
