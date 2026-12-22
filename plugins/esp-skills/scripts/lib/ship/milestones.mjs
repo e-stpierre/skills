@@ -48,6 +48,7 @@ export const STATE_FORMAT = 1;
 export const MILESTONE_STATUSES = [
   "pending",
   "in-progress",
+  "partial",
   "failed",
   "done",
   "halted"
@@ -330,7 +331,8 @@ export { filesOverlap };
  * - `done`: every milestone is done
  * - `blocked`: nothing is runnable (a dependency is missing from the plan)
  * `replies` holds the reply each in-progress builder recorded, by milestone:
- * a `retry` of an attempt that was killed (`interrupted`) keeps its number.
+ * a `retry` of an attempt that was killed (`interrupted`) or that its builder
+ * handed over at its context limit (`partial`) keeps its number.
  */
 export function nextStep(state, { parallel = false, replies = {} } = {}) {
   const ms = state.milestones;
@@ -352,11 +354,11 @@ export function nextStep(state, { parallel = false, replies = {} } = {}) {
     return { ...base, action: "done", milestone: null, batch: [] };
 
   const current = order.find((id) =>
-    ["in-progress", "failed"].includes(ms[id].status)
+    ["in-progress", "partial", "failed"].includes(ms[id].status)
   );
   if (current) {
     const m = ms[current];
-    const free = freeRestart(m, replies[current]);
+    const free = freeStart(m, replies[current]);
     if (!free && m.attempts >= attemptsAllowed(state, m))
       return {
         ...base,
@@ -370,7 +372,7 @@ export function nextStep(state, { parallel = false, replies = {} } = {}) {
       milestone: current,
       batch: [current],
       attempt: free ? m.attempts : m.attempts + 1,
-      ...(free ? { interrupted: true } : {}),
+      ...(free ? { [free]: true } : {}),
       amend: m.commit ?? null,
       last_failure: m.last_failure,
       failures: m.last_failures ?? [],
@@ -485,8 +487,23 @@ export const FREE_RESTARTS = 3;
 export const freeRestart = (m, reply = null) =>
   m.status === "in-progress" &&
   m.attempts > 0 &&
-  (!reply || reply.status === "done") &&
+  (!reply || ["done", "partial"].includes(reply.status)) &&
   (m.interruptions ?? 0) < FREE_RESTARTS;
+
+/** Hand-overs of a milestone that continue it without using an attempt. */
+export const FREE_HANDOFFS = 5;
+
+/**
+ * Why starting `m` uses no attempt: `interrupted` (see freeRestart),
+ * `partial` (its builder reached its context limit and handed it over, at most
+ * FREE_HANDOFFS times: past them, the milestone does not converge), or null.
+ */
+const freeStart = (m, reply) =>
+  freeRestart(m, reply)
+    ? "interrupted"
+    : m.status === "partial" && (m.handoffs ?? 0) < FREE_HANDOFFS
+      ? "partial"
+      : null;
 
 /** The current reply of each in-progress milestone, by ID. */
 const buildReplies = (ship, state) =>
@@ -541,7 +558,7 @@ function assertStartable(state, id, ship) {
   if (m.status === "done" || m.status === "halted")
     throw new ShipError(`${id} is ${m.status}; it cannot start again`);
   if (
-    !freeRestart(m, buildReply(ship, id, m)) &&
+    !freeStart(m, buildReply(ship, id, m)) &&
     m.attempts >= attemptsAllowed(state, m)
   )
     throw new ShipError(`${id} has no attempts left (${m.attempts})`);
@@ -579,9 +596,14 @@ export function cmdStart(id, options, env = process.env) {
     dir,
     (state) => {
       const m = assertStartable(state, id, ship);
-      const free = freeRestart(m, buildReply(ship, id, m));
+      const free = freeStart(m, buildReply(ship, id, m));
       if (m.status === "in-progress")
         m.interruptions = (m.interruptions ?? 0) + 1;
+      // The next builder of a handed over milestone is always a fresh one.
+      if (m.status === "partial") {
+        m.handoffs = (m.handoffs ?? 0) + 1;
+        m.handed_over = true;
+      } else if (m.status !== "in-progress") delete m.handed_over;
       m.status = "in-progress";
       if (!free) m.attempts += 1;
       m.started_at = now(env).toISOString();
@@ -593,7 +615,7 @@ export function cmdStart(id, options, env = process.env) {
       return {
         milestone: id,
         attempt: m.attempts,
-        ...(free ? { interrupted: true } : {}),
+        ...(free ? { [free]: true } : {}),
         base: m.base,
         amend: m.commit
       };
@@ -643,8 +665,8 @@ function failuresOption(raw) {
 export function cmdFinish(id, options, env = process.env) {
   const dir = runDirOf(options);
   const status = options.status;
-  if (!["done", "failed", "halted"].includes(status))
-    throw new ShipError("--status must be done, failed or halted", 2);
+  if (!["done", "partial", "failed", "halted"].includes(status))
+    throw new ShipError("--status must be done, partial, failed or halted", 2);
   const commit =
     options.commit && options.commit !== true ? String(options.commit) : null;
   if (commit && !SHA.test(commit))
@@ -1020,6 +1042,8 @@ export function reuseDecision({
     if (dep) relevance = `${id} depends on ${dep}`;
     else if (shared) relevance = `${id} shares files with ${shared}`;
   }
+  if (last === id && m.handed_over)
+    return fresh(`the last builder of ${id} reached its context limit`);
   if (!relevance)
     return fresh(
       `${id} neither depends on nor shares files with ${ran.join(", ")}`

@@ -2390,6 +2390,50 @@ describe("milestone loop", () => {
     assert.equal(ship("milestone", "start", "M1").code, 1);
   });
 
+  test("a builder at its context limit hands over without using an attempt", () => {
+    ship("milestone", "start", "M1", "--base", SHA1);
+    ship("milestone", "progress", "M1", "--text", "T1 done; next T2");
+    const partial = ship(
+      "milestone",
+      "finish",
+      "M1",
+      "--status",
+      "partial",
+      "--commit",
+      SHA2,
+      "--reason",
+      "T2 is left"
+    ).json();
+    assert.equal(partial.status, "partial");
+    const next = ship("milestone", "next").json();
+    assert.equal(next.action, "retry");
+    assert.equal(next.milestone, "M1");
+    assert.equal(next.attempt, 1);
+    assert.equal(next.partial, true);
+    assert.equal(next.amend, SHA2);
+    assert.equal(next.progress.length, 1);
+    // The second builder amends the commit and finishes the milestone.
+    const second = ship("milestone", "start", "M1", "--base", SHA2).json();
+    assert.deepEqual(
+      [second.attempt, second.base, second.amend, second.partial],
+      [1, SHA1, SHA2, true]
+    );
+    ship("milestone", "finish", "M1", "--status", "done", "--commit", SHA3);
+    const m = milestones().milestones.M1;
+    assert.deepEqual([m.status, m.attempts, m.commit], ["done", 1, SHA3]);
+  });
+
+  test("hand-overs past the limit count as attempts", () => {
+    const handOver = () => {
+      const out = ship("milestone", "start", "M1").json();
+      ship("milestone", "finish", "M1", "--status", "partial");
+      return out.attempt;
+    };
+    const attempts = Array.from({ length: 8 }, handOver);
+    assert.deepEqual(attempts, [1, 1, 1, 1, 1, 1, 2, 3]);
+    assert.equal(ship("milestone", "next").json().action, "halt");
+  });
+
   test("a killed last attempt is retried instead of halting", () => {
     for (let i = 0; i < 2; i++) {
       ship("milestone", "start", "M1");
@@ -2923,6 +2967,12 @@ ${call(3, 225000)}
     assert.equal(again.continued, true);
     assert.equal(again.used, 80000);
     assert.equal(milestones().milestones.M1.builder.attempt, 2);
+    // A builder that handed over at its context limit is never continued.
+    ship("milestone", "finish", "M1", "--status", "partial");
+    ship("milestone", "start", "M1");
+    const handedOver = reuse("M1", "--agent-id", "a1");
+    assert.equal(handedOver.decision, "fresh");
+    assert.match(handedOver.reason, /reached its context limit/);
   });
 
   test("parallel batches, --milestone mode, resume and a lost ID start fresh", () => {

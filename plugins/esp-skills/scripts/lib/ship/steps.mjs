@@ -18,6 +18,7 @@ import {
 export const STEP_STATUSES = [
   "done",
   "merged",
+  "partial",
   "halted",
   "awaiting-human",
   "failed"

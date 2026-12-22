@@ -1,0 +1,18 @@
+{
+  "description": "Tells an esp-builder that reached its context limit (ship.builder.limit_tokens) to hand its milestone over",
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Bash|PowerShell|Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/builder-context.mjs"],
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

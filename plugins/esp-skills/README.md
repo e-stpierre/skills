@@ -205,6 +205,12 @@ Saved Workflow scripts in `workflows/`, run with the Workflow tool and listed as
 | ------------------------------ | ------------------------------------------------------------------ |
 | `/esp-skills:esp-create-skill` | **Beta** - Create a new Claude Code skill following best practices |
 
+## Hooks
+
+| Hook                                | Event         | Purpose                                                                                                                                          |
+| ----------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [builder-context](hooks/hooks.json) | `PostToolUse` | Tells an `esp-builder` past `ship.builder.limit_tokens` to hand its milestone over. Silent for every other agent, and it never fails a tool call |
+
 ## Configuration
 
 Configuration is optional. Every skill works with the built-in defaults, and `/esp-skills:esp-config` creates and edits config files. Skills resolve their settings through `scripts/config.mjs`, which merges these layers (later wins):
@@ -301,6 +307,7 @@ Keys read by the current skills:
 | `ship.commit_per_milestone`                  | `true`                                                     | `esp-ship`                                | `false` squashes milestone commits at the end                                                                                                            |
 | `ship.gates`                                 | all `null` (auto-detect), `always: []`                     | `esp-ship`, `esp-merge`, `esp-fix-review` | Gate commands: `test`, `lint`, `typecheck`, `build`; `always` runs in every scope; `fix` (e.g., `npm run lint -- --fix`) runs once before the full gates |
 | `ship.gates_scope`                           | `milestone`                                                | `esp-ship`                                | Builders and verifiers run the milestone's validation commands (`full`: all gates)                                                                       |
+| `ship.builder.limit_tokens`                  | `300000`                                                   | `esp-ship`                                | Context limit of a builder: past it, it commits and a fresh one continues the milestone (`null`: none; Claude Code)                                      |
 | `ship.reuse.limit_tokens`                    | `300000`                                                   | `esp-ship`                                | Context budget of a builder continued with the next milestone                                                                                            |
 | `ship.reuse.cost`                            | `trivial: 50000, low: 90000, medium: 170000, high: 250000` | `esp-ship`                                | Context a milestone adds to a builder, per complexity; raised to the run's measured median when higher                                                   |
 | `ship.session.limit_tokens`                  | `350000`                                                   | `esp-ship`                                | Main session context budget: past it, the run pauses and a fresh session resumes it (Claude Code)                                                        |
@@ -454,6 +461,7 @@ node scripts/ship.mjs milestone reuse M3 --agent-id <id> --run-dir ~/.esp-skills
 - **Parallel batches**: `plan.mjs batches` groups milestones whose dependencies are done and whose files do not overlap; with `ship.parallel: auto`, a batch of two or more is built in worktrees at once (up to `ship.max_parallel`), and the verified commits are cherry-picked in plan order
 - **Scoped gates**: builders and verifiers run the milestone's validation commands plus `ship.gates.always`; the full gates run once after the build, with one fixer round before the task halts
 - **Builder reuse**: a builder whose milestone the next one depends on, or shares files with, continues with it while the same model and effort apply and its context plus the milestone's cost stays within `ship.reuse.limit_tokens`. The context is measured from the builder's Claude Code transcript, and the cost is `ship.reuse.cost.<complexity>`, raised to the median growth the run measured. Verifiers are always fresh
+- **Builder context limit**: in Claude Code, a hook measures a builder's context after each tool call; past `ship.builder.limit_tokens`, the builder commits what passes and replies `partial`, and a fresh builder amends that commit and finishes the milestone, without using a retry
 - **Session budget**: in Claude Code, the main session measures its own context before each phase and milestone; past `ship.session.limit_tokens` the run stops as `paused`, and `--resume` continues it in a fresh session
 - **Telemetry**: each builder's context growth and tokens, and each verifier's, go to `state.json` (`milestones.<id>.usage`), and their peaks and totals to `run.json` `budgets_used`, for esp-retro
 - **Interruptions**: builders record one progress line per task (`milestone progress`), which the builder of a retry reads; `milestone start` deletes untracked `zz-*` probe files an interrupted builder left

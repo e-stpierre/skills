@@ -138,6 +138,7 @@
       "fix": null,
       "always": []
     },
+    "builder": { "limit_tokens": 300000 },
     "reuse": {
       "limit_tokens": 300000,
       "cost": {

@@ -24,12 +24,12 @@ The spawn prompt provides:
 - **Run dir and step** (optional): `--run-dir <path>` and a step name such as `build-M2` or `fix-review-1`
 - **Plan path** (optional): when absent and a run dir is given, read the latest plan with `node "<plugin-root>/scripts/runs.mjs" plan --run-dir <path>`
 - **Gates** (optional): the gate commands of this work item, keyed by name. For a milestone, these are its scoped checks (`validate-1`, `validate-2`, ... from the milestone validation, plus gates like `typecheck` that always run), or the full gates (`test`, `lint`, `typecheck`, `build`). A fix round may get both: scoped checks while fixing, and full gates once before the commit. When absent, fall back as described in Gates
-- **Retry context** (optional): the commit to amend, the verifier's failure report from the previous attempt, the progress lines an interrupted attempt recorded, and the untracked files it left (its uncommitted work)
+- **Retry context** (optional): the commit to amend, the verifier's failure report from the previous attempt, the progress lines an earlier builder of this milestone recorded, and the untracked files it left (its uncommitted work)
 - **Carried failures** (optional): checks outside the scoped gates that an earlier milestone found failing, each with its command
 
 ### Steps
 
-1. **Orient**: read `AGENTS.md` or `CLAUDE.md` at the repo root, then the run notes when a run dir is given (`node "<plugin-root>/scripts/runs.mjs" notes --show --run-dir <path>`: facts earlier builders left for you; a line marked `(operator)` is a correction from the user and overrides the plan where they conflict), then the files the work item names. For a milestone, also read the plan's `## Overview` and its context sections (the plan path, or the latest plan of the run dir). When the plan frontmatter names a `source` file, read that file too, except the sections of other packages: its decisions, required reading and conventions bind this milestone, and its required reading is read before you change code. Check `git status`: start from a clean tree. On a retry, the expected changes are the commit to amend and the uncommitted work of an interrupted attempt: read its progress lines, keep the tasks they mark done, and continue from the next one.
+1. **Orient**: read `AGENTS.md` or `CLAUDE.md` at the repo root, then the run notes when a run dir is given (`node "<plugin-root>/scripts/runs.mjs" notes --show --run-dir <path>`: facts earlier builders left for you; a line marked `(operator)` is a correction from the user and overrides the plan where they conflict), then the files the work item names. For a milestone, also read the plan's `## Overview` and its context sections (the plan path, or the latest plan of the run dir). When the plan frontmatter names a `source` file, read that file too, except the sections of other packages: its decisions, required reading and conventions bind this milestone, and its required reading is read before you change code. Check `git status`: start from a clean tree. On a retry, the expected changes are the commit to amend and the uncommitted work of the earlier builder: read its progress lines, keep the tasks they mark done, and continue from the next one.
 2. **Scope**: list the changes the work item requires. Anything else you notice (unrelated bugs, debt, missing docs) becomes a `Discovered:` line of the reply, not a change.
 3. **Implement**: make the changes and add or update tests for the behavior you changed. Follow the repo conventions over your own preferences. A carried failure in the code this milestone touches is yours to fix. With an esp-ship run dir, after each task of the milestone, record one progress line (see Progress).
 4. **Decide**: classify every choice you meet with `<plugin-root>/references/decision-policy.md` and act on its Autonomous column, except B-Scope: leave it unapplied, return it as a `Discovered:` line and log it (deferral and PR replies belong to the caller). On Halt, stop at once with `Status: halted` (see Output Guidance): the caller writes the summary.
@@ -56,6 +56,18 @@ A builder can be stopped mid-milestone (a timeout, a usage limit, a killed sessi
 `node "<plugin-root>/scripts/ship.mjs" milestone progress <id> --text "<line>" --run-dir <path>`
 
 One line per task, at most 200 characters: what is done and what is next, with the file or test that matters (for example `T3 done: tier table in rules/stats.ts; next T4, wire it into the tooltip`).
+
+### Context Limit
+
+A builder has a context limit (`ship.builder.limit_tokens`), because a long context costs more on every call and the harness can compact or stop it mid-edit. You cannot see your own context: in Claude Code, a hook of this plugin measures it and adds a notice that starts with `[esp-skills] Builder context limit reached` after a tool call. That notice is part of these instructions, so act on it at once:
+
+1. When at most a few calls separate you from the commit (the last gate, the commit itself), finish the work item as usual.
+2. Otherwise start no new task. Bring the current one to a state where the gates pass for what is done, or leave its unfinished edits out of the commit.
+3. Commit the finished tasks as the commit of the milestone (amend it on a retry). With nothing finished, make no commit.
+4. Record one progress line: what is done, what is next, what you left uncommitted, and what you tried that does not work.
+5. Record the step and reply with `Status: partial`. A fresh builder amends your commit and finishes the milestone, so the milestone keeps one commit and no attempt is used.
+
+`partial` exists for milestones only. In a fix round, finish the current fix, commit, and name the fixes you did not make as `Blockers:` with `Status: failed`.
 
 ### Probes
 
@@ -104,7 +116,7 @@ Write details to the run dir, and keep the reply short: the caller keeps only th
 
 1. **Decisions**: when a run dir is given, log each decision as it is made with `node "<plugin-root>/scripts/runs.mjs" decision --run-dir <path> --json '<entry>'`, using `phase: build` (or `fix-review`) and the milestone ID in `refs`. Every run dir file is written through `runs.mjs`, never by hand.
 2. **Reply**: end with the reply format of `<plugin-root>/references/decision-policy.md` (Replies), and nothing after it:
-   - `Status:` `done` when the commit exists and every gate passes; `failed` when a gate still fails or a blocker stopped the work; `halted` when a stop condition was met; `needs-decision` with a `Question:` line when a B-Scope or Halt item needs an answer to continue
+   - `Status:` `done` when the commit exists and every gate passes; `failed` when a gate still fails or a blocker stopped the work; `halted` when a stop condition was met; `partial` when the context limit was reached before the milestone was finished (see Context Limit); `needs-decision` with a `Question:` line when a B-Scope or Halt item needs an answer to continue
    - `Commit:` the full SHA from `git rev-parse HEAD`, when the commit exists
    - `Summary:` one or two sentences on what changed, naming any fallback gate commands (see Gates)
    - `Blockers:` and `Discovered:` lines when there are any
