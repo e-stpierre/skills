@@ -150,13 +150,15 @@ One parent run, with each unit's run nested inside it:
 
 ## Git Housekeeping
 
-When `record` (or `resume`) lands a merged unit, it runs `housekeep.mjs` in the same call, so housekeeping needs no turn of the session. In the unit's repository checkout, only when the checkout is clean:
+When `record` (or `resume`) lands a merged unit, it runs `housekeep.mjs` in the same call, so housekeeping needs no turn of the session. In the unit's repository checkout:
 
-1. Check out the base branch and fast-forward it to `origin/<base>`
+1. Check out the base branch and fast-forward it to `origin/<base>`. A checkout with uncommitted changes, or on a branch of other work, stays where it is: only its local base branch moves
 2. Delete the local task branch once `gh pr view` reports it merged (squash-safe, never `git branch --merged`)
 3. Remove the worktree of a background child and of the unit's esp-ship run (their setup links first)
 
-Later branches are not rebased here: each child rebases its own branch onto the base before it opens or updates its pull request. A Desktop worker keeps its worktree and its branch: the app owns them. A dirty checkout is left alone, and the outcome names it (`dirty`), with any housekeeping that failed (`housekeeping_issues`). A failure never stops the landing. `orchestrate.housekeeping: false`, or `init --no-housekeeping`, skips it.
+The esp-ship run of the unit already tidied what is its own (`ship.mjs cleanup`): its task branches, and its merged branch in the worktree of the child, which it leaves detached at the new base. The main checkout is left to this step, so the children of a run never race on it.
+
+Later branches are not updated here: each child merges the base into its own branch before it opens or updates its pull request. A Desktop worker keeps its worktree: the app owns it. A dirty checkout keeps its changes, and the outcome names it (`dirty`), with any housekeeping that failed (`housekeeping_issues`). A failure never stops the landing. `orchestrate.housekeeping: false`, or `init --no-housekeeping`, skips it.
 
 ## Outcome
 

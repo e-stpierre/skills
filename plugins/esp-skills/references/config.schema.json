@@ -67,7 +67,7 @@
       }
     },
     "worktrees": {
-      "description": "esp-ship: git worktree location for task and parallel milestone worktrees (root). esp-merge: worktree removal after the merge (cleanup).",
+      "description": "esp-ship: location of the worktrees of runs and of parallel milestones (root). esp-ship and esp-merge: removal of the task worktree after the merge (cleanup).",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -507,7 +507,7 @@
           "enum": ["auto", "on", "off"]
         },
         "max_parallel": {
-          "description": "Most milestones built at the same time.",
+          "description": "Most milestones built at the same time, each on its own branch and worktree.",
           "type": "integer",
           "minimum": 1
         },
