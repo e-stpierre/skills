@@ -31,7 +31,12 @@ let upstreamCommits = 0;
 function cli(script, args) {
   const r = spawnSync(process.execPath, [script, ...args], {
     encoding: "utf8",
-    env: { ...process.env, ESP_SKILLS_HOME: home, ESP_RUNS_NOW: NOW }
+    env: {
+      ...process.env,
+      ESP_SKILLS_HOME: home,
+      ESP_RUNS_NOW: NOW,
+      ESP_GH_CMD: JSON.stringify([process.execPath, join(tmp, "fake-gh.mjs")])
+    }
   });
   return {
     code: r.status,
@@ -76,6 +81,22 @@ function moveOriginMain() {
   commitIn(other, "upstream.txt", `${Date.now()}\n`, "upstream change");
   gitIn(other, "push", "-q", "origin", "main");
   return gitIn(other, "rev-parse", "HEAD");
+}
+
+/** The merge methods the repository allows, as gh reports them. */
+function allowMethods(...methods) {
+  const settings = {
+    nameWithOwner: "o/r",
+    squashMergeAllowed: methods.includes("squash"),
+    rebaseMergeAllowed: methods.includes("rebase"),
+    mergeCommitAllowed: methods.includes("merge")
+  };
+  writeFileSync(
+    join(tmp, "fake-gh.mjs"),
+    `if (process.argv[2] === "repo") console.log(${JSON.stringify(JSON.stringify(settings))});
+else if (process.argv[2] !== "api") process.exit(3);
+`
+  );
 }
 
 function writeUserConfig(extra = {}) {
@@ -129,6 +150,7 @@ beforeEach(() => {
   mkdirSync(home);
   mkdirSync(repo);
   writeUserConfig();
+  allowMethods("squash", "rebase", "merge");
   gitIn(tmp, "init", "-q", "--bare", "-b", "main", origin);
   git("init", "-q", "-b", "main");
   commitIn(repo, "a.txt", "a\n", "init");
@@ -151,7 +173,7 @@ beforeEach(() => {
 afterEach(() => rmSync(tmp, { recursive: true, force: true }));
 
 describe("base-sync check", () => {
-  test("an up-to-date branch needs no rebase", () => {
+  test("an up-to-date branch needs no update", () => {
     startTask();
     const out = baseSync();
     assert.equal(out.action, "none");
@@ -160,16 +182,32 @@ describe("base-sync check", () => {
     assert.equal(out.onto, git("rev-parse", "origin/main"));
   });
 
-  test("a new commit on origin/main asks for a rebase", () => {
+  test("a new commit on origin/main asks for a merge", () => {
     startTask();
     const upstream = moveOriginMain();
     const out = baseSync();
-    assert.equal(out.action, "rebase");
+    assert.equal(out.action, "merge");
     assert.equal(out.behind, 1);
     assert.equal(out.onto, upstream);
     assert.equal(out.branch_base, state().base_sha);
     // The check alone records nothing.
     assert.equal(state().base_sync, undefined);
+  });
+
+  test("only a pull request that lands by rebase is rebased", () => {
+    startTask();
+    moveOriginMain();
+    allowMethods("rebase");
+    assert.equal(baseSync().action, "rebase");
+    allowMethods("rebase", "merge");
+    assert.match(baseSync().reason, /lands with rebase/);
+    allowMethods("squash");
+    assert.equal(baseSync().action, "merge");
+    // Unreadable settings never stop the task.
+    writeFileSync(join(tmp, "fake-gh.mjs"), "process.exit(1);\n");
+    const out = baseSync();
+    assert.equal(out.action, "merge");
+    assert.match(out.reason, /could not be read/);
   });
 
   test("an adopted pull request returns none with a reason", () => {
@@ -183,6 +221,22 @@ describe("base-sync check", () => {
 });
 
 describe("base-sync --record", () => {
+  test("a clean merge asks for the gates, then for a plain push", () => {
+    startTask();
+    const upstream = moveOriginMain();
+    assert.equal(baseSync().action, "merge");
+    git("merge", "-q", "--no-edit", "origin/main");
+    const out = baseSync("--record", "--result", "merged");
+    assert.equal(out.action, "recorded");
+    assert.equal(out.base_sha, upstream);
+    assert.equal(state().base_sha, upstream);
+    assert.equal(baseSync().action, "gates");
+    assert.equal(baseSync("--record", "--result", "pass").force, false);
+    const resumed = baseSync();
+    assert.equal(resumed.action, "push");
+    assert.equal(resumed.force, false);
+  });
+
   test("rebased updates base_sha to the new base", () => {
     startTask();
     const before = state().base_sha;
@@ -205,6 +259,7 @@ describe("base-sync --record", () => {
     const pass = baseSync("--record", "--result", "pass");
     // A resume after the gates passed asks for the force-push.
     assert.equal(baseSync().action, "push");
+    assert.equal(baseSync().force, true);
     assert.equal(pass.action, "recorded");
     assert.deepEqual(
       state().base_sync.history.map((h) => h.result),
@@ -228,7 +283,7 @@ describe("base-sync --record", () => {
       commitIn(cwd, "b.txt", text, "change it");
     }
     gitIn(other, "push", "-q", "origin", "main");
-    assert.equal(baseSync().action, "rebase");
+    assert.equal(baseSync().action, "merge");
   }
 
   test("a conflict goes to one builder that merges the base", () => {
@@ -286,10 +341,10 @@ describe("base-sync --record", () => {
     const s = state();
     assert.equal(s.stop.status, "awaiting-human");
     // The orchestrator recognizes the case from this wording.
-    assert.match(s.stop.reason, /^base sync: rebase conflict: b\.txt/);
+    assert.match(s.stop.reason, /^base sync: merge conflict: b\.txt/);
     // A resume gets one more try.
     assert.equal(ship("init", "--resume").code, 0);
-    assert.equal(baseSync().action, "rebase");
+    assert.equal(baseSync().action, "merge");
     assert.equal(conflict().action, "fix");
   });
 

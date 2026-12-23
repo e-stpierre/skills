@@ -528,7 +528,8 @@ export function housekeepOptions(dir, unit, entry, pull) {
           [background ? child.worktree : null, ship?.worktree].filter(Boolean)
         )
       ],
-      rebases: []
+      rebases: [],
+      keepOther: true
     }
   };
 }

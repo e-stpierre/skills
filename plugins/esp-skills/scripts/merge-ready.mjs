@@ -590,7 +590,7 @@ export function evaluate(facts, config = {}) {
       condition(
         "up-to-date",
         "fail",
-        `conflicts with ${pr.base}: rebase needed`,
+        `conflicts with ${pr.base}: update the branch and resolve`,
         { conflict: true, behind_by: compare?.behind_by ?? null }
       )
     );
@@ -599,7 +599,7 @@ export function evaluate(facts, config = {}) {
       condition(
         "up-to-date",
         "fail",
-        `behind ${pr.base} by ${compare?.behind_by ?? "some"} commit(s): rebase and re-check`,
+        `behind ${pr.base} by ${compare?.behind_by ?? "some"} commit(s): update the branch and re-check`,
         { conflict: false, behind_by: compare?.behind_by ?? null }
       )
     );

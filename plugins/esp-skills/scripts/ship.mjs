@@ -107,11 +107,13 @@ Commands:
                        workspace that only reused it
   worktree             Create the task worktree on --branch <name> (from --from, default origin/<base>)
   base-sync            Before the pull request: fetch origin/<base> in the workspace and compare it
-                       with the base of the branch: { action: none|rebase|fix|gates|push, base,
-                       onto, behind } (fix, gates or push: a resume after an unfinished sync)
+                       with the base of the branch: { action: none|merge|rebase|fix|gates|push,
+                       base, onto, behind, reason } (merge: merge origin/<base>; rebase: only when
+                       the pull request lands by rebase; fix, gates or push: a resume after an
+                       unfinished sync, push with force: true after a rebase)
                        (an adopted pull request returns none with a reason). --record --result
-                       rebased|conflict|merged|pass|fail [--reason <text>] records the outcome in
-                       base_sync: rebased and merged update base_sha, the first conflict returns
+                       merged|rebased|conflict|pass|fail [--reason <text>] records the outcome in
+                       base_sync: merged and rebased update base_sha, the first conflict returns
                        fix (one builder merges the base) and the next stops awaiting-human, fail
                        halts gates-exhausted (a failed stop when the key is not in halt_on)
   budget               Elapsed wall time vs the track's max_wall_minutes
@@ -170,7 +172,7 @@ Options:
   --track <track>           init, triage: inline or orchestrated (init default: orchestrated)
   --request <text>          init, triage: the task, an issue reference or a file path
   --record                  triage: log the decisions and write triage.json; base-sync: record
-                            the --result of the rebase or of the gates after it
+                            the --result of the update or of the gates after it
   --plan-source <source>    init: reuse, import, generate or synthesize the plan (default: reuse
                             a plan in the run directory, else generate)
   --plan-mode <mode>        init, triage: auto, skip or always (default: ship.plan_mode)

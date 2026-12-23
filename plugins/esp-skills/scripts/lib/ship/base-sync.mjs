@@ -1,12 +1,14 @@
 // Base sync: before the pull request, tell the session when origin/<base>
-// moved past the base of the task branch, and record the rebase and the gates
-// that follow it. The session runs the rebase and the gates itself; this
-// module only detects the move and keeps the outcome in ship.json. A rebase
-// that conflicts goes to one builder, which merges origin/<base> instead: a
-// merge meets each conflict once, a rebase once per commit.
+// moved past the base of the task branch, and record the merge of the new base
+// and the gates that follow it. The session runs the merge and the gates
+// itself; this module only detects the move and keeps the outcome in
+// ship.json. A branch is rebased instead only when its pull request can land by
+// rebase alone (integration.mjs). A conflict goes to one builder, which merges
+// origin/<base>: a merge meets each conflict once, a rebase once per commit.
 
 import { appendDecision, now } from "../../runs.mjs";
 import { fixerModel } from "./gates.mjs";
+import { integrationMethod } from "./integration.mjs";
 import {
   configOf,
   git,
@@ -31,6 +33,15 @@ export const BASE_SYNC_RESULTS = [
 
 /** Whether `last` is a conflict that was handed to the builder. */
 const inFix = (last) => last?.result === "conflict" && last.fix === true;
+
+/**
+ * Whether the last update of the branch was a rebase: only then does a branch
+ * already on origin need a force-push.
+ */
+const rebased = (state) =>
+  (state.base_sync?.history ?? [])
+    .filter((e) => ["rebased", "merged"].includes(e.result))
+    .at(-1)?.result === "rebased";
 
 /** What the builder of a base conflict needs. */
 const conflictFix = (state, reason) => ({
@@ -62,7 +73,7 @@ const workspaceOf = (options, state) =>
 
 /**
  * Compare the base of the task branch with origin/<base> after a fetch:
- * `rebase` when origin/<base> has commits the branch does not have.
+ * `merge` when origin/<base> has commits the branch does not have.
  */
 export function baseSyncCheck(cwd, base) {
   git(["fetch", "--quiet", "origin", base], cwd);
@@ -72,7 +83,7 @@ export function baseSyncCheck(cwd, base) {
     git(["rev-list", "--count", `HEAD..origin/${base}`], cwd).trim()
   );
   return {
-    action: branchBase === onto ? "none" : "rebase",
+    action: branchBase === onto ? "none" : "merge",
     base,
     onto,
     behind,
@@ -111,6 +122,8 @@ function recordBaseSync(dir, options, env) {
       const previous = s.base_sync ?? { history: [] };
       const entry = { result, reason, at };
       if (fix) entry.fix = true;
+      // The builder of a conflict ran the full gates on its merge.
+      if (result === "merged" && inFix(previousResult)) entry.gated = true;
       if (baseSha) entry.base_sha = baseSha;
       s.base_sync = {
         ...previous,
@@ -124,8 +137,8 @@ function recordBaseSync(dir, options, env) {
           status: result === "conflict" ? "awaiting-human" : "failed",
           reason:
             result === "conflict"
-              ? `base sync: rebase conflict: ${reason}`
-              : `base sync: gates fail after the rebase: ${reason}`,
+              ? `base sync: merge conflict: ${reason}`
+              : `base sync: gates fail on the updated branch: ${reason}`,
           at,
           unfinished
         };
@@ -135,6 +148,8 @@ function recordBaseSync(dir, options, env) {
   );
   const out = { action: "recorded", result, base_sync: state.base_sync.last };
   if (baseSha) out.base_sha = baseSha;
+  if (result === "pass" || state.base_sync.last.gated)
+    out.force = rebased(state);
   if (fix) {
     out.decision = appendDecision(
       dir,
@@ -143,7 +158,7 @@ function recordBaseSync(dir, options, env) {
         source: "policy",
         risk: "medium",
         decision: `Merge origin/${current.base} to resolve a base conflict`,
-        rationale: `The rebase conflicts: ${reason}. One builder resolves it and runs the full gates; the task stops only when it fails`
+        rationale: `The update of the branch conflicts: ${reason}. One builder resolves it and runs the full gates; the task stops only when it fails`
       },
       env
     ).id;
@@ -155,7 +170,7 @@ function recordBaseSync(dir, options, env) {
         ...options,
         key: "gates-exhausted",
         phase: "base-sync",
-        reason: `gates fail after the rebase onto origin/${current.base}: ${reason}`
+        reason: `gates fail on the branch updated to origin/${current.base}: ${reason}`
       },
       env
     ).halt;
@@ -169,8 +184,8 @@ function recordBaseSync(dir, options, env) {
 /**
  * `ship.mjs base-sync [--record --result rebased|conflict|merged|pass|fail
  * [--reason]]`: without --record, fetch origin/<base> in the workspace and
- * print { action: none|rebase|fix|gates|push, base, onto, behind }; with it,
- * record the outcome.
+ * print { action: none|merge|rebase|fix|gates|push, base, onto, behind }; with
+ * it, record the outcome.
  */
 export function cmdBaseSync(options, env = process.env) {
   const dir = runDirOf(options);
@@ -180,53 +195,49 @@ export function cmdBaseSync(options, env = process.env) {
     return {
       action: "none",
       reason:
-        "adopted pull request: its branch is owned upstream, no rebase before the review wait"
+        "adopted pull request: its branch is owned upstream, no update before the review wait"
     };
   if (!state.base)
     throw new ShipError("base-sync needs the base branch recorded at init");
-  const check = baseSyncCheck(workspaceOf(options, state), state.base);
+  const cwd = workspaceOf(options, state);
+  const check = baseSyncCheck(cwd, state.base);
   const last = state.base_sync?.last;
-  if (check.action === "none") return resumeStep(check, last);
+  if (check.action === "none") return resumeStep(check, last, rebased(state));
   // The builder of the conflict was interrupted: start it again.
-  return inFix(last) ? { ...check, ...conflictFix(state, last.reason) } : check;
+  if (inFix(last)) return { ...check, ...conflictFix(state, last.reason) };
+  const { method, reason } = integrationMethod(
+    configOf(state.config_snapshot),
+    { cwd, base: state.base, env }
+  );
+  return { ...check, action: method, reason };
 }
 
 /**
  * A resumed pr phase after an interrupted base sync: the branch already
- * contains origin/<base>, but the steps after the rebase may be unfinished.
- * `rebased` with no gates recorded and `fail` (the post-rebase gates failed
- * and stopped the run) ask for the gates (then the force-push), like a
- * conflict whose builder committed the merge but never reported. `pass` and
- * `merged` ask for the force-push, a no-op when it already ran.
+ * contains origin/<base>, but the steps after its update may be unfinished.
+ * `rebased` or `merged` with no gates recorded, and `fail` (the gates failed
+ * and stopped the run), ask for the gates, like a conflict whose builder
+ * committed the merge but never reported. `pass`, and a `merged` whose builder
+ * ran the gates, ask for the push, a no-op when it already ran.
  */
-function resumeStep(check, last) {
-  if (last?.result === "rebased")
-    return {
-      ...check,
-      action: "gates",
-      reason:
-        "resumed after the rebase: run and record the full gates, then force-push a branch already on origin"
-    };
-  if (inFix(last))
-    return {
-      ...check,
-      action: "gates",
-      reason:
-        "resumed after the base conflict was merged: run and record the full gates, then push a branch already on origin"
-    };
+function resumeStep(check, last, force) {
+  const gates = (when) => ({
+    ...check,
+    action: "gates",
+    reason: `resumed after ${when}: run and record the full gates, then push a branch already on origin`
+  });
+  if (last?.result === "rebased") return gates("the rebase");
+  if (inFix(last)) return gates("the base conflict was merged");
+  if (last?.result === "merged" && !last.gated) return gates("the merge");
   if (last?.result === "fail")
-    return {
-      ...check,
-      action: "gates",
-      reason:
-        "resumed after the post-rebase gates failed: run and record the full gates again, then force-push a branch already on origin"
-    };
+    return gates("the gates failed on the updated branch");
   if (["pass", "merged"].includes(last?.result))
     return {
       ...check,
       action: "push",
+      force,
       reason:
-        "resumed after the gates of the base sync passed: force-push a branch already on origin"
+        "resumed after the gates of the base sync passed: push a branch already on origin"
     };
   return check;
 }
