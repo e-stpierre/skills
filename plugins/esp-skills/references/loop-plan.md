@@ -18,6 +18,7 @@ A loop plan is an index, with its milestones either in the index or in one sub-p
 - **Branches and pull requests** (when units are pull requests): one branch per milestone, the order rule (a milestone starts once every milestone it needs is merged; the previous one merged first only in a `sequential` index), and what never happens (a merge with a failing check)
 - **Milestones**: the tracker, a checklist in order with the dependencies of each item, linking each sub-plan
 - **Parallel Work** (optional): what is true of the work for the orchestrator (see below). Without it, milestones run in order only when the index says so
+- **Repositories** (optional): the milestones that change another repository (see below). Without it, every milestone belongs to the repository of the index
 - **Decisions**: the choices that bind every milestone, which agents never edit. In an epic with a design (see [requirement-docs.md](requirement-docs.md)), each one cites the `D<n>` or `P<n>` decision it comes from, and the design holds its rationale
 - **Build rules**: test scope (what a task runs, what it never runs), purity or layering rules, the evidence bar for a criterion, and the bar for asking the user
 - **Verified facts** (optional): library versions and APIs checked, with the date
@@ -35,6 +36,23 @@ The optional `## Parallel Work` section holds what is true of the work, never ho
 Without the section, the mode is `auto`, or `sequential` when the index states a strict order elsewhere (for example "no milestone starts before the previous one is merged"). An index that wants parallel work says so with `**Mode**: auto` and states no such strict order.
 
 Parallel work is allowed, never a goal. Two milestones overlap only when neither depends on the other, their `**Files**` lists are present and disjoint, they share no exclusive resource, and the mode is not `sequential`. A plan never invents independence to gain parallelism, and a sequential epic is as valid as a parallel one.
+
+#### Repositories
+
+An epic can ship milestones in several repositories. The index and every plan stay in one of them, the home repository, and the optional `## Repositories` section lists the milestones of the other ones:
+
+```markdown
+## Repositories
+
+- `acme/kitchen-lib`: 01, 02
+```
+
+- One list item per other repository, as `<owner>/<name>`, with its milestones. A milestone it does not list belongs to the home repository
+- The branch, the `**Files**` and the commands of a plan are those of its own repository. Two repositories share no file, so their milestones can overlap, unless they share an exclusive resource
+- A repository that publishes packages through a version pull request says so in its own `.esp-skills/config.json` (`release.branch`, `release.workflow`). The orchestrator then releases the merged milestones before a milestone of another repository that needs them: the index holds no release step
+- Each library milestone includes its changeset, and stays compatible with the version in use: the home repository keeps working until its own milestone uses the new one
+
+Only esp-orchestrate runs such an epic: a ralph loop works in one repository.
 
 ### Milestone
 

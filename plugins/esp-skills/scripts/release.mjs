@@ -173,7 +173,7 @@ export function ghClient(env = process.env) {
             "api",
             `repos/${repo}/contents/${path}?ref=${pull.merge_commit}`,
             "--jq",
-            ".content | gsub(\"\\n\"; \"\") | @base64d | fromjson | {name, version, private}"
+            '.content | gsub("\\n"; "") | @base64d | fromjson | {name, version, private}'
           ])
         )
         .filter((p) => p.name && p.version && !p.private)

@@ -90,7 +90,7 @@ Events and recoveries:
 - `record --unit <id> [--case <case>] [--until <time>]`: what the child of a unit came to: `{ case, status, response, recoveries, last_attempt, dependents }`, with `response.action` one of `none`, `resume`, `fix`, `investigate`, `decide`, `ask-owner`, `wait` or `critical-stop`. A unit that merged is housekept in the same call (its checkout fast-forwarded, its merged branch deleted, unless `--no-housekeeping`), and `housekeeping` gives the result
 - `unit add <id> --kind fix|investigate --brief <text> [--title <text>] [--blocks <id>] [--files <path>] [--branch <name>] [--repo <owner/name>]`: a fix or an investigation the blocked units wait for
 - `unit retry <id> [--by owner]`: send a stopped unit again once its cause is gone
-- `wait start <id>`, `wait record <id> --result <json|file>`: the wait of a `check` unit, or of an `await-pr` unit until its pull request appears
+- `wait start <id>`, `wait record <id> --result <json|file>`: the wait of a `check` or `release` unit, or of an `await-pr` unit until its pull request appears
 - `critical add --units <id> --action <text> [--cause billing|login|secret|other] [--needs none|ci|github|all] [--check <command>] [--cwd <dir>]`, `critical list`, `critical clear <id> [--by <who>]`: what only the owner can fix
 - `limit clear`: lift a usage limit that gave no reset time, once the owner writes
 
@@ -109,7 +109,7 @@ Check in this order. The first three stop the run with `Status: failed` and the 
 
 1. **Claude Code, not Codex**: in Codex, or any harness without the `claude` CLI and child sessions, reply that esp-orchestrate runs only in Claude Code, and stop
 2. **`gh` signed in**: `gh auth status` succeeds
-3. **A trusted folder**: in `~/.claude.json`, the `projects` entry of `<repo-root>` has `hasTrustDialogAccepted: true`. Otherwise no child can start in its worktrees: the fix is to run `claude` once in `<repo-root>` and accept the trust prompt
+3. **A trusted folder**: in `~/.claude.json`, the `projects` entry of `<repo-root>` has `hasTrustDialogAccepted: true`. Otherwise no child can start in its worktrees: the fix is to run `claude` once in `<repo-root>` and accept the trust prompt. After the intake, check the checkout of every other repository of the graph (`repo_dir`) the same way, before any unit starts
 4. **The model**: this session runs on Opus. On another model, warn that children never get a model above this session's
 5. **The auto-compact window**: `autoCompactWindow` in `~/.claude/settings.json` is at least `400000`. A smaller window compacts a long run often; nothing is lost, since every turn starts from `brief`
 6. **Remote Control for pushes**: pushes reach the phone only while Remote Control is connected and mobile push is on in `/config`. Without it, questions still wait in this session
@@ -124,18 +124,18 @@ Every turn this session runs, whatever woke it (the owner, the exit of `wait`, a
 4. **Wait**: start `orchestrate.mjs wait --run-dir <run-dir>` in the background. A new wait replaces the previous one, so start it even if one runs
 5. **End the turn**: say in one or two lines what changed, and stop. The exit of the wait, or a message from the owner, starts the next turn
 
-The run ends when the brief's next action is `outcome` (step 8 of Instructions). When it shows nothing running, nothing to start, no question and no event, and still not `outcome`, every unit left is blocked: report it as in Output Guidance, and stop.
+When the brief's next action is `tick-index`, the epic has milestones in other repositories and merged rows that nothing ticked: run the `unit add` it gives, and go on with the loop. The run ends when the brief's next action is `outcome` (step 8 of Instructions). When it shows nothing running, nothing to start, no question and no event, and still not `outcome`, every unit left is blocked: report it as in Output Guidance, and stop.
 
 A message from the owner is handled at step 2 of the turn it starts: an answer, a correction, a change of priority, autonomy or limits, pause, stop, or a new task (see owner.md). A stop starts nothing new, even after a compaction or a resume (the notes hold it): the running children finish, and once `brief` shows no running child, step 9 ends the run with the status `canceled`.
 
 ### Events
 
-- **`report`, `child-gone`, `quiet`, `pr-merged`, `pr-closed`**: `record --unit <id>`. With `response.action` `none` the unit landed: release its worker (see Workers). Any other action is a recovery (see recovery.md): carry it out with `unit retry`, `unit add`, `decide`, `critical add` or a question, as the response says
+- **`report`, `child-gone`, `quiet`, `pr-merged`, `pr-closed`**: `record --unit <id>`. On a `release` unit, `pr-merged` takes `unit retry <id>` instead: the release goes on. With `response.action` `none` the unit landed: release its worker (see Workers). Any other action is a recovery (see recovery.md): carry it out with `unit retry`, `unit add`, `decide`, `critical add` or a question, as the response says
 - **`permission`**: the child waits on a permission prompt. Ask the owner to answer it in that session (`child open <unit>` gives the command that opens it), with a push when `question` is in `orchestrate.notify`: nothing else unblocks it. Record nothing until it moves
 - **`usage-limit`**: `record --unit <id> --case usage-limit --until <reset time>`. Start nothing until `limit-reset`
 - **`limit-reset`**: the held units are offered again by the brief: start them
 - **`queue`**: a child raised an item. Triage it: `decide` for a choice, `unit add` for a bug that blocks a unit, `queue defer` for the rest (see recovery.md)
-- **`wait-done`**: `wait record <id> --result <file>`, with the wait-for.mjs state file the event names: an ended wait writes its outcome there
+- **`wait-done`**: `wait record <id> --result <file>`, with the state file the event names: an ended wait writes its outcome there. A `release` that did not end `done` is a recovery (see recovery.md)
 - **`critical-cleared`**: the check of a critical stop passes: `critical clear <id> --by orchestrator`, then start what it held
 - **`check-failing`**: a critical check failed five times in a row: tell the owner what is still missing
 - **A heartbeat** (the wait printed no event): nothing happened; go on with step 3
@@ -144,7 +144,7 @@ A message from the owner is handled at step 2 of the turn it starts: an answer, 
 
 With the `desktop` launcher, or `auto` with the Desktop session tools, the children run in a pool of Desktop workers that the owner sees under this session. Desktop opens a session only on a turn the owner typed, and refuses over Remote Control on any other turn; it accepts messages, model changes and clears on any turn:
 
-- **Opening**: `child workers --orchestrator-model <model>` lists the `calls` that open the missing workers. Make each call (in Claude Code, `mcp__ccd_session__start_session` with its `input`), then `child started <W<n>> --session-id <id> --worktree <path>` with the session ID and the worktree the app made. Do it on the launch turn, and again on each later turn the owner types, so lost workers come back
+- **Opening**: `child workers --orchestrator-model <model>` lists the `calls` that open the missing workers. Make each call (in Claude Code, `mcp__ccd_session__start_session` with its `input`), then `child started <W<n>> --session-id <id> --worktree <path>` with the session ID and the worktree the app made. Do it on the launch turn, and again on each later turn the owner types, so lost workers come back. A call with a `cwd` opens a worker in the checkout of another repository. When the app answers that the repository must be trusted first, it shows one request at a time: tell the owner, and make that call again once they accepted it
 - **Assigning**: `child start` picks a free worker and returns two calls: set the model (in Claude Code, `mcp__ccd_session_mgmt__set_session_model`), then send the brief (`SendMessage`). Make them in that order. The last attempt of a unit whose worker still holds it gets a clear call first: when it is refused, record it with `child refused <unit> --call clear`, and make the other two. A refused model or message: `child refused <unit> --call model|message --reason '<error>' --permission-mode <mode>`, which starts a background child for the unit
 - **Releasing**: once a unit is recorded as finished, `child release <unit>` returns the clear call (in Claude Code, `mcp__ccd_session_mgmt__clear_session`). Then `child cleared <unit>`, or `child refused <unit> --call clear --reason '<error>'`: a worker open on screen, pinned, busy or serving Remote Control cannot be cleared, and stays out of the pool until the next try. A paused unit keeps its worker
 - **No free worker**: `child start` gives the unit a background child and logs why. Ask the owner for a message when the pool should grow: their typed turn opens the missing workers
@@ -169,7 +169,7 @@ For each `start` action of the brief, `child start <unit> --permission-mode <mod
 - `--model <model> --effort <effort>` for a `fix` or `investigate` unit, from its difficulty (see recovery.md). A `ship` or `plan` unit takes `orchestrate.models` of its kind. On the last attempt of a unit, `child start` uses `orchestrate.models.last_attempt` whatever is given
 - `<mode>` is the permission mode of this session (`auto` in Auto mode); `<model>` is this session's model family (`opus`, `sonnet` or `haiku`)
 
-A `start` action marked `(wait start)` is a `check` unit, or an `await-pr` unit whose pull request has not appeared: it gets no child. `wait start <id>`, then run the `wait-for.mjs` command it prints in the background; its end is a `wait-done` event. Once the wait of an `await-pr` unit finds its pull request, the brief offers it again without the mark, and `child start` gives it a child that takes that pull request to merged. A closed `gate` waits for the owner to tick it in the epic index.
+A `start` action marked `(wait start)` is a `check` unit, a `release` unit, or an `await-pr` unit whose pull request has not appeared: it gets no child. `wait start <id>`, then run the command it prints (`wait-for.mjs`, or `release.mjs`) in the background; its end is a `wait-done` event. Once the wait of an `await-pr` unit finds its pull request, the brief offers it again without the mark, and `child start` gives it a child that takes that pull request to merged. A closed `gate` waits for the owner to tick it in the epic index.
 
 ## Instructions
 

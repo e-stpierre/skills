@@ -246,8 +246,7 @@ export function briefOf(dir, state, graph, env = process.env) {
           }
         : { action: "outcome", note: "every unit is terminal" }
     );
-  }
-  else if (next.length === 0)
+  } else if (next.length === 0)
     next.push({ action: "wait", note: "children are running" });
   return brief;
 }

@@ -139,6 +139,16 @@ A pull request the owner merged by hand lands with `record --unit <unit>` whatev
 
 A fix or investigation unit that fails is recorded like any other, with its own recoveries. Never add an investigation of an investigation: past its recoveries, ask the owner.
 
+### `release` Units: A Library Is Not Published
+
+A `release` unit has no child, so `record` never reads it: `wait record` stops it with the reason of `release.mjs`.
+
+- **Facts**: the `summary` of the wait, and the pull request or workflow run it names
+- **`awaiting-human`**: ask the owner with a push. CI held for an approval, a missing check, a requested change or a merge policy that leaves the merge to a person: nothing else unblocks it. Once it is done, `unit retry <release-id>`: it goes on from what GitHub shows. After a deadline, retry it once without asking
+- **`failed`, no changeset**: `unit add <fix-id> --kind fix --repo <library> --blocks <release-id> --files .changeset --brief "Add the changeset of <merged pull requests>: the release workflow opened no version pull request"`. The release starts again after it
+- **`failed`, a red check or a workflow that failed twice**: `unit add <inv-id> --kind investigate --repo <library> --blocks <release-id>` with the URL as evidence, then a fix with `--blocks <release-id>` when the cause is in the code. A cause outside it (a registry token, a permission of the app) is a `critical add`
+- **Stop trying**: after one fix. The next failure goes to the owner. Never publish by hand, and never merge a version pull request without its CI
+
 ## Merge Blocked Causes
 
 The stops that end an unattended loop, and the one response each gets here:

@@ -24,6 +24,9 @@ Read every file in full, then the code each plan cites. Look for:
   a dependency nor a stated reason, a `## Parallel Work` section that is missing or names a milestone that does not
   exist, a port, GPU or database two independent milestones use that the section does not name. Parallel work is
   allowed, never a goal: propose no split only to gain it
+- Several repositories (an index with a `## Repositories` section): a plan that changes files of a repository it is not
+  listed under, a library milestone that breaks the version in use or has no changeset task, a milestone that uses a
+  library change without `needs` on its milestone, a release or publish step written as a task
 - Gaps: a requirement (`R<n>`) or finding of the sources no task covers, a task without a checkable acceptance
   criterion or a scoped validation command, a plan whose required reading misses what its tasks need
 - Wrong premises: a plan that cites code that does not exist or already does what the task asks

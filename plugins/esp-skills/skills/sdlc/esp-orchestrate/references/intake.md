@@ -54,6 +54,14 @@ The request is the path of an epic index (`00_<slug>.md`, with a `## Milestones`
 
 Each checklist row with a plan is a `ship` unit, and each row without one is a `gate` that only the owner opens by ticking it. `(needs ...)` gives the dependencies; each plan gives the branch and its `**Files**`; the `## Parallel Work` section gives the mode and the exclusive resources. The state of each unit comes from GitHub and from its fixed run directory, `<runs.root>/<epic-slug>-<NN>`: `merged`, `open-pr`, `resumable` or `not-started` (a gate is `opened` or `closed`). A merged unit is recorded as landed and never starts; an `open-pr` or `resumable` one continues where an earlier session or the ralph loop left it. A ticked row never means merged: `warnings` lists the ticked rows with no merged pull request, for the start message. `--only` (set at `init`) keeps the other milestones from starting.
 
+### An Epic Across Repositories
+
+The `## Repositories` section of an index lists the milestones of other repositories (see [loop-plan.md](../../../../references/loop-plan.md)). Each one gets the checkout of its repository, from `orchestrate.repos`, else a sibling directory whose `origin` matches. `intake` refuses the epic when one is missing, and names the setting to add: tell the owner, and start nothing.
+
+- **`release` units**: added by `intake`, never written in the index. When a milestone needs merged work of another repository whose configuration has `release.branch` and `release.workflow`, a `release` unit goes between the two. `release.mjs` waits for the version pull request that holds that work, merges it once its CI passed, and waits for the release workflow to publish. It has no child and spends no token, and the brief of the next milestone gives the published versions
+- **Merge policy**: the strictest of the run's and the one of the unit's repository. With `human`, a release stops at `awaiting-human` once its pull request is ready: the owner merges it, and `pr-merged` starts it again
+- **Index ticks**: a milestone of another repository never ticks the index. The next one of the home repository that runs alone ticks the merged rows, and `tick-index` covers those left at the end
+
 ### Example: An Epic
 
 The index `docs/tasks/2026-12-21_bakery-storefront/00_bakery-storefront.md` holds:
@@ -150,6 +158,7 @@ These units work as they did before this skill, inside a graph this session writ
 - **`adopt`**: an open pull request taken to merge by a child running `esp-ship --pr`. Needs `repo` and `pr`, the URL of an open pull request of that repository
 - **`await-pr`**: a pull request someone else opens (a release bot, a teammate). Needs `repo` and `match` with `head` or `author`, and optional `base` and `title` (a regular expression). It has no child while it looks: `wait start <id>` prints the `wait-for.mjs` command to run in the background, and `wait record <id> --result <file>` keeps the pull request it found. A found pull request is then taken to merge like an `adopt` unit. Only an open pull request matches, so a merged one on a reused head branch is never taken
 - **`check`**: a condition to wait for, with no child: `command` exits 0 once it holds (a published package version, a deployment). `cwd` is where it runs, and `settings.timeout_minutes` bounds the wait
+- **`release`**: the packages of a library, from its merged units to their publication, in place of an `await-pr` and a `check`. Needs `repo`, `release` with `branch` and `workflow` (as in that repository's configuration), and `depends_on` on every unit it releases
 - **`ship`**: the changes of each repository, one unit per pull request, with `depends_on` on what must land first
 
 `settings.checks: "none-expected"` marks a pull request that runs no checks, such as a version bump of a release bot. Each repository is resolved to a checkout by `intake` (`orchestrate.repos`, else the project or a sibling directory whose `origin` matches); a repository listed in `unresolved` gets its `repo_dir` in the graph file before `--record`.

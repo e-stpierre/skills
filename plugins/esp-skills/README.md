@@ -319,6 +319,9 @@ Keys read by the current skills:
 | `codex.model`                                | `null`                                                     | `esp-codex`, `esp-review`                 | Codex model, `null` uses the Codex config                                                                                                                |
 | `codex.sandbox`                              | `read-only`                                                | `esp-codex`                               | Sandbox of a Codex task: `read-only` or `workspace-write`                                                                                                |
 | `codex.timeout_minutes`                      | `30`                                                       | `esp-codex`, `esp-review`                 | Minutes before the Codex process tree is killed                                                                                                          |
+| `release.branch`                             | `null`                                                     | `esp-orchestrate`, `release.mjs`          | Head branch of the version pull request of this repository; with `release.workflow`, lets a run publish it                                               |
+| `release.workflow`                           | `null`                                                     | `esp-orchestrate`, `release.mjs`          | File name of the workflow that opens that pull request and publishes (`release.yml`)                                                                     |
+| `release.checks`                             | `required`                                                 | `esp-orchestrate`, `release.mjs`          | `none-expected` when the repository runs no CI on its version pull request                                                                               |
 | `orchestrate.repos`                          | `{}`                                                       | `esp-orchestrate`                         | Map of `owner/name` to its local checkout, read before the sibling directory lookup                                                                      |
 | `orchestrate.max_parallel`                   | `3`                                                        | `esp-orchestrate`                         | `--max-parallel` default: children running at once (`1` to `4`)                                                                                          |
 | `orchestrate.autonomy`                       | `ask-important`                                            | `esp-orchestrate`                         | `--autonomy` default: `ask-all`, `ask-important` or `full-auto`                                                                                          |
@@ -551,7 +554,7 @@ node scripts/orchestrate.mjs outcome --run-dir <run>
 ```
 
 - **Intake**: an epic index becomes a graph of its milestones, with the state of each read from GitHub and its run. Anything else (a prompt, a document, a task list, an issue or an open pull request) becomes a graph the session writes and `intake --graph` validates (IDs, kinds, dependencies, cycles, files, settings); each repository resolves from `orchestrate.repos`, the project or a sibling directory whose `origin` matches
-- **Units**: `ship` (one milestone or one request through esp-ship), `plan` (a request first planned as an epic by esp-epic), `fix` and `investigate` (added during the run for a blocker), `adopt` (`esp-ship --pr <url>`), `await-pr` (a wait for a PR someone else opens, then adopted by a child), `check` (a command polled until it exits 0, such as a release) and `gate` (an owner checkbox of the epic). Each unit has its own `settings`: merge policy, review mode, reviewers, fix rounds, draft, branch, checks mode and wait timeout
+- **Units**: `ship` (one milestone or one request through esp-ship), `plan` (a request first planned as an epic by esp-epic), `fix` and `investigate` (added during the run for a blocker), `adopt` (`esp-ship --pr <url>`), `await-pr` (a wait for a PR someone else opens, then adopted by a child), `check` (a command polled until it exits 0, such as a deployment), `release` (a library published before what needs it, see [Releasing a Library](#releasing-a-library)) and `gate` (an owner checkbox of the epic). Each unit has its own `settings`: merge policy, review mode, reviewers, fix rounds, draft, branch, checks mode and wait timeout
 - **Children**: a unit is ready when its dependencies landed and no running unit shares its files or resources. Up to `--max-parallel` children run at once, in a pool of Desktop workers that are cleared and reused from unit to unit, or as background sessions (`--launcher`). Each child gets a short brief and its own run under `<run>/units/<id>`, and reports its end with `orchestrate.mjs report`
 - **Waking**: `orchestrate.mjs wait` sleeps in the background with no tokens spent until something happens: a report, a dead or quiet child, a permission prompt, a usage limit, a merged or closed pull request, a raised item, a finished wait
 - **Recovery and decisions**: `record` reads what a child came to and returns the response: resume, a fix or an investigation, a decision, a question to the owner, or a critical stop. `--autonomy` picks who decides; at `ask-important`, a question never holds work: its default is applied and a later answer is applied where the work stands. A stopped unit blocks only its dependents, the run ends `partial`, and a merged unit is never reverted
@@ -563,6 +566,34 @@ node scripts/orchestrate.mjs outcome --run-dir <run>
 node scripts/wait-for.mjs command --run "npm view @acme/presets@0.1.0 version" --state <run>/waits/lib-release.json --run-dir <run>
 node scripts/wait-for.mjs pr --repo acme/lib --head changeset-release/main --base main --once
 node scripts/housekeep.mjs run --repo-dir ../lib --base main --branch feature/shared-presets --pr https://github.com/acme/lib/pull/12 --dry-run
+```
+
+#### Releasing a Library
+
+An epic can change a shared library and the application that uses it. The `## Repositories` section of its index lists the milestones of the library (``- `acme/kitchen-lib`: 01, 02``), and the orchestrator publishes them before the first milestone that needs them: `library milestones merged -> version pull request merged -> packages published -> application milestone, with the versions in its brief`.
+
+Set the library up once:
+
+1. **A release workflow** that runs on each push to the default branch, opens a version pull request while changesets are left, and publishes when none is (`changesets/action`, for example)
+2. **CI that starts by itself on that pull request**: GitHub holds the workflows of a pull request opened with `GITHUB_TOKEN` until a person approves them. Open it with the token of a GitHub App (`actions/create-github-app-token`, with write access to contents and pull requests), in the checkout step too. Without it, each release waits for the owner
+3. **The configuration of the library**, in its `.esp-skills/config.json`, on its default branch:
+
+   ```json
+   {
+     "version": 1,
+     "release": {
+       "branch": "changeset-release/main",
+       "workflow": "release.yml"
+     }
+   }
+   ```
+
+4. **Its checkout** on the PC of the orchestrator: beside the application, or named in `orchestrate.repos`, and up to date, since the run reads the configuration there
+
+`scripts/release.mjs` does the release with no session. It merges only a version pull request that holds every needed commit, at the commit whose CI passed, and `ship.merge_policy: human` in the library leaves that merge to the owner. A run stops the release, and says why, when no changeset was merged, when CI fails or when the workflow fails twice:
+
+```bash
+node scripts/release.mjs --repo acme/kitchen-lib --project-dir ../kitchen-lib --commits 1a2b3c4 --branch changeset-release/main --workflow release.yml --once
 ```
 
 ### Run Directories
@@ -658,6 +689,7 @@ A request goes from the product question to merged code through three documents,
 - **Review**: one reviewer subagent on the session model reads the documents as an iteration would and reports inconsistencies, gaps, wrong premises, sizing and loop risks; the A-Fix findings are applied and the others asked (`--skip-review` skips it)
 
 - **Parallel work**: the index can carry an optional `## Parallel Work` section: a `**Mode**` line (`auto` or `sequential`), then one list item per group of milestones with its exclusive resources (`- 03: gpu`, `- 05, 06: shared database, port 5173`). Milestones overlap only when none depends on the other, their `**Files**` lists are disjoint and present, and they share no resource. The section holds what is true of the work, never how many children run: that stays in the configuration. A sequential epic is as valid as a parallel one
+- **Several repositories**: the optional `## Repositories` section lists the milestones of other repositories (``- `acme/kitchen-lib`: 01, 02``). The index and the plans stay in one repository, and only the orchestrator runs such an epic (see [Releasing a Library](#releasing-a-library))
 - **Validation**: before it ends, the skill reads the index with `orchestrate.mjs intake --epic` and `pool --epic`, so an index the orchestrator cannot read is not delivered, and reports the parallel limit, the worker count and the milestones that cannot overlap, each with its reason
 - **Epic lock**: only one runner works an epic at a time. `esp-orchestrate` takes an epic lock under `runs.root`, and the loop prompt starts each iteration with `orchestrate.mjs lock --epic <index>`: the command prints JSON and exits 1 while a live orchestrator holds the epic (also when the session list cannot be read). The loop goes on only when the check says the lock is free, and ends when it is held or could not be checked. The check runs only at the start of an iteration, so stop a running loop, at once or when its iteration ends, before starting the orchestrator. A prompt written before the check never runs it: write it again with `esp-epic` to keep using the loop
 
