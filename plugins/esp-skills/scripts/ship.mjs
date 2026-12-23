@@ -47,6 +47,7 @@ import {
   cmdStop
 } from "./lib/ship/phases.mjs";
 import { cmdBaseSync } from "./lib/ship/base-sync.mjs";
+import { cmdCleanup } from "./lib/ship/cleanup.mjs";
 import { reviewLoop } from "./lib/ship/review-loop.mjs";
 import { readState, runDirOf, ShipError } from "./lib/ship/state.mjs";
 import { cmdRecord } from "./lib/ship/steps.mjs";
@@ -117,6 +118,12 @@ Commands:
                        base_sync: merged and rebased update base_sha, the first conflict returns
                        fix (one builder merges the base) and the next stops awaiting-human, fail
                        halts gates-exhausted (a failed stop when the key is not in halt_on)
+  cleanup              After the merge: bring the checkout to the new base and remove the local
+                       branch, the task worktree and the task branches of the run:
+                       { status: done|partial|pending|failed, summary, steps }. Reads the live pull
+                       request, so it also works later (a merge by a person or a queue): pending
+                       changes nothing. Uncommitted changes and unmerged work stay (partial). Run it
+                       from the main checkout, never from the worktree it removes
   budget               Elapsed wall time vs the track's max_wall_minutes
   scope                Inline track: changed files since the base vs max_files_changed
                        (--estimate <n> checks a planned file count instead)
@@ -370,6 +377,8 @@ export function run(argv, env = process.env) {
       return { output: cmdWorktree(options, env) };
     case "base-sync":
       return { output: cmdBaseSync(options, env) };
+    case "cleanup":
+      return { output: cmdCleanup(options, env) };
     case "budget":
       return { output: budgetCheck(readState(runDirOf(options)), now(env)) };
     case "scope":

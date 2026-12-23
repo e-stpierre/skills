@@ -397,7 +397,9 @@ export function buildOutcome(
   if (state.halt) derived = "halted";
   const carrier = last;
   const finalStatus = status ?? derived;
-  const commits = commitsSince(projectDir, state.base_sha);
+  // After the cleanup, HEAD is the new base: the saved facts tell the change.
+  const { final } = state;
+  const commits = final?.commits ?? commitsSince(projectDir, state.base_sha);
   const build = existsSync(join(dir, "state.json"))
     ? readJson(join(dir, "state.json"))
     : null;
@@ -428,7 +430,7 @@ export function buildOutcome(
     }
   }
   const loop = reviewLoop(dir, state, steps);
-  const files = filesSince(projectDir, state.base_sha);
+  const files = final?.files ?? filesSince(projectDir, state.base_sha);
   const buildStep = named("build");
   const gates =
     buildStep?.gates ??
@@ -444,7 +446,7 @@ export function buildOutcome(
         Object.keys(milestoneCommits).length
       ),
     files_changed: files,
-    commit: headOf(projectDir),
+    commit: final?.head ?? headOf(projectDir),
     pr: state.pr,
     gates,
     max_risk: runRisk,
@@ -488,6 +490,7 @@ export function buildOutcome(
         "method_reason",
         "failing"
       ]),
+      cleanup: pick(state.cleanup, ["status", "summary", "steps"]),
       stop: state.stop ?? undefined,
       halt: state.halt ?? undefined
     }

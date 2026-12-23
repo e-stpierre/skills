@@ -314,6 +314,7 @@ function deleteBranch(ctx, branch, pr) {
   const { repoDir, base, dryRun, env } = ctx;
   if (branch === base)
     return step("branch", branch, "kept", "the base branch is never deleted");
+  if (ctx.keepBranch) return step("branch", branch, "skipped", ctx.keepBranch);
   if (!branchExists(repoDir, branch))
     return step("branch", branch, "skipped", "no local branch");
   const { view, error } = ghPrView(pr, { cwd: repoDir, env });
@@ -483,6 +484,8 @@ export function housekeep(options, env = process.env) {
     branch: options.branch ?? null,
     dirty,
     keepOther: Boolean(options.keepOther),
+    // The reason the caller keeps the branch, when it does.
+    keepBranch: options.keepBranch ?? null,
     dryRun,
     env,
     planned: new Set(),
