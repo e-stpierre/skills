@@ -18,7 +18,13 @@ Either way, the method and the reason are logged as a decision (`phase: merge`) 
 `check` and `merge` take `--checks required|none-expected` (default `required`); any other value is a usage error (exit 2).
 
 - `required`: checks register a short time after a push, so an open pull request with no checks on a head committed within `fix-review.wait.checks_grace_seconds` (default 120) reports the checks condition `pending`, with `(not registered yet)`
-- `none-expected`: the pull request runs no checks (for example one opened with `GITHUB_TOKEN`, which triggers no workflows). The grace period is skipped, so no checks passes at once. Checks that do exist still count: a failing check fails the condition, a pending one keeps it pending
+- `none-expected`: the pull request runs no checks (for example in a repository with no CI). The grace period is skipped, so no checks passes at once. Checks that do exist still count: a failing check fails the condition, a pending one keeps it pending
+
+## CI Held for an Approval
+
+GitHub holds the workflow runs of some pull requests until a person approves them, for example one that a workflow opened with `GITHUB_TOKEN`. A held run registers no check, so it looks like a pull request with no CI. With `--checks required` and `merge.require_green_checks`, the script looks for held runs of the head commit: when there is one, the `ci-approval` condition fails with a link to it, and the outcome is `blocked`. The condition is listed only then.
+
+`ci-approval [pr]` lists the held runs alone, and exits 1 while there is one.
 
 ## Waiting for a Human Merge
 

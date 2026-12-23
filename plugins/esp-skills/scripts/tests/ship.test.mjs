@@ -1105,6 +1105,13 @@ describe("loops", () => {
     });
     assert.equal(timedOut.action, "fix");
     assert.equal(timedOut.timed_out, true);
+    const held = prLoopAction(s, "wait", {
+      status: "awaiting-human",
+      summary: "t",
+      outputs: { checks: { failing: [], held: [{ name: "CI", url: "u" }] } }
+    });
+    assert.equal(held.action, "stop");
+    assert.match(held.reason, /waiting for an approval/);
     assert.equal(
       prLoopAction({ ...s, interactive: "all" }, "wait", {
         status: "awaiting-human",

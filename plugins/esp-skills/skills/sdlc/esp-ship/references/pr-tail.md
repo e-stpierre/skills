@@ -43,7 +43,7 @@ Other work often lands while a task runs, and a conflict with it rarely needs a 
 3. Record the wait: pipe its output into `ship.mjs record fix-review-wait --run-dir <run-dir>`. Read its `status`, not the exit code: a timeout is `awaiting-human` with exit 0.
 4. `ship.mjs pr-loop --after wait`:
    - **`fix`**: run a fix round. `failing_checks` names the checks that failed on the head. With `timed_out: true`, log a B-Decide decision: the comments and checks that arrived are fixed without waiting longer
-   - **`stop`**: the task ends (the stop is recorded), for example on a closed pull request
+   - **`stop`**: the task ends (the stop is recorded), for example on a closed pull request, or when GitHub holds the CI of the head commit for an approval (`awaiting-human`, with the link: no fix round starts it, and a resumed run waits again)
 
 ## Fix Rounds
 

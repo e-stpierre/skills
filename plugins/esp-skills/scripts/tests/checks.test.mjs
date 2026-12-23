@@ -4,7 +4,9 @@ import {
   CHECK_FIELDS,
   checkBucket,
   classifyChecks,
-  fetchChecks
+  fetchChecks,
+  fetchHeldRuns,
+  heldReason
 } from "../lib/checks.mjs";
 
 class CustomError extends Error {}
@@ -56,6 +58,27 @@ describe("fetchChecks", () => {
     assert.throws(
       () => fetchChecks(run, 7, { ErrorClass: CustomError }),
       (err) => err instanceof CustomError && /HTTP 502/.test(err.message)
+    );
+  });
+});
+
+describe("fetchHeldRuns", () => {
+  test("lists the runs of the commit that wait for an approval", () => {
+    const held = [{ name: "CI", url: "https://github.com/o/r/actions/runs/1" }];
+    const { run, calls } = runner({ stdout: JSON.stringify(held) });
+    assert.deepEqual(fetchHeldRuns(run, "o/r", "abc"), held);
+    assert.match(calls[0][1], /^repos\/o\/r\/actions\/runs\?head_sha=abc&/);
+    assert.match(calls[0][1], /status=action_required/);
+    assert.match(heldReason(held), /CI \(https:.*runs\/1\)/);
+  });
+
+  test("finds none without the right to read runs, and throws otherwise", () => {
+    const denied = runner({ status: 1, stderr: "gh: Not Found (HTTP 404)" });
+    assert.deepEqual(fetchHeldRuns(denied.run, "o/r", "abc"), []);
+    const down = runner({ status: 1, stderr: "HTTP 502" });
+    assert.throws(
+      () => fetchHeldRuns(down.run, "o/r", "abc", { ErrorClass: CustomError }),
+      CustomError
     );
   });
 });

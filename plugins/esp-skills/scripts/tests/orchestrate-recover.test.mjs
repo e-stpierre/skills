@@ -267,7 +267,17 @@ describe("each row of the recovery table", () => {
       () => report("01", { status: "awaiting-human", summary }),
       null,
       ["critical", "critical-stop", "awaiting-human", 0]
-    ])
+    ]),
+    [
+      "CI held for an approval",
+      () =>
+        report("01", {
+          status: "awaiting-human",
+          summary: "CI is waiting for an approval: approve the held run"
+        }),
+      null,
+      ["ci-held", "critical-stop", "awaiting-human", 0]
+    ]
   ];
 
   for (const [name, left, given, [named, action, status, counted]] of rows)

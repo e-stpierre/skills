@@ -3,6 +3,7 @@
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { heldReason } from "../checks.mjs";
 import { collectRunArtifacts, readStepResults } from "../pr-body.mjs";
 import { appendDecision, now } from "../../runs.mjs";
 import { reviewLoop } from "./review-loop.mjs";
@@ -75,6 +76,13 @@ export function prLoopAction(
     const checks = failing.length > 0 ? { failing_checks: failing } : {};
     if (result.status === "done")
       return { action: "fix", round: done + 1, max_rounds: max, ...checks };
+    // No fix round starts a CI run that waits for an approval.
+    if (result.outputs?.checks?.held?.length > 0)
+      return {
+        action: "stop",
+        status: "awaiting-human",
+        reason: heldReason(result.outputs.checks.held)
+      };
     if (result.status === "awaiting-human" && interactive === "off")
       return {
         action: "fix",

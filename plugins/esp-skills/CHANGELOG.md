@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- CI that GitHub holds for an approval (a pull request opened with `GITHUB_TOKEN`) is no longer read as "no checks": the review wait ends at once, `esp-merge` refuses to merge (`ci-approval`), and `esp-orchestrate` asks the owner (`ci-held`), then goes on by itself after the approval
 - `esp-ship` no longer stops at the first blocked merge: `ship.mjs pr-loop --after merge` sends failing checks, unresolved threads and requested changes back to a fix round, up to `fix-review.max_ci_attempts` (2) attempts. `--resume` gives the attempts again instead of only retrying the merge, and `--resume --project-dir <worktree>` continues the run in the worktree that holds its branch
 - `esp-orchestrate` answers a pull request that still cannot merge (`pr-blocked`) with one fresh worker before it asks the owner, and one with pending checks or a moved base (`merge-wait`) with a resume
 - Recoveries of a unit restart when it advances. After `orchestrate.max_recoveries`, a last attempt runs on `orchestrate.models.last_attempt`; a `repeated-failure` then waits for the owner at `ask-important`, since no default is left to apply

@@ -151,6 +151,7 @@ Outcomes:
 
 - **`done`**: run the round with the comments that arrived and the failing checks in `outputs.checks.failing`
 - **`awaiting-human`** (timeout): in an interactive session (not a non-interactive session, not a subagent), ask whether to wait again or continue with what arrived, "wait again" first. On "wait again", run the same command with the same `--state` file. In a non-interactive session or a subagent, continue with the comments and checks that arrived. With `--run-dir`, log the choice with `runs.mjs decision` (`phase: fix-review`, `source: operator` for an answer, `policy` for the non-interactive continue)
+- **`awaiting-human`** with `outputs.checks.held`: GitHub holds the CI of the head commit until a person approves it. Waiting again or fixing does not start it: report the links and stop, with the items left as `--remaining`
 - **`failed`**: report the summary and go to the outcome with the items left as `--remaining`
 
 ### Classifying Items

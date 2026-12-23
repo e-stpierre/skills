@@ -116,6 +116,13 @@ A pull request the owner merged by hand lands with `record --unit <unit>` whatev
 - **Next child**: nothing new
 - **Stop trying**: never on a default: only the owner fixes it. After five failed checks (`check-failing`), tell the owner what is still missing
 
+### `ci-held`: GitHub Holds the CI for an Approval
+
+- **Facts**: the held workflow runs in the report or in the wait or merge step of the esp-ship run. No check starts before a person approves them, usually because a workflow opened the pull request with `GITHUB_TOKEN`
+- **First response**: `critical add` as for `critical`, with the action and the check command that `response.note` gives, then push it. On `critical-cleared` the unit goes again. Never merge it without its CI. Does not count
+- **Next child**: nothing new
+- **Stop trying**: never on a default: only a person approves the run
+
 ### `failure`: Any Other Failure
 
 - **Facts**: the report summary and the esp-ship blockers

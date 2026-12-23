@@ -1,6 +1,6 @@
 // CI checks of a pull request head, shared by wait-for-review, fix-review and
-// merge-ready: the `gh pr checks` fetch and the failing / pending / passing
-// classification.
+// merge-ready: the `gh pr checks` fetch, the failing / pending / passing
+// classification, and the workflow runs GitHub holds for an approval.
 
 export const CHECK_FIELDS = "name,state,bucket,link,workflow";
 
@@ -32,6 +32,35 @@ export function fetchChecks(
   if (res.status === 0 && out === "") return [];
   throw new ErrorClass(`gh pr checks failed: ${text.trim()}`);
 }
+
+/**
+ * The workflow runs of a commit that GitHub holds until someone approves them
+ * (a pull request opened with GITHUB_TOKEN, for example), as `{ name, url }`.
+ * A held run registers no check, so an empty check list does not show it. An
+ * approved run is no longer held: it gets a new attempt under the same ID. A
+ * token that cannot read the runs finds none.
+ */
+export function fetchHeldRuns(run, repo, sha, { ErrorClass = Error } = {}) {
+  const res = run([
+    "api",
+    `repos/${repo}/actions/runs?head_sha=${sha}&status=action_required&per_page=100`,
+    "--jq",
+    "[.workflow_runs[] | {name, url: .html_url}]"
+  ]);
+  const text = `${res.stderr ?? ""}\n${res.stdout ?? ""}`;
+  if (res.status !== 0) {
+    if (/HTTP 40[34]\b/.test(text)) return [];
+    throw new ErrorClass(`gh api actions/runs failed: ${text.trim()}`);
+  }
+  const out = String(res.stdout ?? "").trim();
+  return out === "" ? [] : JSON.parse(out);
+}
+
+/** Why a pull request with held runs cannot go on, and what clears it. */
+export const heldReason = (held) =>
+  `CI is waiting for an approval: approve the held workflow run(s) ${held
+    .map((r) => `${r.name} (${r.url})`)
+    .join(", ")}`;
 
 /**
  * Classify checks: `{ failing, pending, passing, scope }` names. With

@@ -88,7 +88,7 @@ Each condition in the report is `pass`, `fail` or `pending`, with a reason. The 
 - `pending`: only checks are still running. Wait for checks, then check again
 - `behind`: the branch is behind the base. Rebase, then check again
 - `conflict`: the branch conflicts with the base. Rebase and resolve, or halt
-- `blocked`: draft, changes requested, unresolved threads, failing checks, or no method. Merge reports it (`awaiting-human`)
+- `blocked`: draft, changes requested, unresolved threads, failing checks, CI held for an approval, or no method. Merge reports it (`awaiting-human`)
 - `protected`: branch protection or rulesets block the merge (for example a required approval). Merge reports it (`awaiting-human`)
 - `halted`: the run is halted, or a Halt decision is not lifted. Merge reports it (`halted`)
 - `queued`: already in the merge queue, or auto-merge already on. Merge reports it (`done`)

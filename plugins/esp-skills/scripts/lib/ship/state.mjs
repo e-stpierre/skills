@@ -419,11 +419,13 @@ export const REPAIRABLE = ["checks", "threads", "changes-requested"];
 /**
  * What a fix round can clear in a blocked merge (a `merge` step record), as a
  * list of condition names; empty when the merge was not blocked, or when it
- * also needs something no fix gives (a draft).
+ * also needs something no fix gives (a draft, a CI run held for an approval).
  */
 export function repairable(merge, { fixCi = true } = {}) {
   const { outcome, conditions = {} } = merge?.outputs ?? {};
-  if (outcome !== "blocked" || conditions.draft === "fail") return [];
+  if (outcome !== "blocked") return [];
+  if (["draft", "ci-approval"].some((name) => conditions[name] === "fail"))
+    return [];
   const failing = REPAIRABLE.filter((name) => conditions[name] === "fail");
   return !fixCi && failing.includes("checks") ? [] : failing;
 }

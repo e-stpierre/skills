@@ -44,7 +44,9 @@ import {
   housekeepUnit,
   isWaitUnit,
   LANDED,
+  quoteArg,
   refreshBlocked,
+  SCRIPTS_DIR,
   unitRunDir
 } from "./units.mjs";
 
@@ -75,6 +77,8 @@ export const RECOVERIES = {
   "usage-limit": { action: "wait", counts: false },
   // Billing, an expired login, a missing secret
   critical: { action: "critical-stop", counts: false },
+  // GitHub holds the workflow runs of the pull request for an approval
+  "ci-held": { action: "critical-stop", counts: false },
   // Any other failure
   failure: { action: "investigate", counts: true }
 };
@@ -101,6 +105,7 @@ const CASE_NOTES = {
   "pr-blocked":
     "Start the unit again: a fresh worker tries to clear the pull request. When the report says the base branch is broken, record it with --case ci instead",
   "merge-wait": "Start the unit again: it waits for the checks and merges",
+  "ci-held": `Only a person approves a held workflow run. Record it with critical add --units <id> --cause other --action "approve the held workflow run of <pr>" --check "node ${quoteArg(join(SCRIPTS_DIR, "merge-ready.mjs").replace(/\\/g, "/"))} ci-approval <pr>", and push it`,
   quiet: "Stop the quiet child, then start a new one that continues the unit",
   [REPEATED]:
     "The unit used up its recoveries: only the owner sends it again, with unit retry --by owner"
@@ -138,6 +143,7 @@ const HALTS = {
 const WORDING = [
   // The words of Claude Code itself: a report that talks about limits is none.
   ["usage-limit", /\b(?:hit|reached) your (?:[\w-]+ )?limit\b/i],
+  ["ci-held", /\bCI is waiting for an approval\b|\baction_required\b/i],
   [
     "critical",
     /\bbilling\b|\bspending limit\b|\bnot logged in\b|\bexpired\b[^.]*\b(?:login|token|credentials?)\b|\b(?:login|token|credentials?)\b[^.]*\bexpired\b|\bmissing\b[^.]*\bsecrets?\b|\bsecrets?\b[^.]*\b(?:missing|not set)\b/i
@@ -275,6 +281,7 @@ function mergeCase(ship) {
   if (steps.some((s) => Date.parse(s.at ?? "") > last)) return null;
   if (repairable(merge).length > 0) return ["pr-blocked"];
   const { outcome, conditions } = merge.outputs ?? {};
+  if (conditions?.["ci-approval"] === "fail") return ["ci-held"];
   if (outcome === "conflict") return ["conflict"];
   if (outcome === "behind" || outcome === "pending") return ["merge-wait"];
   // An approval, a protection rule or a draft: only the owner clears it.
