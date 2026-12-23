@@ -635,8 +635,7 @@ describe("several repositories", () => {
       }
     }).graph;
   const rows = (...lines) => lines.map((l) => `- [ ] ${l}\n`).join("");
-  const REPOS =
-    "\n## Repositories\n\n- `acme/kitchen-lib`: 01, 02\n";
+  const REPOS = "\n## Repositories\n\n- `acme/kitchen-lib`: 01, 02\n";
   const four = (repos = REPOS, plans = {}) =>
     epic(
       rows(
@@ -702,7 +701,10 @@ describe("several repositories", () => {
   });
 
   test("a missing or wrong checkout stops the intake and names the setting", () => {
-    assert.match(refused(four()), /no checkout beside[\s\S]*orchestrate\.repos/);
+    assert.match(
+      refused(four()),
+      /no checkout beside[\s\S]*orchestrate\.repos/
+    );
     checkout("kitchen-lib", "acme/other");
     const text = refused(four());
     assert.match(text, /acme\/kitchen-lib/);
@@ -744,7 +746,10 @@ describe("several repositories", () => {
     git(shop, "push", "-q", "origin", "main");
     const merged = (id) => id !== "04";
     assert.deepEqual(untickedRows(graph, merged), ["02", "03"]);
-    const alone = { ...graph, units: graph.units.filter((u) => u.repo === "o/shop") };
+    const alone = {
+      ...graph,
+      units: graph.units.filter((u) => u.repo === "o/shop")
+    };
     assert.deepEqual(untickedRows(alone, merged), []);
   });
 

@@ -694,7 +694,10 @@ describe("what record refuses", () => {
     report("01", { status: "paused" });
     shipRun("01", stop("paused", "Context is full"));
     record("01");
-    assert.throws(() => record("01"), /only a running unit, or one whose pull request was merged/);
+    assert.throws(
+      () => record("01"),
+      /only a running unit, or one whose pull request was merged/
+    );
     restart("01");
     assert.throws(() => record("01"), /Nothing to record for unit 01/);
     report("01", { status: "failed", at: LATER, summary: "It burned" });
@@ -811,7 +814,11 @@ describe("the limit on recoveries", () => {
     assert.equal(die().recoveries, 2);
     // Opening the pull request is progress too, once.
     github("OPEN");
-    shipRun("01", { pr: PR }, { M1: { status: "done" }, M2: { status: "done" } });
+    shipRun(
+      "01",
+      { pr: PR },
+      { M1: { status: "done" }, M2: { status: "done" } }
+    );
     assert.equal(die().recoveries, 1);
     assert.equal(die().recoveries, 2);
   });

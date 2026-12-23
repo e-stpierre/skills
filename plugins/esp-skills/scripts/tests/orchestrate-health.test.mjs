@@ -104,7 +104,10 @@ describe("health", () => {
     assert.match(out.reason, /no wait will wake it/);
     assert.match(out.resume, /--resume --run-dir .*2026-03-02-bakery/);
     sleeping();
-    assert.equal(health(60, session("idle"), { alive: false }).status, "stalled");
+    assert.equal(
+      health(60, session("idle"), { alive: false }).status,
+      "stalled"
+    );
     assert.equal(health(120, session("idle")).status, "stalled");
   });
 

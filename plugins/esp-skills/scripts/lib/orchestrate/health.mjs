@@ -124,7 +124,12 @@ export function cmdHealth(options, env = process.env, opts = {}) {
   const at = now(env).getTime();
   const alive = opts.alive ?? isAlive;
   const runs = found.map((run) => {
-    const out = { id: run.id, title: run.title, repo: run.repo, run_dir: run.path };
+    const out = {
+      id: run.id,
+      title: run.title,
+      repo: run.repo,
+      run_dir: run.path
+    };
     let health;
     try {
       health = healthOf(run.path, { at, staleMs, sessions, alive });

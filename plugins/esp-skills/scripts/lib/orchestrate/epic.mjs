@@ -660,7 +660,9 @@ export function epicGraph(
   }
 ) {
   const configOfRepo = (name) =>
-    repoKey(name) === repoKey(repo) ? config : others.get(repoKey(name))?.config;
+    repoKey(name) === repoKey(repo)
+      ? config
+      : others.get(repoKey(name))?.config;
   const shipped = epic.milestones.map((m) => {
     const other = m.repo ? others.get(repoKey(m.repo)) : null;
     return normalizeUnit(

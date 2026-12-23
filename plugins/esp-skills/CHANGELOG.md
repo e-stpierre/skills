@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.19.0
 
 - An epic can span several repositories. The optional `## Repositories` section of its index lists the milestones of the other ones; each unit then gets its own checkout (`orchestrate.repos`, or a sibling folder), the Desktop workers open in each repository, and a milestone of another repository never ticks the index: a later one does
 - New `release` configuration (`branch`, `workflow`, `checks`) for a library that publishes through a version pull request, and new `release.mjs`: before a milestone that needs merged library work, `esp-orchestrate` waits for the version pull request, merges it once its CI passed and waits for the packages, with no session. The brief of the next milestone gives the published versions
