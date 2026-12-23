@@ -398,6 +398,53 @@ describe("only", () => {
   });
 });
 
+describe("several repositories", () => {
+  const lib = { repo: "acme/kitchen-lib" };
+
+  test("units of two repositories run together, unless they share a resource", () => {
+    const bare = { files: null, files_missing: ["T1"] };
+    assert.deepEqual(
+      starts(schedule([ship("a", { ...lib, ...bare }), ship("b", bare)])),
+      ["a", "b"]
+    );
+    assert.deepEqual(
+      starts(
+        schedule([
+          ship("a", { ...lib, resources: ["gpu"] }),
+          ship("b", { resources: ["gpu"] })
+        ])
+      ),
+      ["a"]
+    );
+  });
+
+  test("a release starts as a wait after its milestones, and holds what needs it", () => {
+    const units = [
+      ship("a", lib),
+      other("a-release", "release", { ...lib, depends_on: ["a"] }),
+      ship("b", { depends_on: ["a", "a-release"] })
+    ];
+    assert.deepEqual(starts(schedule(units)), ["a"]);
+    const out = schedule(units, { a: "merged" });
+    assert.deepEqual(starts(out), ["a-release"]);
+    assert.equal(out.start[0].wait, true);
+    assert.deepEqual(
+      starts(schedule(units, { a: "merged", "a-release": "done" })),
+      ["b"]
+    );
+  });
+
+  test("only keeps the release its milestones need, and no other", () => {
+    const units = [
+      ship("01", lib),
+      other("01-release", "release", { ...lib, depends_on: ["01"] }),
+      ship("02", { depends_on: ["01", "01-release"] })
+    ];
+    assert.ok(scopeOf({ units }, "01,02").has("01-release"));
+    assert.ok(!scopeOf({ units }, "01").has("01-release"));
+  });
+});
+
 describe("restarted waits", () => {
   test("a wait a resume marked to restart is offered again", () => {
     const units = [other("c1", "check"), other("a1", "await-pr"), ship("s")];
@@ -440,6 +487,29 @@ describe("pool", () => {
     assert.equal(out.workers, 5);
     assert.deepEqual(out.units, ["a", "b", "c"]);
     assert.equal(out.reason, null);
+  });
+
+  test("each repository gets its own workers, the spare ones in the home repository", () => {
+    const lib = { repo: "acme/kitchen-lib", repo_dir: "/kitchen-lib" };
+    const units = [
+      ship("a", lib),
+      ship("b", { ...lib, files: ["src/a.js"] }),
+      other("a-release", "release", { ...lib, depends_on: ["a", "b"] }),
+      ship("c"),
+      ship("d")
+    ];
+    const out = poolOf({ epic: { repo: "o/shop" }, units }, () => false, {
+      max: 3,
+      spare: 2
+    });
+    assert.deepEqual(
+      out.repos.map((r) => [r.repo, r.repo_dir, r.workers]),
+      [
+        ["acme/kitchen-lib", "/kitchen-lib", 1],
+        ["o/shop", "/shop", 4]
+      ]
+    );
+    assert.equal(out.workers, 5);
   });
 
   test("independent units without file lists give 3 workers and are named", () => {

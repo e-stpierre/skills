@@ -4,12 +4,12 @@
 // Two units may run together only when that is clearly safe: the graph is not
 // sequential, neither depends on the other, both list their files and the
 // lists do not overlap, and they share no exclusive resource. A unit with no
-// file list runs beside no other one. No milestone that conflicts with a fix
+// file list runs beside no other one of its repository. No milestone that conflicts with a fix
 // held for a file or a resource starts before that fix. An investigation is
 // read-only, so it conflicts with nothing, but it counts toward max_parallel
 // like every child.
-// A check, an await-pr still looking for its pull request and a gate have no
-// session: they take no slot and conflict with nothing.
+// A check, a release, an await-pr still looking for its pull request and a gate
+// have no session: they take no slot and conflict with nothing.
 //
 // Both commands only read. The session starts the units and opens the workers.
 
@@ -17,9 +17,9 @@ import { filesOverlap } from "../../plan.mjs";
 import { now } from "../../runs.mjs";
 import { configOf, runDirOf, stringOption } from "../ship/state.mjs";
 import { isLanded, parseEpic, readEpic } from "./epic.mjs";
-import { topoOrder } from "./graph.mjs";
+import { isSameRepo, topoOrder } from "./graph.mjs";
 import { criticalHoldOf } from "./limits.mjs";
-import { isWaitUnit, LANDED } from "./units.mjs";
+import { isWaitUnit, LANDED, WAIT_KINDS } from "./units.mjs";
 import { readQueue } from "./queue.mjs";
 import {
   MAX_PARALLEL_LIMIT,
@@ -60,6 +60,13 @@ export function scopeOf(graph, only) {
     for (let i = Math.min(a, b); i <= Math.max(a, b); i++)
       kept.add(units[i].id);
   }
+  // A release belongs to the milestones that need it, and to no range.
+  for (const unit of units)
+    if (unit.kind === "release") {
+      if (units.some((u) => u.depends_on?.includes(unit.id) && kept.has(u.id)))
+        kept.add(unit.id);
+      else kept.delete(unit.id);
+    }
   return kept;
 }
 
@@ -105,13 +112,17 @@ function sharedFiles(a, b) {
 
 /** What keeps two independent units apart. */
 function pairFacts(a, b) {
+  // Two repositories share no file, so a missing list says nothing about them.
+  const apart = Boolean(a.repo && b.repo) && !sameRepo(a, b);
   const own = new Set((b.resources ?? []).map((r) => r.toLowerCase()));
   return {
     resources: unique((a.resources ?? []).map((r) => r.toLowerCase())).filter(
       (r) => own.has(r)
     ),
     files: sharedFiles(a, b),
-    missing_files: [a, b].filter((u) => !hasFiles(u)).map((u) => u.id)
+    missing_files: apart
+      ? []
+      : [a, b].filter((u) => !hasFiles(u)).map((u) => u.id)
   };
 }
 
@@ -395,7 +406,9 @@ function peakReason({ ships, sequential, free, peak, max, missing, apart }) {
 
 /**
  * The workers a graph needs: min(max, peak) + spare, where the peak is the
- * largest number of unfinished ship units that may run together.
+ * largest number of unfinished ship units that may run together. With several
+ * repositories, each one gets its own peak, since a worker stays in one.
+ * - repos: the workers of each repository, in checklist order
  * - units: the units behind the peak
  * - missing_files: the units that only a missing file list keeps from
  *   overlapping another one, with the tasks that lack it
@@ -426,13 +439,39 @@ export function poolOf(graph, landed, { max, spare }) {
     });
   const set = largestSet(ships, (a, b) => compatible.get(a.id).has(b.id), max);
   // With no milestone yet (a plan to write first), one worker still runs it.
-  const work = left.some((u) => !["gate", "check"].includes(u.kind));
+  const work = left.some((u) => !["gate", ...WAIT_KINDS].includes(u.kind));
   const peak = set.length || (work ? 1 : 0);
+  // A worker only takes units of its own repository.
+  const groups = new Map();
+  for (const unit of left) {
+    if (["gate", ...WAIT_KINDS].includes(unit.kind)) continue;
+    const repo = unit.repo ?? graph.epic?.repo ?? null;
+    const key = String(repo ?? "").toLowerCase();
+    if (!groups.has(key))
+      groups.set(key, { repo, repo_dir: unit.repo_dir ?? null, ships: [] });
+    if (unit.kind === "ship") groups.get(key).ships.push(unit);
+  }
+  const repos = [...groups.values()].map((g) => ({
+    repo: g.repo,
+    repo_dir: g.repo_dir,
+    workers:
+      groups.size === 1
+        ? peak
+        : largestSet(g.ships, (a, b) => compatible.get(a.id).has(b.id), max)
+            .length || 1
+  }));
+  // The spare workers go to the home repository, or to the first one.
+  const home = repos.find((r) => isSameRepo(r.repo, graph.epic?.repo));
+  if (repos.length > 0) (home ?? repos[0]).workers += spare;
   const missingFiles = ships
     .filter((u) => missing.has(u.id))
     .map((u) => ({ id: u.id, tasks: u.files_missing ?? [] }));
   return {
-    workers: Math.min(max, peak) + spare,
+    workers:
+      repos.length > 0
+        ? repos.reduce((n, r) => n + r.workers, 0)
+        : Math.min(max, peak) + spare,
+    repos,
     peak,
     max_parallel: max,
     pool_spare: spare,

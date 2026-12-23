@@ -42,7 +42,14 @@ import {
   startedRun,
   worktreePathOf
 } from "./launch-background.mjs";
-import { isWaitUnit, LANDED, quoteArg, unitRunDir } from "./units.mjs";
+import {
+  indexFacts,
+  isWaitUnit,
+  LANDED,
+  quoteArg,
+  releasedPackages,
+  unitRunDir
+} from "./units.mjs";
 import { isOutside, poolOf as plannedPool, scopeOf } from "./schedule.mjs";
 import {
   MAX_PARALLEL_LIMIT,
@@ -206,6 +213,8 @@ export function listWorkers(options) {
   const config = configOf(state.config_snapshot);
   const countText = stringOption(options.count);
   let size;
+  // What each repository of the plan needs, when it has several.
+  let repos = [];
   if (countText !== null) {
     size = Number(countText);
     if (!Number.isInteger(size) || size < 0)
@@ -219,14 +228,28 @@ export function listWorkers(options) {
     const scope = scopeOf(graph, state.settings.only);
     const done = (id) =>
       LANDED.has(state.units[id]?.status) || isOutside(scope, id);
-    size = plannedPool(graph, done, {
+    const planned = plannedPool(graph, done, {
       max: Math.min(state.settings.max_parallel, MAX_PARALLEL_LIMIT),
       spare: config.orchestrate?.pool_spare ?? 2
-    }).workers;
+    });
+    size = planned.workers;
+    if (planned.repos.length > 1) repos = planned.repos;
   }
   const workers = workersOf(state);
   const open = workers.filter((w) => ["free", "assigned"].includes(w.status));
-  const missing = Math.max(0, size - open.length);
+  // The folder each missing worker opens in: null for the one of this session.
+  const folders = [];
+  if (repos.length === 0)
+    folders.push(...Array(Math.max(0, size - open.length)).fill(null));
+  const home = commonDirOf(state.project_dir);
+  for (const { repo_dir: folder, workers: needed } of repos) {
+    const common = commonDirOf(folder);
+    const have = open.filter((w) => sameRepo(w, common)).length;
+    folders.push(
+      ...Array(Math.max(0, needed - have)).fill(common === home ? null : folder)
+    );
+  }
+  const missing = folders.length;
   let next = workers.reduce(
     (n, w) => Math.max(n, Number(w.id.slice(1)) || 0),
     0
@@ -234,7 +257,7 @@ export function listWorkers(options) {
   const model = orchestratorModel(options, config);
   const run = slug(basename(dir));
   const calls = [];
-  for (let i = 0; i < missing; i++) {
+  for (const folder of folders) {
     const id = `W${++next}`;
     calls.push({
       ...call(
@@ -245,10 +268,11 @@ export function listWorkers(options) {
           model,
           initiation: "user_asked",
           use_worktree: true,
+          ...(folder ? { cwd: folder } : {}),
           background: `This session is worker ${id} of the pool of an esp-orchestrate run (${slash(dir)}). The orchestrator session sends it the brief of one unit at a time by message, sets its model per unit, and clears it once the unit is recorded as finished. It works only in its own worktree.`,
           prompt: `You are worker ${id} of the orchestrator run ${slash(dir)}. Take no work yet: reply READY and end your turn. Your work comes later, by message.`
         },
-        "Only on a turn the owner typed. The app opens it in a worktree of its own (use_worktree)"
+        `Only on a turn the owner typed. The app opens it in a worktree of its own (use_worktree)${folder ? `. The owner must have trusted ${slash(folder)} in Desktop: when the app asks for it, tell them, and make this call again once they did` : ""}`
       ),
       worker: id,
       then: `child started ${id} --session-id <session ID> --worktree <its worktree>`
@@ -428,9 +452,6 @@ export function assignWorker(options, env = process.env) {
     ...leftWorktrees(state, id)
   ]);
   const attempt = (entry?.attempts ?? 0) + 1;
-  const others = Object.entries(state.units).filter(
-    ([other, e]) => other !== id && e.status === "running"
-  );
   const resume = startedRun(unit, dir);
   const brief = writeChildBrief(unit, {
     runDir: dir,
@@ -438,7 +459,8 @@ export function assignWorker(options, env = process.env) {
     attempt,
     base,
     epic: graph.epic ?? null,
-    alone: others.length === 0,
+    ...indexFacts(unit, graph, state),
+    released: releasedPackages(unit, graph, state),
     resume,
     pr: openPrOf(unit, entry, resume),
     autonomy: state.settings.autonomy ?? config.orchestrate?.autonomy,

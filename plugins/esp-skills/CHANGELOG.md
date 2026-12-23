@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- An epic can span several repositories. The optional `## Repositories` section of its index lists the milestones of the other ones; each unit then gets its own checkout (`orchestrate.repos`, or a sibling folder), the Desktop workers open in each repository, and a milestone of another repository never ticks the index: a later one does
+- New `release` configuration (`branch`, `workflow`, `checks`) for a library that publishes through a version pull request, and new `release.mjs`: before a milestone that needs merged library work, `esp-orchestrate` waits for the version pull request, merges it once its CI passed and waits for the packages, with no session. The brief of the next milestone gives the published versions
 - CI that GitHub holds for an approval (a pull request opened with `GITHUB_TOKEN`) is no longer read as "no checks": the review wait ends at once, `esp-merge` refuses to merge (`ci-approval`), and `esp-orchestrate` asks the owner (`ci-held`), then goes on by itself after the approval
 - `esp-ship` no longer stops at the first blocked merge: `ship.mjs pr-loop --after merge` sends failing checks, unresolved threads and requested changes back to a fix round, up to `fix-review.max_ci_attempts` (2) attempts. `--resume` gives the attempts again instead of only retrying the merge, and `--resume --project-dir <worktree>` continues the run in the worktree that holds its branch
 - `esp-orchestrate` answers a pull request that still cannot merge (`pr-blocked`) with one fresh worker before it asks the owner, and one with pending checks or a moved base (`merge-wait`) with a resume

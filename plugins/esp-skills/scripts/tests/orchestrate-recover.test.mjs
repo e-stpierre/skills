@@ -499,6 +499,80 @@ describe("an await-pr unit", () => {
   });
 });
 
+describe("a release unit", () => {
+  const LIB = { repo: "acme/kitchen-lib", repo_dir: "/kitchen-lib" };
+  const setupRelease = () => {
+    setup({
+      units: [
+        ship("01", LIB),
+        ship("01-release", {
+          ...LIB,
+          kind: "release",
+          depends_on: ["01"],
+          release: {
+            branch: "changeset-release/main",
+            workflow: "release.yml",
+            checks: "required"
+          },
+          settings: { merge: "auto", checks: "required" }
+        }),
+        ship("02", { depends_on: ["01", "01-release"] })
+      ],
+      statuses: { "01": "merged", "01-release": "pending", "02": "pending" }
+    });
+    updateState(dir, (s) => {
+      s.units["01"].merge_commit = "aaa1111";
+    });
+  };
+  const option = (args, name) => args[args.indexOf(name) + 1];
+  const version = {
+    number: 34,
+    url: "https://github.com/acme/kitchen-lib/pull/34",
+    merge_commit: "bbb2222"
+  };
+
+  test("waits for the merge commits of its milestones, then keeps what was published", () => {
+    setupRelease();
+    const started = cli("wait", "start", "01-release");
+    assert.match(started.command, /release\.mjs/);
+    assert.equal(option(started.args, "--commits"), "aaa1111");
+    assert.equal(option(started.args, "--workflow"), "release.yml");
+    assert.ok(!started.args.includes("--after"));
+    const packages = [{ name: "@acme/kitchen", version: "1.2.0" }];
+    const result = { status: "done", outputs: { pr: version, packages } };
+    cli("wait", "record", "01-release", "--result", JSON.stringify(result));
+    assert.equal(entry("01-release").status, "done");
+    assert.equal(entry("01-release").merge_commit, "bbb2222");
+    assert.deepEqual(entry("01-release").packages, packages);
+    assert.deepEqual(
+      schedule().start.map((u) => u.id),
+      ["02"]
+    );
+  });
+
+  test("that failed starts again after its fix, and waits for that commit too", () => {
+    setupRelease();
+    cli("wait", "start", "01-release");
+    const failed = { status: "failed", summary: "no changeset" };
+    cli("wait", "record", "01-release", "--result", JSON.stringify(failed));
+    assert.equal(entry("02").status, "blocked");
+    cli(
+      ...["unit", "add", "changeset", "--kind", "fix"],
+      ...["--repo", LIB.repo, "--blocks", "01-release"],
+      ...["--files", ".changeset/oven.md", "--brief", "Add the changeset"]
+    );
+    updateState(dir, (s) => {
+      Object.assign(s.units.changeset, {
+        status: "merged",
+        merge_commit: "ccc3333"
+      });
+    });
+    const again = cli("wait", "start", "01-release");
+    assert.equal(option(again.args, "--commits"), "aaa1111");
+    assert.equal(option(again.args, "--after"), "ccc3333");
+  });
+});
+
 describe("a check unit", () => {
   test("waits for its command; a failed wait stops it and blocks its dependents", () => {
     const check = { kind: "check", command: "true", settings: {} };

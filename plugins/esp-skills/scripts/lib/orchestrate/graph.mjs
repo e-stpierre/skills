@@ -43,10 +43,18 @@ export const UNIT_KINDS = [
   "gate",
   "adopt",
   "await-pr",
-  "check"
+  "check",
+  "release"
 ];
 /** Every kind that can merge a pull request and so needs a repository. */
-export const REPO_KINDS = ["ship", "plan", "fix", "adopt", "await-pr"];
+export const REPO_KINDS = [
+  "ship",
+  "plan",
+  "fix",
+  "adopt",
+  "await-pr",
+  "release"
+];
 export const GRAPH_MODES = ["sequential", "auto"];
 export const SETTING_KEYS = [
   "merge",
@@ -60,7 +68,7 @@ export const SETTING_KEYS = [
 ];
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+export const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const PR_URL = /^https?:\/\/[^\s/]+\/([^\s/]+\/[^\s/]+)\/pull\/\d+\/?$/;
 
 const isObject = (v) =>
@@ -153,6 +161,13 @@ function checkKindFields(unit, where, fail) {
       if (!isText(unit.command)) fail(`${where}: a check unit needs a command`);
       if (unit.cwd !== undefined && unit.cwd !== null && !isText(unit.cwd))
         fail(`${where}.cwd: expected a directory or null`);
+      break;
+    case "release":
+      for (const key of ["branch", "workflow"])
+        if (!isText(unit.release?.[key]))
+          fail(`${where}: a release unit needs release.${key}`);
+      if (!unit.depends_on?.length)
+        fail(`${where}: a release unit depends on the units it releases`);
       break;
     case "ship":
       if (!isText(unit.brief) && !isText(unit.plan_path))
@@ -376,13 +391,24 @@ export function normalizeUnit(unit, { mergePolicy, maxRounds }) {
     files: unit.files ?? null,
     files_missing: unit.files_missing ?? [],
     resources: unit.resources ?? [],
-    run_dir: unit.run_dir ?? null
+    run_dir: unit.run_dir ?? null,
+    // How the repository releases: { branch, workflow, checks }
+    ...(unit.kind === "release" ? { release: unit.release } : {})
   };
 }
 
 // ---------------------------------------------------------------------------
 // Repositories
 // ---------------------------------------------------------------------------
+
+/** Whether two owner/name are the same repository; an unknown one never is. */
+export const isSameRepo = (a, b) =>
+  Boolean(a && b) && a.toLowerCase() === b.toLowerCase();
+
+/** Whether a unit works in another repository than the index of its epic. */
+export const isAway = (graph, unit) =>
+  Boolean(graph.epic?.repo && unit.repo) &&
+  !isSameRepo(graph.epic.repo, unit.repo);
 
 /** owner/name of a GitHub remote URL (HTTPS or SSH), or null. */
 export function repoOfRemote(url) {

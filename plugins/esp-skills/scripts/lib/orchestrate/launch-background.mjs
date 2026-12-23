@@ -43,7 +43,12 @@ import {
   readState,
   updateState
 } from "./state.mjs";
-import { isWaitUnit, unitRunDir } from "./units.mjs";
+import {
+  indexFacts,
+  isWaitUnit,
+  releasedPackages,
+  unitRunDir
+} from "./units.mjs";
 
 export const LAUNCHER = "background";
 export const CHILD_COMMANDS = ["start", "state", "stop", "open"];
@@ -494,9 +499,6 @@ export function startChild(options, env = process.env) {
   });
 
   const attempt = (entry?.attempts ?? 0) + 1;
-  const others = Object.entries(state.units).filter(
-    ([other, e]) => other !== id && e.status === "running"
-  );
   const resume = startedRun(unit, dir);
   const brief = writeChildBrief(unit, {
     runDir: dir,
@@ -504,7 +506,8 @@ export function startChild(options, env = process.env) {
     attempt,
     base,
     epic: graph.epic ?? null,
-    alone: others.length === 0,
+    ...indexFacts(unit, graph, state),
+    released: releasedPackages(unit, graph, state),
     resume,
     pr: openPrOf(unit, entry, resume),
     autonomy: state.settings.autonomy ?? config.orchestrate?.autonomy

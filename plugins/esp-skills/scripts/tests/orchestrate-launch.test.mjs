@@ -991,6 +991,22 @@ describe("desktop worker pool", () => {
     );
   });
 
+  test("the missing workers of another repository open in its checkout", () => {
+    const lib = join(dir, "kitchen lib");
+    git(dir, "clone", "--quiet", origin, lib);
+    setupRun([
+      noMerge("01", { repo: "acme/kitchen-lib", repo_dir: lib }),
+      noMerge("02")
+    ]);
+    openWorker(1);
+    const out = launch("workers");
+    const cwds = out.calls.map((c) => c.input.cwd ?? null);
+    assert.equal(cwds.filter((c) => c === lib).length >= 1, true);
+    const call = out.calls.find((c) => c.input.cwd === lib);
+    assert.match(call.note, /must have trusted .*kitchen lib/);
+    assert.ok(cwds.every((c) => c === lib || c === null));
+  });
+
   test("the workers are archived at the end of the run, once nothing is left uncommitted", () => {
     setupRun([noMerge("01")]);
     openWorker(1);

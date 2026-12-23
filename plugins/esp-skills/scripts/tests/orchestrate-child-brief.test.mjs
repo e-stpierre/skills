@@ -165,6 +165,25 @@ describe("child briefs", () => {
       );
   });
 
+  test("a unit of another repository never ticks the index, and a later one ticks for it", () => {
+    const unit = unitOf("ship");
+    const epic = { index, slug: "bakery", title: "Bakery", repo: "o/shop" };
+    const away = childBrief(unit, optionsOf({ epic, away: true }));
+    assert.match(away, /in another repository, o\/shop: .* tick no row/);
+    assert.doesNotMatch(away, /tick its row/);
+    const next = childBrief(unit, optionsOf({ alone: true, merged: ["01"] }));
+    assert.match(next, /row is still open, among 01\./);
+  });
+
+  test("the brief gives the released versions", () => {
+    const line = "acme/kitchen-lib published @acme/kitchen 1.2.0";
+    const { path } = writeChildBrief(
+      unitOf("ship"),
+      optionsOf({ released: [line] })
+    );
+    assert.ok(readFileSync(path, "utf8").includes(line));
+  });
+
   test("an adopt brief takes over its pull request, and needs one", () => {
     const text = childBrief(unitOf("adopt"), optionsOf());
     assert.match(text, /--pr https:\/\/github\.com\/o\/bakery\/pull\/7/);

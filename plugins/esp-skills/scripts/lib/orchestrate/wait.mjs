@@ -340,7 +340,7 @@ export function githubSource({ dir, io }) {
         key: `pr:${unit.id}:${pr}:MERGED`,
         type: "pr-merged",
         unit: unit.id,
-        text: `${pr} was merged. Next: record --unit ${unit.id}`
+        text: `${pr} was merged. Next: ${unit.kind === "release" ? `unit retry ${unit.id}: the release goes on` : `record --unit ${unit.id}`}`
       });
     else if (prState === "CLOSED")
       drafts.push({

@@ -201,9 +201,13 @@ const TEMPLATES = {
       ""
     ];
     if (!ctx.epic) lines.push("- No index: this unit ticks no milestone row.");
+    else if (ctx.away)
+      lines.push(
+        `- The index and the plan are in another repository, ${ctx.epic.repo}: read them there, change nothing in it, and tick no row.`
+      );
     else if (ctx.alone)
       lines.push(
-        `- This unit runs alone: before esp-ship starts, tick its row in the \`## Milestones\` of ${pathArg(ctx.epic.index)}, in one commit on its branch (skip it when that commit is already there). The merge lands the tick (D4).`
+        `- This unit runs alone: before esp-ship starts, tick its row in the \`## Milestones\` of ${pathArg(ctx.epic.index)}, in one commit on its branch (skip it when that commit is already there).${ctx.merged.length > 0 ? ` Tick with it the merged milestones whose row is still open, among ${ctx.merged.join(", ")}.` : ""} The merge lands the tick (D4).`
       );
     else
       lines.push(
@@ -369,7 +373,8 @@ function render(unit, ctx, cap) {
  * directory of the orchestrator; `worktree` the checkout the child starts in;
  * `attempt` the number of this child for the unit; `epic` the epic of the
  * graph (its `index` holds the decisions and build rules); `alone` whether no
- * other unit runs beside it (D4); `decisions` and `notes` lists of lines;
+ * other unit runs beside it (D4), `away` whether the index is in another
+ * repository, `merged` the milestones already merged; `decisions` and `notes` lists of lines;
  * `prelude` the lines of a first section, run before the work.
  */
 export function childBrief(unit, options) {
@@ -386,6 +391,8 @@ export function childBrief(unit, options) {
     base: options.base ?? "main",
     epic: options.epic ?? null,
     alone: options.alone ?? true,
+    away: options.away ?? false,
+    merged: options.merged ?? [],
     resume: options.resume ?? false,
     // The open pull request a ship child takes over (esp-ship --pr), or the
     // one the wait of an await-pr found
@@ -422,7 +429,8 @@ export function writeChildBrief(unit, options) {
   const text = childBrief(unit, {
     ...options,
     decisions: options.decisions ?? context.decisions,
-    notes: options.notes ?? context.notes
+    // Last, so a long list never cuts them.
+    notes: [...(options.notes ?? context.notes), ...(options.released ?? [])]
   });
   const path = childBriefPath(options.runDir, unit.id);
   mkdirSync(join(options.runDir, "briefs"), { recursive: true });
