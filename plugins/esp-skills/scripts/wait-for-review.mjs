@@ -32,7 +32,12 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ConfigError, findRepoRoot, loadConfig } from "./config.mjs";
-import { classifyChecks, fetchChecks } from "./lib/checks.mjs";
+import {
+  classifyChecks,
+  fetchChecks,
+  fetchHeldRuns,
+  heldReason
+} from "./lib/checks.mjs";
 import { requireKnownOption } from "./lib/cli-options.mjs";
 
 export class WaitError extends Error {
@@ -450,6 +455,14 @@ export function ghClient({ cwd, env = process.env } = {}) {
         number,
         { ErrorClass: WaitError }
       );
+    },
+    heldRuns(repo, sha) {
+      return fetchHeldRuns(
+        (args) => exec(prefix[0], [...prefix.slice(1), ...args], cwd),
+        repo,
+        sha,
+        { ErrorClass: WaitError }
+      );
     }
   };
 }
@@ -616,7 +629,8 @@ export async function waitForReview(options, deps) {
               checks: {
                 failing: state.checks?.failing ?? [],
                 pending: state.checks?.pending ?? [],
-                passing: state.checks?.passing ?? []
+                passing: state.checks?.passing ?? [],
+                ...(state.checks?.held ? { held: state.checks.held } : {})
               }
             }
           : {}),
@@ -689,8 +703,19 @@ export async function waitForReview(options, deps) {
         reviews: client.reviews(state.repo, state.pr),
         comments: client.comments(state.repo, state.pr),
         reactions: [],
-        checks: withChecks ? client.checks(state.pr) : null
+        checks: withChecks ? client.checks(state.pr) : null,
+        held: []
       };
+      // A held run registers no check: without this, it looks like no CI. A
+      // grace period of 0 says that the pull request runs no checks.
+      if (
+        withChecks &&
+        graceSeconds > 0 &&
+        closedState === null &&
+        typeof client.heldRuns === "function" &&
+        classifyChecks(snapshot.checks).pending.length === 0
+      )
+        snapshot.held = client.heldRuns(state.repo, state.head);
       // A reactions error never fails the wait: it counts as no reactions,
       // and it never makes a reviewer newly absent (see the absent check).
       if (withReactions) {
@@ -818,6 +843,15 @@ export async function waitForReview(options, deps) {
           latestDate(state.head_date, state.head_seen_at) ?? state.started_at,
         now: now(),
         graceSeconds
+      });
+    }
+    if (snapshot.held.length > 0) {
+      // Only a person starts it: neither the grace period nor a reviewer helps.
+      state.checks.held = snapshot.held;
+      state.checks.pending = [];
+      const reason = heldReason(snapshot.held);
+      return finish("awaiting-human", `#${state.pr}: ${reason}.`, {
+        blockers: [reason]
       });
     }
     const checksPending = withChecks ? state.checks.pending : [];

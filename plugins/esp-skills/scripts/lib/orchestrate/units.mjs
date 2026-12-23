@@ -1,9 +1,9 @@
-// esp-orchestrate units: the statuses every module shares, the waits of check
-// and await-pr units, and the git housekeeping of a merged unit.
+// esp-orchestrate units: the statuses every module shares, the waits of check,
+// await-pr and release units, and the git housekeeping of a merged unit.
 //
 // Unit statuses: pending -> running (child start) -> merged or done (record),
-// or a recovery (record, recover.mjs). A check, or an await-pr with no pull
-// request yet, waits instead: pending -> waiting (wait start) -> done, pending
+// or a recovery (record, recover.mjs). A check, a release, or an await-pr with
+// no pull request yet, waits instead: pending -> waiting (wait start) -> done, pending
 // with the found pull request (an await-pr, whose child then adopts it),
 // awaiting-human or failed (wait record). A pending unit with a failed,
 // awaiting-human, halted, blocked or stuck dependency is blocked.
@@ -18,9 +18,9 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expandHome } from "../../config.mjs";
 import { housekeep } from "../../housekeep.mjs";
-import { now } from "../../runs.mjs";
+import { appendDecision, now } from "../../runs.mjs";
 import { readJson, runDirOf, stringOption, writeJson } from "../ship/state.mjs";
-import { topoOrder } from "./graph.mjs";
+import { isAway, topoOrder } from "./graph.mjs";
 import {
   OrchestrateError,
   readGraph,
@@ -102,9 +102,15 @@ export function stoppedDependency(unit, statuses) {
 export const isReady = (unit, statuses) =>
   unit.depends_on.every((dep) => LANDED.has(statuses[dep]));
 
-/** A unit that runs as a wait: a check, or an await-pr with no pull request yet. */
+/** The kinds that only ever wait: they never get a child. */
+export const WAIT_KINDS = ["check", "release"];
+
+/**
+ * A unit that runs as a wait: a check, a release, or an await-pr with no pull
+ * request yet.
+ */
 export const isWaitUnit = (unit, entry) =>
-  unit.kind === "check" || (unit.kind === "await-pr" && !entry?.pr);
+  WAIT_KINDS.includes(unit.kind) || (unit.kind === "await-pr" && !entry?.pr);
 
 /** The run status once every unit is terminal. */
 export function runStatus(statuses) {
@@ -149,8 +155,40 @@ export function refreshBlocked(state, graph, at) {
   return changed;
 }
 
+/**
+ * What a child needs to know about the index of its epic: `away` when it works
+ * in another repository, `alone` when no other unit of the home repository
+ * runs, and `merged`, the other milestones already merged.
+ */
+export function indexFacts(unit, graph, state) {
+  const status = (id) => state.units[id]?.status;
+  const others = graph.units.filter((u) => u.id !== unit.id);
+  return {
+    away: isAway(graph, unit),
+    alone: !others.some((u) => status(u.id) === "running" && !isAway(graph, u)),
+    merged: others
+      .filter((u) => u.kind === "ship" && status(u.id) === "merged")
+      .map((u) => u.id)
+  };
+}
+
+/**
+ * The packages that the releases a unit depends on published, as lines for its
+ * brief.
+ */
+export function releasedPackages(unit, graph, state) {
+  return graph.units
+    .filter((u) => u.kind === "release" && unit.depends_on.includes(u.id))
+    .map((u) => ({ repo: u.repo, packages: state.units[u.id]?.packages ?? [] }))
+    .filter((r) => r.packages.length > 0)
+    .map(
+      (r) =>
+        `${r.repo} published ${r.packages.map((p) => `${p.name} ${p.version}`).join(", ")}: use these versions, or newer ones`
+    );
+}
+
 // ---------------------------------------------------------------------------
-// Waits: check and await-pr units
+// Waits: check, await-pr and release units
 // ---------------------------------------------------------------------------
 
 /**
@@ -188,10 +226,45 @@ export function readResult(raw, name) {
   throw new OrchestrateError(`--${name}: no JSON object in ${path}`);
 }
 
-/** The wait-for.mjs arguments of a check or await-pr unit. */
-export function waitArgs(unit, runDir) {
+/**
+ * The merge commits a release waits for: `released`, those of its milestones,
+ * and `fixes`, those of the fixes added for it later.
+ */
+function releaseCommits(unit, { graph, state }) {
+  const byId = new Map(graph.units.map((u) => [u.id, u]));
+  const commitsOf = (test) => [
+    ...new Set(
+      unit.depends_on
+        .filter((id) => test(byId.get(id)?.kind))
+        .map((id) => state.units[id]?.merge_commit)
+        .filter(Boolean)
+    )
+  ];
+  const released = commitsOf((kind) => kind !== "fix");
+  if (released.length === 0)
+    throw new OrchestrateError(
+      `Unit ${unit.id} has nothing to release: none of ${unit.depends_on.join(", ")} has a merge commit`
+    );
+  return { released, fixes: commitsOf((kind) => kind === "fix") };
+}
+
+/** The arguments of the wait script of a check, await-pr or release unit. */
+export function waitArgs(unit, runDir, run) {
   const args = [];
-  if (unit.kind === "check") {
+  if (unit.kind === "release") {
+    if (!unit.repo_dir)
+      throw new OrchestrateError(
+        `Unit ${unit.id} has no checkout of ${unit.repo}: resolve its repository first`
+      );
+    args.push("--repo", unit.repo, "--project-dir", unit.repo_dir);
+    const { released, fixes } = releaseCommits(unit, run);
+    args.push("--commits", released.join(","));
+    if (fixes.length > 0) args.push("--after", fixes.join(","));
+    args.push("--branch", unit.release.branch);
+    args.push("--workflow", unit.release.workflow);
+    args.push("--merge", unit.settings.merge);
+    args.push("--checks", unit.settings.checks);
+  } else if (unit.kind === "check") {
     args.push("command", "--run", unit.command);
     const cwd = unit.cwd ?? unit.repo_dir;
     if (cwd) args.push("--cwd", cwd);
@@ -206,15 +279,20 @@ export function waitArgs(unit, runDir) {
   return args;
 }
 
-/** The wait of a check or await-pr unit, new or restarted. */
-export function waitAction(unit, { runDir, restart }) {
-  const script = join(SCRIPTS_DIR, "wait-for.mjs");
-  const args = waitArgs(unit, runDir);
+const WAIT_NAMES = { check: "command", release: "release" };
+
+/** The wait of a check, await-pr or release unit, new or restarted. */
+export function waitAction(unit, { runDir, restart, graph, state }) {
+  const script = join(
+    SCRIPTS_DIR,
+    unit.kind === "release" ? "release.mjs" : "wait-for.mjs"
+  );
+  const args = waitArgs(unit, runDir, { graph, state });
   return {
     unit: unit.id,
     kind: unit.kind,
     title: unit.title,
-    wait: unit.kind === "check" ? "command" : "pr",
+    wait: WAIT_NAMES[unit.kind] ?? "pr",
     restart,
     state_file: waitStatePath(runDir, unit.id),
     script,
@@ -279,7 +357,12 @@ function waitStart(dir, graph, unit, env) {
           );
       }
       const at = now(env).toISOString();
-      const action = waitAction(unit, { runDir: dir, restart });
+      const action = waitAction(unit, {
+        runDir: dir,
+        restart,
+        graph,
+        state: s
+      });
       s.waits[unit.id] = {
         kind: action.wait,
         status: "started",
@@ -348,6 +431,12 @@ function waitRecord(dir, graph, unit, options, env) {
       entry.status = result.status;
       entry.ended_at = at;
       entry.reason = result.status === "done" ? null : (result.summary ?? null);
+      if (unit.kind === "release") {
+        // Kept when it stops too: the wait watches the pull request.
+        entry.pr = result.outputs?.pr?.url ?? null;
+        entry.merge_commit = result.outputs?.pr?.merge_commit ?? null;
+        entry.packages = result.outputs?.packages ?? [];
+      }
       const blocked = refreshBlocked(s, graph, at);
       return { ...out, status: entry.status, reason: entry.reason, blocked };
     },
@@ -355,7 +444,7 @@ function waitRecord(dir, graph, unit, options, env) {
   );
 }
 
-/** wait start|record <id>: the wait of a check or await-pr unit. */
+/** wait start|record <id>: the wait of a check, await-pr or release unit. */
 export function cmdWait(args, options, env = process.env) {
   const [sub, id] = args;
   if (!WAIT_COMMANDS.includes(sub))
@@ -365,13 +454,26 @@ export function cmdWait(args, options, env = process.env) {
     );
   const { dir, graph } = loadRun(options);
   const unit = unitOf(graph, id, `wait ${sub}`);
-  if (!["check", "await-pr"].includes(unit.kind))
+  if (![...WAIT_KINDS, "await-pr"].includes(unit.kind))
     throw new OrchestrateError(
-      `Unit ${unit.id} is a ${unit.kind} unit: only check and await-pr units wait`
+      `Unit ${unit.id} is a ${unit.kind} unit: only check, await-pr and release units wait`
     );
-  return sub === "start"
-    ? waitStart(dir, graph, unit, env)
-    : waitRecord(dir, graph, unit, options, env);
+  if (sub === "start") return waitStart(dir, graph, unit, env);
+  const recorded = waitRecord(dir, graph, unit, options, env);
+  if (unit.kind === "release" && recorded.status === "done")
+    appendDecision(
+      dir,
+      {
+        phase: "run",
+        source: "policy",
+        risk: "low",
+        decision: `Unit ${unit.id}: released ${unit.repo}`,
+        rationale: readState(dir).waits[unit.id].summary ?? recorded.wait,
+        refs: [unit.id]
+      },
+      env
+    );
+  return recorded;
 }
 
 // ---------------------------------------------------------------------------

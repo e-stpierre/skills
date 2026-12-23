@@ -1,0 +1,19 @@
+{
+  "description": "Opt-in builder context limit (ship.builder.limit_tokens): runs only after a builder records its progress",
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Bash(*milestone progress*)",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/builder-context.mjs"],
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

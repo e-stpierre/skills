@@ -22,6 +22,14 @@
 //
 //   - 03: gpu
 //   - 05, 06: shared database, port 5173
+//
+// The optional `## Repositories` section gives the milestones of other
+// repositories; one it does not list belongs to the repository of the index:
+//
+//   - `acme/kitchen-lib`: 01, 02
+//
+// When a milestone needs one of another repository that sets `release` in its
+// config, a `release` unit (release.mjs) goes between the two.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -32,25 +40,29 @@ import { now, slugify } from "../../runs.mjs";
 import { configOf, runDirOf, stringOption } from "../ship/state.mjs";
 import {
   GRAPH_MODES,
+  isAway,
   nextUnit,
   normalizeUnit,
   originOf,
   recordGraph,
+  REPO_PATTERN,
+  resolveRepos,
   topoOrder,
   validateGraph
 } from "./graph.mjs";
-import { OrchestrateError, readState } from "./state.mjs";
+import { MERGE_POLICIES, OrchestrateError, readState } from "./state.mjs";
 
-/** The state of a `ship` unit, then of a `gate`. */
+/** The state of a `ship` unit, of a `gate`, then of a `release` no unit needs. */
 export const UNIT_STATES = [
   "merged",
   "open-pr",
   "resumable",
   "not-started",
   "opened",
-  "closed"
+  "closed",
+  "used"
 ];
-const LANDED_STATES = new Set(["merged", "opened"]);
+const LANDED_STATES = new Set(["merged", "opened", "used"]);
 export const isLanded = (state) => LANDED_STATES.has(state);
 
 const PR_FIELDS =
@@ -384,6 +396,45 @@ function parseParallelWork(lines, rows, failAt) {
 }
 
 // ---------------------------------------------------------------------------
+// Repositories
+// ---------------------------------------------------------------------------
+
+/** Milestone ID -> owner/name, for the rows of `## Repositories`. */
+function parseRepositories(lines, rows, failAt) {
+  const repos = new Map();
+  const ships = new Map(
+    rows.filter((r) => r.plan).map((r) => [idKey(r.id), r.id])
+  );
+  for (const { line, text } of blocksOf(
+    sectionOf(lines, /^repositories$/i) ?? []
+  )) {
+    const item = LIST_ITEM.exec(text)?.[1];
+    if (item === undefined) continue;
+    const m = /^`?([^\s`:]+)`?:\s*(\S.*)$/.exec(item.replace(/\*\*/g, ""));
+    const ids = m?.[2]
+      .replace(/\.$/, "")
+      .split(/\s*(?:[,&]|\band\b)\s*/)
+      .filter(Boolean)
+      .map((t) => ID_TOKEN.exec(t.trim())?.[1]);
+    if (!ids || ids.some((id) => !id) || !REPO_PATTERN.test(m[1])) {
+      failAt(
+        line,
+        "unreadable repository: expected - `<owner>/<name>`: <numbers>"
+      );
+      continue;
+    }
+    for (const id of ids) {
+      const ship = ships.get(idKey(id));
+      if (!ship) failAt(line, `repository of unknown milestone ${id}`);
+      else if (repos.has(ship))
+        failAt(line, `milestone ${id} already has a repository`);
+      else repos.set(ship, m[1]);
+    }
+  }
+  return repos;
+}
+
+// ---------------------------------------------------------------------------
 // Plans
 // ---------------------------------------------------------------------------
 
@@ -425,6 +476,7 @@ export function parseEpic(file) {
   const failAt = (line, message) => errors.push({ line, message });
   const rows = parseChecklist(lines, failAt);
   const { resources, ...mode } = parseParallelWork(lines, rows, failAt);
+  const repos = parseRepositories(lines, rows, failAt);
   const branches = new Map();
   const milestones = rows.map((row) => {
     if (!row.plan) return row;
@@ -440,18 +492,22 @@ export function parseEpic(file) {
       return row;
     }
     const plan = readPlanFile(path);
+    const repo = repos.get(row.id) ?? null;
+    // Two repositories may use the same branch name.
+    const key = `${repo?.toLowerCase() ?? ""} ${plan.branch}`;
     if (!plan.branch)
       failAt(row.line, `${row.plan} names no branch (**Branch**: \`<name>\`)`);
-    else if (branches.has(plan.branch))
+    else if (branches.has(key))
       failAt(
         row.line,
-        `${row.plan} has the branch of milestone ${branches.get(plan.branch)} (${plan.branch})`
+        `${row.plan} has the branch of milestone ${branches.get(key)} (${plan.branch})`
       );
-    else branches.set(plan.branch, row.id);
+    else branches.set(key, row.id);
     return {
       ...row,
       ...plan,
       plan: path,
+      repo,
       resources: resources.get(row.id) ?? []
     };
   });
@@ -471,27 +527,166 @@ export function parseEpic(file) {
   };
 }
 
+/** The ID of the unit that ticks what no milestone could. */
+export const TICKS_UNIT = "index-ticks";
+
+/**
+ * The merged milestones whose row is not ticked on the default branch of the
+ * home repository, for an epic with milestones in another one: those never
+ * tick the index themselves. Empty when Git cannot tell.
+ */
+export function untickedRows(graph, isMerged) {
+  const { epic } = graph;
+  if (!epic?.repo || !graph.units.some((u) => isAway(graph, u))) return [];
+  const dir = dirname(epic.index);
+  const git = (...args) => {
+    const r = spawnSync("git", ["-C", dir, ...args], {
+      encoding: "utf8",
+      windowsHide: true
+    });
+    return r.status === 0 ? r.stdout : null;
+  };
+  git("fetch", "--quiet", "origin");
+  const text =
+    git("show", `origin/HEAD:./${basename(epic.index)}`) ??
+    git("show", `origin/main:./${basename(epic.index)}`);
+  if (text === null) return [];
+  const ticked = new Map(
+    parseChecklist(readLines(text), () => {}).map((r) => [r.id, r.ticked])
+  );
+  return graph.units
+    .filter((u) => u.kind === "ship" && ticked.get(u.id) === false)
+    .map((u) => u.id)
+    .filter(isMerged);
+}
+
 // ---------------------------------------------------------------------------
 // Graph
 // ---------------------------------------------------------------------------
 
-/** The graph of a parsed epic, its units in checklist order. */
+const repoKey = (repo) => String(repo ?? "").toLowerCase();
+
+/** The merge policy that leaves the most to a person. */
+const strictest = (...policies) =>
+  MERGE_POLICIES[
+    Math.max(...policies.map((p) => MERGE_POLICIES.indexOf(p ?? "auto")))
+  ];
+
+/**
+ * Put a `release` unit before each milestone that needs merged work of another
+ * repository, when that repository releases it. A gate on the way holds the
+ * release too. Two milestones that need the same work share one release.
+ */
+function withReleases(units, { sequential, releaseOf, limits }) {
+  const byId = new Map(units.map((u) => [u.id, u]));
+  const releases = new Map();
+  const out = [];
+  units.forEach((unit, i) => {
+    if (unit.kind !== "ship") {
+      out.push(unit);
+      return;
+    }
+    // In a strict order, a milestone needs every one before it.
+    const direct = sequential
+      ? units.slice(0, i).map((u) => u.id)
+      : unit.depends_on;
+    const needs = new Map();
+    const visit = (ids, gates) => {
+      for (const id of ids) {
+        const dep = byId.get(id);
+        if (dep.kind === "gate") {
+          visit(dep.depends_on, [...gates, id]);
+          continue;
+        }
+        const release = releaseOf(dep.repo);
+        if (!release || repoKey(dep.repo) === repoKey(unit.repo)) continue;
+        const key = repoKey(dep.repo);
+        const found = needs.get(key) ?? { dep, release, ids: new Set() };
+        for (const other of [id, ...gates]) found.ids.add(other);
+        needs.set(key, found);
+      }
+    };
+    visit(direct, []);
+    const added = [];
+    for (const [key, { dep, release, ids }] of needs) {
+      const covered = units.map((u) => u.id).filter((id) => ids.has(id));
+      const same = `${key} ${covered.join(" ")}`;
+      if (!releases.has(same)) {
+        let id = `${dep.id}-release`;
+        for (let n = 2; byId.has(id); n++) id = `${dep.id}-release-${n}`;
+        const node = normalizeUnit(
+          {
+            id,
+            kind: "release",
+            title: `Release ${dep.repo} (${covered.filter((c) => byId.get(c).kind === "ship").join(", ")})`,
+            repo: dep.repo,
+            repo_dir: dep.repo_dir,
+            depends_on: covered,
+            release,
+            settings: { merge: dep.settings.merge, checks: release.checks }
+          },
+          limits
+        );
+        byId.set(id, node);
+        releases.set(same, id);
+        out.push(node);
+      }
+      added.push(releases.get(same));
+    }
+    out.push(
+      added.length > 0
+        ? { ...unit, depends_on: [...unit.depends_on, ...added] }
+        : unit
+    );
+  });
+  return out;
+}
+
+/**
+ * The graph of a parsed epic, its units in checklist order. `others` gives the
+ * checkout and the configuration of each other repository of the epic, by its
+ * lowercase name: { dir, config }, and `config` the one of the index.
+ */
 export function epicGraph(
   epic,
-  { repo, projectDir, runsRoot, mergePolicy, maxRounds }
+  {
+    repo,
+    projectDir,
+    runsRoot,
+    mergePolicy,
+    maxRounds,
+    config = {},
+    others = new Map()
+  }
 ) {
-  const units = epic.milestones.map((m) =>
-    normalizeUnit(
+  const configOfRepo = (name) =>
+    repoKey(name) === repoKey(repo)
+      ? config
+      : others.get(repoKey(name))?.config;
+  const shipped = epic.milestones.map((m) => {
+    const other = m.repo ? others.get(repoKey(m.repo)) : null;
+    return normalizeUnit(
       m.plan
         ? {
             id: m.id,
             kind: "ship",
             title: m.title,
-            repo,
-            repo_dir: projectDir,
+            repo: other ? m.repo : repo,
+            repo_dir: other ? other.dir : projectDir,
             depends_on: m.depends_on,
             plan_path: m.plan,
-            settings: { branch: m.branch },
+            settings: {
+              branch: m.branch,
+              // The run never merges more than the repository allows.
+              ...(other
+                ? {
+                    merge: strictest(
+                      mergePolicy,
+                      other.config.ship?.merge_policy
+                    )
+                  }
+                : {})
+            },
             files: m.files,
             files_missing: m.files_missing,
             resources: m.resources,
@@ -505,10 +700,18 @@ export function epicGraph(
             brief: m.text
           },
       { mergePolicy, maxRounds }
-    )
-  );
+    );
+  });
+  const units = withReleases(shipped, {
+    sequential: epic.mode === "sequential",
+    releaseOf: (name) => {
+      const release = configOfRepo(name)?.release;
+      return release?.branch && release.workflow ? release : null;
+    },
+    limits: { mergePolicy, maxRounds }
+  });
   const graph = {
-    epic: { index: epic.index, slug: epic.slug, title: epic.title },
+    epic: { index: epic.index, slug: epic.slug, title: epic.title, repo },
     mode: epic.mode,
     units
   };
@@ -593,6 +796,7 @@ export function unitStates(graph, { opened = new Set(), env = process.env }) {
   const states = {};
   for (const unit of graph.units) {
     const none = { pr: null, base: null, merge_commit: null };
+    if (unit.kind === "release") continue;
     if (unit.kind !== "ship") {
       states[unit.id] = {
         state: opened.has(unit.id) ? "opened" : "closed",
@@ -620,7 +824,59 @@ export function unitStates(graph, { opened = new Set(), env = process.env }) {
         ...none
       };
   }
+  // A release that every milestone behind it did without is over. Any other
+  // one finds by itself what is already published.
+  for (const unit of graph.units)
+    if (unit.kind === "release")
+      states[unit.id] = {
+        state: graph.units
+          .filter((u) => u.depends_on.includes(unit.id))
+          .every((u) => isLanded(states[u.id].state))
+          ? "used"
+          : "not-started",
+        pr: null,
+        base: null,
+        merge_commit: null
+      };
   return states;
+}
+
+/**
+ * The checkout and configuration of each repository of `## Repositories` other
+ * than the one of the index, by its lowercase name. Every one must be on this
+ * machine before the run starts.
+ */
+function otherRepos(epic, { repo, projectDir, repos }) {
+  const names = new Map(
+    epic.milestones
+      .filter((m) => m.repo && repoKey(m.repo) !== repoKey(repo))
+      .map((m) => [repoKey(m.repo), m.repo])
+  );
+  const { units } = resolveRepos(
+    { units: [...names.values()].map((name) => ({ id: name, repo: name })) },
+    { repos, projectDir }
+  );
+  const others = new Map();
+  const errors = [];
+  for (const { repo: name, repo_dir: dir } of units) {
+    const found = dir && existsSync(dir) ? originOf(dir) : null;
+    if (repoKey(found) !== repoKey(name))
+      errors.push(
+        dir
+          ? `${name}: ${dir} is ${found ? `a checkout of ${found}` : "no checkout of it"}`
+          : `${name}: no checkout beside ${projectDir}`
+      );
+    else
+      others.set(repoKey(name), {
+        dir,
+        config: loadConfig({ projectDir: dir }).config
+      });
+  }
+  if (errors.length > 0)
+    throw new OrchestrateError(
+      `The epic needs a checkout of each repository:\n  ${errors.join("\n  ")}\nGive its path in orchestrate.repos ({ "<owner>/<name>": "<path>" }) of the user config`
+    );
+  return others;
 }
 
 /**
@@ -647,7 +903,13 @@ export function readEpic(
     projectDir: dir,
     runsRoot: resolve(expandHome(conf.runs.root)),
     mergePolicy: settings?.merge_policy ?? conf.ship?.merge_policy ?? "auto",
-    maxRounds: settings?.max_rounds ?? conf["fix-review"]?.max_rounds ?? 3
+    maxRounds: settings?.max_rounds ?? conf["fix-review"]?.max_rounds ?? 3,
+    config: conf,
+    others: otherRepos(epic, {
+      repo,
+      projectDir: dir,
+      repos: conf.orchestrate?.repos ?? {}
+    })
   });
   const opened = new Set(
     epic.milestones.filter((m) => !m.plan && m.ticked).map((m) => m.id)
@@ -722,7 +984,8 @@ export function cmdIntakeEpic(options, env = process.env) {
       id: u.id,
       kind: u.kind,
       title: u.title,
-      line: lineOf.get(u.id).line,
+      repo: u.repo,
+      line: lineOf.get(u.id)?.line ?? null,
       depends_on: u.depends_on,
       branch: u.settings.branch,
       plan_path: u.plan_path,

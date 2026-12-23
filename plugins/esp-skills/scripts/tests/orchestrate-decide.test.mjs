@@ -84,7 +84,12 @@ describe("decide", () => {
     ["ask-all", "routine", "ask-and-wait"],
     ...IMPORTANT_KINDS.map((kind) => ["ask-all", kind, "ask-and-wait"]),
     ["ask-important", "routine", "apply"],
-    ...IMPORTANT_KINDS.map((kind) => ["ask-important", kind, "ask-and-apply"]),
+    // The last attempt of a repeated failure is over: no default is left.
+    ...IMPORTANT_KINDS.map((kind) => [
+      "ask-important",
+      kind,
+      kind === "repeated-failure" ? "ask-and-wait" : "ask-and-apply"
+    ]),
     ["full-auto", "routine", "apply"],
     ...IMPORTANT_KINDS.map((kind) => ["full-auto", kind, "apply"]),
     ...["ask-all", "ask-important", "full-auto"].flatMap((level) =>

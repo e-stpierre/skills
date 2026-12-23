@@ -43,7 +43,12 @@ import {
   readState,
   updateState
 } from "./state.mjs";
-import { isWaitUnit, unitRunDir } from "./units.mjs";
+import {
+  indexFacts,
+  isWaitUnit,
+  releasedPackages,
+  unitRunDir
+} from "./units.mjs";
 
 export const LAUNCHER = "background";
 export const CHILD_COMMANDS = ["start", "state", "stop", "open"];
@@ -217,8 +222,22 @@ function clean(path) {
 }
 
 /**
+ * Where the children of the units that do not run left their worktrees, but for
+ * the unit `id`. One of them may still hold a branch another unit needs: a fix
+ * works on the branch of the unit it unblocks, and that unit resumes on it.
+ */
+export const leftWorktrees = (state, id) => [
+  ...new Set(
+    Object.entries(state.units)
+      .filter(([other, e]) => other !== id && e?.status !== "running")
+      .map(([, e]) => e?.child?.worktree)
+      .filter(Boolean)
+  )
+];
+
+/**
  * Free a branch for the worktree `target`: a pool worker's worktree, or one of
- * the `paths` (the unit's own background worktree), that is not the target
+ * the `paths` (worktrees of background children), that is not the target
  * and still has the branch checked out (left there by a clear, a refused
  * call, a lost worker or an earlier background child) is detached when it is
  * clean, so git lets another worktree take the branch. A dirty one is a clear
@@ -341,12 +360,31 @@ export function sessionOf(child, env) {
 }
 
 /**
+ * Refuse a second child while the first one lives. One that is idle after its
+ * unit was recorded ended its work: it is stopped, so a fresh one can start.
+ */
+export function endRecordedChild(entry, id, env) {
+  const live = withCli(() => sessionOf(entry.child, env));
+  if (live.state === "gone") return;
+  if (live.state === "idle" && entry.status !== "running") {
+    withCli(() => stopSession(entry.child.id, env));
+    return;
+  }
+  throw new OrchestrateError(
+    `Unit ${id} already has a live child (${entry.child.id}, ${live.state}): stop it first with "child stop ${id}", or wait for its report`
+  );
+}
+
+/**
  * The model and effort of a child: the options, else the unit's own, else
- * orchestrate.models for its kind, else for ship. Claude Code has no
+ * orchestrate.models for its kind, else for ship. A last attempt takes
+ * orchestrate.models.last_attempt over all of them. Claude Code has no
  * `minimal` effort: it becomes `low`.
  */
-export function modelOf(unit, config, options) {
+export function modelOf(unit, config, given, entry = null) {
   const models = config.orchestrate?.models ?? {};
+  const options =
+    entry?.last_attempt && models.last_attempt ? models.last_attempt : given;
   const fromConfig = models[unit.kind] ?? models.ship ?? {};
   const model =
     stringOption(options.model) ?? unit.model ?? fromConfig.model ?? null;
@@ -437,13 +475,8 @@ export function startChild(options, env = process.env) {
     throw new OrchestrateError(
       `Unit ${id} is ${entry.status}: nothing to start`
     );
-  if (entry?.child && entry.child.launcher === LAUNCHER) {
-    const live = withCli(() => sessionOf(entry.child, env));
-    if (live.state !== "gone")
-      throw new OrchestrateError(
-        `Unit ${id} already has a live child (${entry.child.id}, ${live.state}): stop it first with "child stop ${id}", or wait for its report`
-      );
-  }
+  if (entry?.child && entry.child.launcher === LAUNCHER)
+    endRecordedChild(entry, id, env);
 
   const config = configOf(state.config_snapshot);
   const repo = unit.repo_dir ?? state.project_dir ?? null;
@@ -452,10 +485,10 @@ export function startChild(options, env = process.env) {
       `Unit ${id} has no checkout${unit.repo ? ` of ${unit.repo}` : ""}: resolve its repository first`
     );
   const base = stringOption(options.base) ?? defaultBranchOf(repo) ?? "main";
-  const { model, effort } = modelOf(unit, config, options);
+  const { model, effort } = modelOf(unit, config, options, entry);
   const path = worktreePathOf(config, dir, unit);
   const branch = branchOf(unit, dir);
-  freeBranch(state, branch, path);
+  freeBranch(state, branch, path, leftWorktrees(state, id));
   const worktree = ensureWorktree({ repo, path, branch, base });
   const setup = setupChildWorktree({
     worktree: worktree.path,
@@ -466,9 +499,6 @@ export function startChild(options, env = process.env) {
   });
 
   const attempt = (entry?.attempts ?? 0) + 1;
-  const others = Object.entries(state.units).filter(
-    ([other, e]) => other !== id && e.status === "running"
-  );
   const resume = startedRun(unit, dir);
   const brief = writeChildBrief(unit, {
     runDir: dir,
@@ -476,7 +506,8 @@ export function startChild(options, env = process.env) {
     attempt,
     base,
     epic: graph.epic ?? null,
-    alone: others.length === 0,
+    ...indexFacts(unit, graph, state),
+    released: releasedPackages(unit, graph, state),
     resume,
     pr: openPrOf(unit, entry, resume),
     autonomy: state.settings.autonomy ?? config.orchestrate?.autonomy

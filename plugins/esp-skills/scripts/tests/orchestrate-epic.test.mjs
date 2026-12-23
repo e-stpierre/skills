@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { readEpic, untickedRows } from "../lib/orchestrate/epic.mjs";
 import { nextUnit, validateGraph } from "../lib/orchestrate/graph.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -603,5 +604,164 @@ describe("the graph of a request", () => {
       nextUnit({ units }, () => true),
       null
     );
+  });
+});
+
+describe("several repositories", () => {
+  /** A checkout of `repo` beside the shop, with its own project config. */
+  function checkout(name, repo, config = {}) {
+    const dir = join(tmp, name);
+    mkdirSync(join(dir, ".esp-skills"), { recursive: true });
+    for (const args of [
+      ["init", "-q", "-b", "main"],
+      ["remote", "add", "origin", `https://github.com/${repo}.git`]
+    ])
+      assert.equal(spawnSync("git", args, { cwd: dir }).status, 0);
+    writeFileSync(
+      join(dir, ".esp-skills", "config.json"),
+      JSON.stringify({ version: 1, ...config })
+    );
+    return dir;
+  }
+  const RELEASE = {
+    release: { branch: "changeset-release/main", workflow: "release.yml" }
+  };
+  const graphOf = (index) =>
+    readEpic(index, {
+      env: {
+        ...process.env,
+        ESP_SKILLS_HOME: home,
+        ESP_GH_CMD: JSON.stringify([process.execPath, join(tmp, "gh.mjs")])
+      }
+    }).graph;
+  const rows = (...lines) => lines.map((l) => `- [ ] ${l}\n`).join("");
+  const REPOS = "\n## Repositories\n\n- `acme/kitchen-lib`: 01, 02\n";
+  const four = (repos = REPOS, plans = {}) =>
+    epic(
+      rows(
+        "[01 Oven](01_a.md)",
+        "[02 Sink](02_b.md)",
+        "[03 Menu](03_c.md) (needs 01, 02)",
+        "[04 Till](04_d.md)"
+      ) + repos,
+      { ...simplePlans("01_a", "02_b", "03_c", "04_d"), ...plans }
+    );
+
+  test("each milestone gets its repository, its checkout and one release before what needs it", () => {
+    const lib = checkout("kitchen-lib", "acme/kitchen-lib", RELEASE);
+    const index = four();
+    const out = intake(index);
+    assert.deepEqual(
+      out.units.map((u) => [u.id, u.kind, u.repo]),
+      [
+        ["01", "ship", "acme/kitchen-lib"],
+        ["02", "ship", "acme/kitchen-lib"],
+        ["01-release", "release", "acme/kitchen-lib"],
+        ["03", "ship", "o/shop"],
+        ["04", "ship", "o/shop"]
+      ]
+    );
+    const release = out.units[2];
+    assert.deepEqual(release.depends_on, ["01", "02"]);
+    assert.deepEqual(unit(out, "03").depends_on, ["01", "02", release.id]);
+    assert.deepEqual(unit(out, "04").depends_on, []);
+    const graph = graphOf(index);
+    const node = graph.units.find((u) => u.id === release.id);
+    assert.equal(node.release.workflow, "release.yml");
+    assert.equal(basename(node.repo_dir), basename(lib));
+    assert.equal(graph.epic.repo, "o/shop");
+  });
+
+  test("a repository that declares no release gets no release unit", () => {
+    checkout("kitchen-lib", "acme/kitchen-lib");
+    const out = intake(four());
+    assert.deepEqual(
+      out.units.map((u) => u.kind),
+      ["ship", "ship", "ship", "ship"]
+    );
+  });
+
+  test("the run never merges more than the other repository allows", () => {
+    checkout("kitchen-lib", "acme/kitchen-lib", {
+      ...RELEASE,
+      ship: { merge_policy: "human" }
+    });
+    const graph = graphOf(four());
+    const merge = (id) => graph.units.find((u) => u.id === id).settings.merge;
+    assert.equal(merge("01"), "human");
+    assert.equal(merge("01-release"), "human");
+    assert.equal(merge("03"), "auto");
+  });
+
+  test("two repositories may use one branch name, one repository may not", () => {
+    checkout("kitchen-lib", "acme/kitchen-lib", RELEASE);
+    const same = { "03_c.md": planText("feature/01-a", ["src/c.js"]) };
+    assert.equal(unit(intake(four(REPOS, same)), "03").kind, "ship");
+    assert.match(refused(four("", same)), /has the branch of milestone 01/);
+  });
+
+  test("a missing or wrong checkout stops the intake and names the setting", () => {
+    assert.match(
+      refused(four()),
+      /no checkout beside[\s\S]*orchestrate\.repos/
+    );
+    checkout("kitchen-lib", "acme/other");
+    const text = refused(four());
+    assert.match(text, /acme\/kitchen-lib/);
+    assert.match(text, /orchestrate\.repos/);
+  });
+
+  test("an unknown or repeated milestone and a bad name are errors with a line", () => {
+    const text = refused(
+      four(
+        "\n## Repositories\n\n- `acme/kitchen-lib`: 01, 09\n- `acme/other`: 01\n- `kitchen`: 02\n"
+      )
+    );
+    assert.match(text, /repository of unknown milestone 09/);
+    assert.match(text, /milestone 01 already has a repository/);
+    assert.match(text, /unreadable repository/);
+  });
+
+  test("the merged rows that no milestone ticked are found on the default branch", () => {
+    checkout("kitchen-lib", "acme/kitchen-lib", RELEASE);
+    const index = four();
+    const git = (cwd, ...args) => {
+      const r = spawnSync(
+        "git",
+        ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
+        { cwd, encoding: "utf8" }
+      );
+      assert.equal(r.status, 0, r.stderr);
+    };
+    const graph = graphOf(index);
+    writeFileSync(
+      index,
+      readFileSync(index, "utf8").replace("- [ ] [01", "- [x] [01")
+    );
+    const origin = join(tmp, "origin.git");
+    git(tmp, "init", "-q", "--bare", "-b", "main", origin);
+    git(shop, "remote", "set-url", "origin", origin);
+    git(shop, "add", ".");
+    git(shop, "commit", "-q", "-m", "Plan");
+    git(shop, "push", "-q", "origin", "main");
+    const merged = (id) => id !== "04";
+    assert.deepEqual(untickedRows(graph, merged), ["02", "03"]);
+    const alone = {
+      ...graph,
+      units: graph.units.filter((u) => u.repo === "o/shop")
+    };
+    assert.deepEqual(untickedRows(alone, merged), []);
+  });
+
+  test("a release is over once every milestone that needs it is merged", () => {
+    checkout("kitchen-lib", "acme/kitchen-lib", RELEASE);
+    const release = (out) => out.units.find((u) => u.kind === "release");
+    assert.equal(release(intake(four())).state, "not-started");
+    setPulls([
+      pull("feature/01-a"),
+      pull("feature/02-b"),
+      pull("feature/03-c")
+    ]);
+    assert.equal(release(intake(four())).state, "used");
   });
 });

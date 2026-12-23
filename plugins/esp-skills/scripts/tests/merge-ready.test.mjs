@@ -680,6 +680,25 @@ describe("check", () => {
     );
   });
 
+  test("a CI run held for an approval blocks the merge", async () => {
+    const held = [{ name: "CI", url: "https://github.com/o/r/actions/runs/1" }];
+    const client = fakeClient(facts({ checks: [], required: [] }));
+    client.commitDate = () => new Date().toISOString();
+    client.heldRuns = () => held;
+    const out = report(ctx(client), "9");
+    assert.equal(out.outcome, "blocked");
+    const found = out.conditions.find((c) => c.name === "ci-approval");
+    assert.equal(found.status, "fail");
+    assert.match(found.reason, /runs\/1/);
+    const block = await cmdMerge(ctx(client), "9");
+    assert.equal(block.status, "awaiting-human");
+    assert.equal(client.calls.merge.length, 0);
+    client.heldRuns = () => [];
+    assert.ok(
+      !report(ctx(client), "9").conditions.some((c) => c.name === "ci-approval")
+    );
+  });
+
   test("--checks none-expected skips the grace period; a failing check still fails", () => {
     const at = new Date(NOW);
     const tenSecondsAgo = new Date(at.getTime() - 10_000).toISOString();
@@ -986,6 +1005,7 @@ else if (a.startsWith("api graphql") && a.includes("reviewThreads")) console.log
 else if (a.startsWith("api graphql") && a.includes("branchProtectionRule")) console.log("null");
 else if (a.startsWith("api graphql")) console.log(JSON.stringify({ squashMergeAllowed: false, rebaseMergeAllowed: true, mergeCommitAllowed: true, deleteBranchOnMerge: true, pullRequest: { isMergeQueueEnabled: false, isInMergeQueue: false } }));
 else if (a.includes("/rules/branches/")) console.log(JSON.stringify({ type: "required_linear_history", parameters: null }));
+else if (a.includes("/actions/runs?")) console.log("[]");
 else if (a.includes("/compare/")) console.log(JSON.stringify({ status: "ahead", ahead_by: 1, behind_by: 0 }));
 else if (a.startsWith("pr merge")) console.log("merged");
 else { console.error("unexpected: " + a); process.exit(1); }

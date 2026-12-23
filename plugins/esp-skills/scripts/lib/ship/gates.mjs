@@ -122,7 +122,8 @@ export function resolveGates(root, config) {
     else if (detected[g]) [gates[g], sources[g]] = [detected[g], "detected"];
     else [gates[g], sources[g]] = [null, "none"];
   }
-  return { project_dir: root, gates, sources };
+  // Never detected: a command that rewrites files is the project's choice.
+  return { project_dir: root, gates, sources, fix: configured.fix ?? null };
 }
 
 /** The gates that have a command, as `{ name: command }`. */
@@ -349,12 +350,48 @@ export function gatesForOptions(options) {
 // final-gates phase
 // ---------------------------------------------------------------------------
 
-function fixerModel(config) {
+/** The `fixer` role with its configured model and effort. */
+export function fixerModel(config) {
   const entry = config.defaults?.models?.fixer;
   if (!entry?.model) return { role: "fixer", model: "inherit" };
   return entry.effort
     ? { role: "fixer", model: entry.model, effort: entry.effort }
     : { role: "fixer", model: entry.model };
+}
+
+/**
+ * The automatic fix (`ship.gates.fix`) the session runs before the next run of
+ * the full gates, or null: none is configured, or it already ran since the
+ * last gate run (`final-gates --fixed`). A fixer round makes it due again.
+ */
+export function finalGatesAutofix(fg, command, config) {
+  if (!command || fg.autofix?.runs === fg.runs) return null;
+  return {
+    command,
+    commit_title:
+      config.commit?.style === "conventional"
+        ? "style: apply automatic fixes"
+        : "Apply automatic fixes"
+  };
+}
+
+/** `ship.mjs final-gates --fixed [--commit <sha>]`: the automatic fix ran. */
+function recordAutofix(dir, options, env) {
+  if (options.result !== undefined)
+    throw new ShipError("final-gates takes --fixed or --result, not both", 2);
+  const commit = stringOption(options.commit);
+  if (commit && !/^[0-9a-f]{7,40}$/i.test(commit))
+    throw new ShipError("--commit must be a commit SHA", 2);
+  const state = updateState(
+    dir,
+    (s) => {
+      const fg = finalGatesState(s);
+      fg.autofix = { runs: fg.runs, commit, at: now(env).toISOString() };
+      s.final_gates = fg;
+    },
+    env
+  );
+  return { action: "gates", autofix: state.final_gates.autofix };
 }
 
 /** Initial final-gates state of ship.json. */
@@ -379,7 +416,8 @@ export function finalGatesAction(fg, result, haltOn) {
 
 /**
  * `ship.mjs final-gates --result pass|fail [--gates <json>] [--reason <text>]`:
- * record one run of the full gates in the main tree.
+ * record one run of the full gates in the main tree. With `--fixed`, record
+ * instead that the automatic fix ran before it.
  */
 export function cmdFinalGates(options, env = process.env) {
   const dir = runDirOf(options);
@@ -388,6 +426,7 @@ export function cmdFinalGates(options, env = process.env) {
     throw new ShipError(
       `final-gates is not a phase of this run (${current.track} track, phases: ${current.phases.join(", ")})`
     );
+  if (options.fixed) return recordAutofix(dir, options, env);
   const result = stringOption(options.result);
   if (!FINAL_GATES_RESULTS.includes(result))
     throw new ShipError(

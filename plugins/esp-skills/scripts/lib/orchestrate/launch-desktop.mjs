@@ -34,6 +34,7 @@ import {
 import {
   branchOf,
   freeBranch,
+  leftWorktrees,
   loadUnit,
   modelOf,
   openPrOf,
@@ -41,7 +42,14 @@ import {
   startedRun,
   worktreePathOf
 } from "./launch-background.mjs";
-import { isWaitUnit, LANDED, quoteArg, unitRunDir } from "./units.mjs";
+import {
+  indexFacts,
+  isWaitUnit,
+  LANDED,
+  quoteArg,
+  releasedPackages,
+  unitRunDir
+} from "./units.mjs";
 import { isOutside, poolOf as plannedPool, scopeOf } from "./schedule.mjs";
 import {
   MAX_PARALLEL_LIMIT,
@@ -64,7 +72,7 @@ export const SESSION_TOOLS = {
 /** The calls a session may report as refused. */
 export const REFUSABLE_CALLS = ["model", "message", "clear"];
 /** Recorded cases after which a unit keeps its worker: it resumes there. */
-const HOLD_CASES = ["paused", "usage-limit"];
+const HOLD_CASES = ["paused", "usage-limit", "pr-blocked"];
 /** Model families from the smallest to the largest. */
 const MODEL_FAMILIES = ["haiku", "sonnet", "opus"];
 const DEFAULT_ORCHESTRATOR_MODEL = "opus";
@@ -205,6 +213,9 @@ export function listWorkers(options) {
   const config = configOf(state.config_snapshot);
   const countText = stringOption(options.count);
   let size;
+  // What each repository with work left needs. One is enough to matter: it may
+  // not be the home one, and the open workers may be of another.
+  let repos = [];
   if (countText !== null) {
     size = Number(countText);
     if (!Number.isInteger(size) || size < 0)
@@ -218,14 +229,30 @@ export function listWorkers(options) {
     const scope = scopeOf(graph, state.settings.only);
     const done = (id) =>
       LANDED.has(state.units[id]?.status) || isOutside(scope, id);
-    size = plannedPool(graph, done, {
+    const planned = plannedPool(graph, done, {
       max: Math.min(state.settings.max_parallel, MAX_PARALLEL_LIMIT),
       spare: config.orchestrate?.pool_spare ?? 2
-    }).workers;
+    });
+    size = planned.workers;
+    repos = planned.repos;
   }
   const workers = workersOf(state);
   const open = workers.filter((w) => ["free", "assigned"].includes(w.status));
-  const missing = Math.max(0, size - open.length);
+  // The folder each missing worker opens in: null for the one of this session.
+  const folders = [];
+  if (repos.length === 0)
+    folders.push(...Array(Math.max(0, size - open.length)).fill(null));
+  const home = commonDirOf(state.project_dir);
+  for (const { repo_dir: folder, workers: needed } of repos) {
+    const common = commonDirOf(folder);
+    const have = open.filter((w) => sameRepo(w, common)).length;
+    folders.push(
+      ...Array(Math.max(0, needed - have)).fill(
+        common === null || common === home ? null : folder
+      )
+    );
+  }
+  const missing = folders.length;
   let next = workers.reduce(
     (n, w) => Math.max(n, Number(w.id.slice(1)) || 0),
     0
@@ -233,7 +260,7 @@ export function listWorkers(options) {
   const model = orchestratorModel(options, config);
   const run = slug(basename(dir));
   const calls = [];
-  for (let i = 0; i < missing; i++) {
+  for (const folder of folders) {
     const id = `W${++next}`;
     calls.push({
       ...call(
@@ -244,10 +271,11 @@ export function listWorkers(options) {
           model,
           initiation: "user_asked",
           use_worktree: true,
+          ...(folder ? { cwd: folder } : {}),
           background: `This session is worker ${id} of the pool of an esp-orchestrate run (${slash(dir)}). The orchestrator session sends it the brief of one unit at a time by message, sets its model per unit, and clears it once the unit is recorded as finished. It works only in its own worktree.`,
           prompt: `You are worker ${id} of the orchestrator run ${slash(dir)}. Take no work yet: reply READY and end your turn. Your work comes later, by message.`
         },
-        "Only on a turn the owner typed. The app opens it in a worktree of its own (use_worktree)"
+        `Only on a turn the owner typed. The app opens it in a worktree of its own (use_worktree)${folder ? `. The owner must have trusted ${slash(folder)} in Desktop: when the app asks for it, tell them, and make this call again once they did` : ""}`
       ),
       worker: id,
       then: `child started ${id} --session-id <session ID> --worktree <its worktree>`
@@ -331,7 +359,13 @@ function prelude({ worker, held, branch, base, repo, dir }) {
     return [
       "## First: Your Worktree",
       "",
-      `- ${wt} already holds this unit${branch ? ` on ${quoteArg(branch)}` : ""}: stay on it, keep its commits, and reset nothing.`
+      `- ${wt} already holds this unit${branch ? ` on ${quoteArg(branch)}` : ""}: stay on it, keep its commits, and reset nothing.`,
+      // A fix that took the branch left this worktree detached on an old commit.
+      ...(branch
+        ? [
+            `- \`git -C ${wt} switch ${quoteArg(branch)}\` first: it changes nothing when the worktree is on the branch, and brings back the commits of a fix when it was detached.`
+          ]
+        : [])
     ];
   const move = branch
     ? `\`git -C ${wt} fetch origin\`, then \`git -C ${wt} switch ${quoteArg(branch)}\` when that branch exists, locally or on origin, else \`git -C ${wt} switch -c ${quoteArg(branch)} --no-track origin/${quoteArg(base)}\`.`
@@ -409,7 +443,7 @@ export function assignWorker(options, env = process.env) {
 
   const config = configOf(state.config_snapshot);
   const top = orchestratorModel(options, config);
-  const asked = modelOf(unit, config, options);
+  const asked = modelOf(unit, config, options, entry);
   const { model, narrowed } = workerModel(asked.model, top);
   const base = stringOption(options.base) ?? defaultBranchOf(repo) ?? "main";
   const branch = branchOf(unit, dir);
@@ -417,12 +451,10 @@ export function assignWorker(options, env = process.env) {
   // Another worker's worktree, or the unit's own background worktree, left
   // on the branch would make the switch fail.
   const detached = freeBranch(state, branch, worker.worktree, [
-    worktreePathOf(config, dir, unit)
+    worktreePathOf(config, dir, unit),
+    ...leftWorktrees(state, id)
   ]);
   const attempt = (entry?.attempts ?? 0) + 1;
-  const others = Object.entries(state.units).filter(
-    ([other, e]) => other !== id && e.status === "running"
-  );
   const resume = startedRun(unit, dir);
   const brief = writeChildBrief(unit, {
     runDir: dir,
@@ -430,17 +462,28 @@ export function assignWorker(options, env = process.env) {
     attempt,
     base,
     epic: graph.epic ?? null,
-    alone: others.length === 0,
+    ...indexFacts(unit, graph, state),
+    released: releasedPackages(unit, graph, state),
     resume,
     pr: openPrOf(unit, entry, resume),
     autonomy: state.settings.autonomy ?? config.orchestrate?.autonomy,
     prelude: prelude({ worker, held, branch, base, repo, dir })
   });
   const calls = [
+    // A last attempt starts with no memory of the ones that failed.
+    ...(held && entry?.last_attempt
+      ? [
+          call(
+            "clear",
+            { session_id: worker.session_id },
+            "First: a fresh context for the last attempt. When it is refused, go on with the next calls"
+          )
+        ]
+      : []),
     call(
       "model",
       { session_id: worker.session_id, model },
-      "First: the model of the unit"
+      "The model of the unit, before the brief"
     ),
     call(
       "message",

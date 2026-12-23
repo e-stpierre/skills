@@ -167,7 +167,10 @@ function compact(u, withErrors) {
 }
 
 function subagentEntry({ agent_id, meta }, u, withErrors) {
-  const finishedFlag = meta ? Boolean(meta.finished) : null;
+  // A delivered report is a finish, whatever the meta says. The meta alone
+  // proves nothing: it keeps the flag of an earlier piece of work.
+  const finishedFlag =
+    meta && u.last_event !== "handback" ? Boolean(meta.finished) : null;
   const cut = finishedFlag === false || !u.ended_with_answer;
   return {
     agent_id,
@@ -180,14 +183,16 @@ function subagentEntry({ agent_id, meta }, u, withErrors) {
       ? null
       : finishedFlag === false
         ? "no finished flag in its meta"
-        : `transcript ends on ${u.last_event ?? "nothing"}`
+        : u.last_event === "answer"
+          ? "new work after its last report, and no report of it"
+          : `transcript ends on ${u.last_event ?? "nothing"}`
   };
 }
 
 function sessionEntry(sessionId, u, withErrors) {
   const subagents = [];
   for (const sub of sessionSubagents(u.path)) {
-    const su = transcriptUsage(sub.path);
+    const su = transcriptUsage(sub.path, { subagent: true });
     if (su) subagents.push(subagentEntry(sub, su, withErrors));
   }
   subagents.sort((a, b) => String(a.start).localeCompare(String(b.start)));

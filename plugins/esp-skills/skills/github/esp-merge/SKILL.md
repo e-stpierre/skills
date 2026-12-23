@@ -88,7 +88,7 @@ Each condition in the report is `pass`, `fail` or `pending`, with a reason. The 
 - `pending`: only checks are still running. Wait for checks, then check again
 - `behind`: the branch is behind the base. Rebase, then check again
 - `conflict`: the branch conflicts with the base. Rebase and resolve, or halt
-- `blocked`: draft, changes requested, unresolved threads, failing checks, or no method. Merge reports it (`awaiting-human`)
+- `blocked`: draft, changes requested, unresolved threads, failing checks, CI held for an approval, or no method. Merge reports it (`awaiting-human`)
 - `protected`: branch protection or rulesets block the merge (for example a required approval). Merge reports it (`awaiting-human`)
 - `halted`: the run is halted, or a Halt decision is not lifted. Merge reports it (`halted`)
 - `queued`: already in the merge queue, or auto-merge already on. Merge reports it (`done`)
@@ -99,7 +99,7 @@ Each condition in the report is `pass`, `fail` or `pending`, with a reason. The 
 When the outcome is `behind` or `conflict`, and the pull request is not from a fork:
 
 1. The working tree must be clean and on the pull request head branch (`gh pr checkout <pr>` otherwise; in a worktree, work there).
-2. `git fetch origin <base>`, then `git rebase origin/<base>`.
+2. `git fetch origin <base>`, then `git rebase origin/<base>`. When the branch already holds a merge of the base (`git rev-list --merges origin/<base>..HEAD` prints a commit), run `git merge origin/<base>` instead: a rebase drops that merge and brings back the conflicts it resolved. The steps below apply the same way, with `git merge --abort` and a plain push.
 3. On conflicts: resolve them only when both sides are clear (for example a changelog or a lockfile, or independent edits) and you can explain the result. Otherwise `git rebase --abort`, then `merge-ready.mjs merge --halt "rebase conflict with <base> in <files>"`, and go to the report.
 4. Run every gate command that `gates.mjs resolve` prints. If a gate fails because of the rebase and you cannot fix it in the rebased commits, halt the same way with the failing gate as the reason.
 5. `git push --force-with-lease`, then wait for the checks of the new head (see Waiting for Checks) and check again.

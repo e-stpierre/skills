@@ -254,6 +254,11 @@
       "properties": {
         "max_rounds": { "type": "integer", "minimum": 1 },
         "fix_ci": { "type": "boolean" },
+        "max_ci_attempts": {
+          "description": "esp-ship: fix rounds spent on failing checks before the run stops. A merge blocked by a failing check, an unresolved thread or a requested change reopens a fix round while attempts are left, past max_rounds. A resumed run gets the same number again.",
+          "type": "integer",
+          "minimum": 0
+        },
         "reply_to_rejected": { "type": "boolean" },
         "deferred_items": {
           "description": "follow-up: record a follow-up item, reply and resolve. block: leave open, block the merge.",
@@ -515,7 +520,7 @@
           "enum": ["milestone", "full"]
         },
         "gates": {
-          "description": "Gate commands (null auto-detects the command from the project), and the gates that always run in scoped validation (always).",
+          "description": "Gate commands (null auto-detects the command from the project), the gates that always run in scoped validation (always), and the command that fixes formatting and lint before the full gates (fix).",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -523,10 +528,27 @@
             "lint": { "$ref": "#/$defs/gateCommand" },
             "typecheck": { "$ref": "#/$defs/gateCommand" },
             "build": { "$ref": "#/$defs/gateCommand" },
+            "fix": {
+              "description": "Command that rewrites the files a formatter or a linter can fix (for example `npm run lint -- --fix`), run once before the full gates; null runs none. Never auto-detected.",
+              "type": ["string", "null"],
+              "minLength": 1
+            },
             "always": {
               "type": "array",
               "items": { "enum": ["test", "lint", "typecheck", "build"] },
               "uniqueItems": true
+            }
+          }
+        },
+        "builder": {
+          "description": "Optional context limit of a milestone builder (Claude Code): when it finishes a task past limit_tokens, it commits what passes and hands the milestone over to a fresh builder.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "limit_tokens": {
+              "description": "Context tokens of the builder's last model call; null (default) sets no limit and leaves long contexts to the automatic compaction of the harness.",
+              "type": ["integer", "null"],
+              "minimum": 1
             }
           }
         },
@@ -617,6 +639,27 @@
         "fan_out_threshold": { "type": "integer", "minimum": 1 }
       }
     },
+    "release": {
+      "description": "How this repository publishes its packages: a workflow opens a version pull request, and publishes once it is merged. esp-orchestrate then releases the merged milestones of this repository before a milestone of another one that needs them. Off while branch or workflow is null.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "description": "Head branch of the version pull request, for example changeset-release/main.",
+          "type": ["string", "null"],
+          "minLength": 1
+        },
+        "workflow": {
+          "description": "File name of the release workflow in .github/workflows, for example release.yml. It runs on each push to the default branch.",
+          "type": ["string", "null"],
+          "minLength": 1
+        },
+        "checks": {
+          "description": "required: the version pull request is merged only after a CI check passed on it. none-expected: the repository runs no CI on it.",
+          "enum": ["required", "none-expected"]
+        }
+      }
+    },
     "orchestrate": {
       "description": "esp-orchestrate: repository map, parallelism, autonomy, child sessions, wait settings and housekeeping.",
       "type": "object",
@@ -661,7 +704,11 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "ship": { "$ref": "#/$defs/modelChoice" }
+            "ship": { "$ref": "#/$defs/modelChoice" },
+            "last_attempt": {
+              "description": "The child that gets the last attempt of a unit, before the owner is asked. A Desktop worker never gets a model above the one of the orchestrator.",
+              "$ref": "#/$defs/modelChoice"
+            }
           }
         },
         "quiet_minutes": {

@@ -80,6 +80,12 @@ A restart ends the orchestrator session and its workers. The run keeps all its s
 3. It takes the locks of the run and of its epic over, keeps the children still alive, and starts the others again where their files say they stopped. It tells you what it kept, restarted and lost
 4. This turn is typed, so the orchestrator opens the lost workers again
 
+### An Alert When It Stops
+
+An orchestrator that died or waits on a permission prompt cannot tell you so itself. A scheduled task can: in Claude Desktop, create a local scheduled task that runs every hour in the repository, with the prompt `/esp-skills:esp-orchestrate --check`. It looks at every run still `running` under `runs.root`, pushes once for each one that stalled, and starts nothing: you resume it with the command it gives.
+
+The task runs on the same PC, so it says nothing while the PC is off, asleep or without Claude Desktop open. It alerts at its next run after that.
+
 ## A First Run
 
 Use a small request that fits one or two pull requests in a repository you can afford to change, with nothing urgent in it. These steps use the config defaults: `ask-important` autonomy, up to 3 children, and the `auto` launcher.

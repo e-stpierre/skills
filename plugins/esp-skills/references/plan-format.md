@@ -135,6 +135,15 @@ Plan-lint warns on two milestones with no dependency path between them that shar
 
 `- None` becomes an empty list. Exit codes: `0` valid, `1` invalid plan (errors printed), `2` usage error.
 
+## Milestone Size
+
+One builder implements a milestone in one context, and the cost and the mistakes grow with that context. Size a milestone by what its builder must read, write and try, not by its number of tasks: aim for a builder under 150k tokens of context, and never plan one above 300k.
+
+- **Layers**: split a change that crosses the domain rules, the protocol, the server and the client. The rules and their content come first, with their tests, and the wiring second. For a discount code: the pricing rule and the codes in one milestone, the endpoint and the checkout form in the next
+- **Searches**: work whose result is found by trying (a layout, a look, a threshold, a performance target) is its own milestone, for one item or one set of items. Each try stays in the builder's context, so a search inside another milestone is what makes it grow
+- **Limit of a search**: its tasks state the most tries and the fallback, for example "after 10 failed variants, take the simplest one that passes and log it"
+- **Scores**: an acceptance criterion is something the builder can check itself (a test, a measure, a command). A score given by a fresh reviewer is a step of the session that orchestrates the work, never a criterion of the builder, which would loop on an opinion it cannot produce
+
 ## Amendments
 
 An amendment changes only the remaining milestones:

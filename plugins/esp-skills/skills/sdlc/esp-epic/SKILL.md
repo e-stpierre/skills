@@ -93,6 +93,7 @@ Run them as [question-rounds.md](../../../references/question-rounds.md) says, f
 - **The PRD's questions for engineering**: every open question of the questions document with `**For**: engineering`
 - **Conflicts**: a PRD requirement or decision the code contradicts or makes far more costly, asked as B-Scope. A product answer becomes a `P<n>` decision appended to the PRD
 - **The plan**: the output folder (see Output Folder), problems the explorers found, improvements worth proposing, and, unless `--design-only`, the split and order of milestones and the loop settings (see Loop Settings)
+- **Repositories**: whether the work changes another repository (a shared library, a service), and which milestones do. For a library whose packages this repository uses: how it publishes, and whether to add its `release` configuration when it has none (see Several Repositories)
 - **Exclusive resources**: what two milestones cannot use at the same time (the GPU, a fixed port, a shared database), and which milestones use it
 - **Ignored files**: what the work needs in a new worktree that git does not track (`.env`, large assets, installed packages), and whether each is copied, linked or installed
 - **Owner gates**: what only the owner can do, and the milestones that wait for it
@@ -106,6 +107,16 @@ node <orchestrate.mjs of the brief> queue add --run-dir <run> --unit <unit> --ki
 ```
 
 Leave out `--blocks`: the work continues on the default, and the documents record it as an `assumed` decision (see Recording in question-rounds.md). Only a question with no safe default takes `--blocks <unit>`, and ends the work as the brief says.
+
+### Several Repositories
+
+An epic can ship milestones in more than one repository. This one is its home: it holds the index and every plan, and the `## Repositories` section of the index lists the milestones of the others (see [loop-plan.md](../../../references/loop-plan.md)).
+
+- **Explore each one**: a conventions explorer per repository, run in its checkout (`orchestrate.repos`, else a sibling folder). A repository with no checkout is a question for the user
+- **Library milestones first**: each stays compatible with the version in use, and its last task adds the changeset. A milestone that uses the new version needs every library milestone it relies on (`needs`)
+- **The release is not a milestone**: when the library's configuration has `release.branch` and `release.workflow`, the orchestrator publishes between the two. When it has none and the packages are published by a version pull request, propose the setting. Without it, an owner gate holds the milestones that need the new version
+- **CI of the version pull request**: one opened with `GITHUB_TOKEN` waits for an approval each time, so the run would stop there. Name it to the user, with the fix (see Releasing a Library in the [plugin README](../../../README.md#releasing-a-library))
+- **No loop prompt**: a ralph loop works in one repository. Skip step 9, and the report names the orchestrator only
 
 ### Loop Settings
 
@@ -150,15 +161,17 @@ Update the loop prompt when a setting changed, and its `max_iterations` for the 
 5. **Align with the user**: run question rounds (see Question Rounds). With a design given as `[context]`, its decisions are settled like a PRD's. Done when no open point would change the design or a plan, or every one is in the questions document, or recorded as assumed in a non-interactive session.
 6. **Write the design**: read [design-template.md](references/design-template.md) and write `design-<slug>.md`, or update the design given as `[context]` or found in the folder. Remove every question the rounds answered from `questions-<slug>.md`, and add the ones left open (create the document when the folder has none). Done when every technical answer of the question rounds is in the design, every PRD requirement is covered, deferred or decided against in its Requirement Coverage, and every open point is in the questions document. With `--design-only`, validate the design as step 10 does for the design, review it (step 11, design only), and report (step 12).
 7. **Outline**: split the work into milestones: one pull request each, in one area of the code, with at most `max_milestones` tasks (about eight is the target), ordered so each one leaves the project working, with real dependencies only. Put shared groundwork in an early milestone, and a milestone that waits on an open question last or behind its spike.
+   - **Size**: each task becomes one milestone of the esp-ship run and one builder, so apply Milestone Size of [plan-format.md](../../../references/plan-format.md) to the tasks and to the split of the epic: rules and content before the wiring, a search on its own for one item or one set with its most tries and its fallback, and no reviewer score as an acceptance criterion.
    - **Worktree setup**: when the repository has none and the answers show the work needs one (see Ignored files), the first milestone adds it (`.worktreeinclude` and `worktrees.setup`, see [Worktree Setup](../../../README.md#worktree-setup)) and every later one needs it: the orchestrator reads the setup from the base branch for each new worktree. A repository that has a setup, or needs none, gets no such milestone.
    - **Owner gates**: a gate holds every milestone below it in the checklist, so place it as low as its dependents allow.
    - Present the outline (number, title, branch, dependencies, exclusive resources, task count, the requirements each covers, the gates) and ask the user to approve or adjust it, unless the request already fixed the split. Done when the outline is approved or fixed by the request.
 8. **Write the index and the plans**: read [loop-plan.md](../../../references/loop-plan.md) and its two examples, and the earlier epics of the repository when the conventions explorer found any. Write the index (goal and sources with links to the PRD and the design, how the folder is organized, working a milestone with the loop settings, branches and pull requests, the milestones checklist with the order rules and a dependency graph when it branches, the parallel work, the decisions that bind every milestone each citing its `D<n>` or `P<n>`, deferred items, verified facts with their date, open questions as a link to the questions document, references), then one plan per milestone (branch, end state, required reading with the design, technical decisions citing their `D<n>`, the task checklist, one section per task with every field loop-plan.md lists, and the `R<n>` each task delivers). Each `**Validation**` line follows the test scope.
    - **`## Parallel Work`**: always write it, from the answers: the `**Mode**` line, then the exclusive resources by milestone. With `auto`, no other line of the index states a strict order. A pair of independent milestones that shares files has its reason here, in a sentence.
+   - **`## Repositories`**: only when a milestone changes another repository, one list item per other repository (see Several Repositories).
    - **Task files**: `**Files**` on every task, with the files or folders it changes: a missing list keeps its milestone from running beside any other.
    - **Owner gate rows**: `- [ ] **<what the owner does>** (needs <numbers>)`, with no link. Without `(needs ...)`, the gate waits on every row above it.
    - Done when every milestone of the outline has its plan or its gate row, the index has its `## Parallel Work`, and every requirement of the PRD and every finding of the sources is covered by a task, deferred in the index, or decided against.
-9. **Write the loop prompt**, the fallback runner: read [loop-prompt.md](references/loop-prompt.md) and fill its template into `prompt-<slug>-loop.md`. Done when it holds no `{{` and every slot has content.
+9. **Write the loop prompt**, the fallback runner, unless the epic spans several repositories: read [loop-prompt.md](references/loop-prompt.md) and fill its template into `prompt-<slug>-loop.md`. Done when it holds no `{{` and every slot has content.
 10. **Validate**: run the Checks of loop-plan.md on the index and every plan not done, and fix each plan until its import (check 3) prints `valid: true` with at most `max_milestones` milestones. Check the design and the questions document: every decision has its ID and date, every ID a plan or the index cites exists, the questions document holds only open questions and its `**Next ID**` is above every ID used. Check that every relative link resolves. Then read the epic as the orchestrator does (both commands write nothing; not with `--design-only`):
 
     ```bash
@@ -166,7 +179,7 @@ Update the loop prompt when a setting changed, and its `max_iterations` for the 
     node "../../../scripts/orchestrate.mjs" pool --epic <index> --project-dir <repo-root>
     ```
 
-    - **`intake`**: fix each error it lists (`line <n>: ...`, a line of the index) and run it again until it exits 0. Then check that `mode`, and the `depends_on` and `resources` of each unit, match the outline, and add the `**Files**` of every task in the `files_missing` of a unit not merged.
+    - **`intake`**: fix each error it lists (`line <n>: ...`, a line of the index) and run it again until it exits 0. Then check that `mode`, and the `repo`, `depends_on` and `resources` of each unit, match the outline, that a `release` unit stands before each milestone that uses a library milestone, and add the `**Files**` of every task in the `files_missing` of a unit not merged.
     - **`pool`**: keep for the report the milestones that can run together (`units`, `peak`), the parallel limit (`max_parallel`), the workers (`workers`, with `pool_spare` spare ones), the `reason` when the peak is below the limit, and each pair in `apart` with its shared `files` or `resources`. `missing_files` must be empty. A pair in `apart` is reported, not fixed: change the split only when the owner agrees.
     - **Environment failure** (no `origin` remote, `gh` missing or not signed in): not an error of the index. The report says that the orchestrator did not read the index, and why, with no parallel limit or worker count.
     - Done when every check passes on every document, and both commands exit 0 or the report names the environment failure.

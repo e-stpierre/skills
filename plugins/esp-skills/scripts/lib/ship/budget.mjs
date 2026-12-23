@@ -30,7 +30,7 @@ export const SESSION_DEFAULTS = { limit_tokens: 350000, step_tokens: 25000 };
 /** Compact usage of subagent `agentId` from its transcript, or null. */
 export function agentUsage(agentId, { projectDir, env = process.env } = {}) {
   const path = agentId ? findTranscript(agentId, { projectDir, env }) : null;
-  const u = path ? transcriptUsage(path) : null;
+  const u = path ? transcriptUsage(path, { subagent: true }) : null;
   if (!u || u.turns === 0) return null;
   return {
     agent_id: agentId,

@@ -2,19 +2,28 @@
 
 The phases both tracks share once the work is committed: `pr`, `fix-review` and `merge`. Each fix round starts with a wait for the reviews and the CI checks of the head commit, run by this session as step `fix-review-wait` of the `fix-review` phase. `--no-pr` drops the tail, and `--no-merge` or `--merge-policy none` drops the merge. An adopted pull request (`--pr`) skips the `pr` phase and starts at the review wait.
 
-`base sync -> PR -> [wait (reviews + checks) <-> fix rounds] -> update description -> merge (esp-merge, or the human merge wait)`
+`base sync -> PR -> [wait (reviews + checks) <-> fix rounds] -> update description -> merge (esp-merge, or the human merge wait) -> [blocked: one more fix round, while attempts are left]`
 
 ## Base Sync
 
 Before the pull request opens, the branch is rebased onto `origin/<base>` when the base moved since the branch started (another pull request merged meanwhile), so the pull request and its checks see the code that will land. It runs in this session, at the start of the `pr` phase, in `cwd` from `next`:
 
-1. Run `ship.mjs base-sync --run-dir <run-dir>`. It fetches `origin/<base>` in the workspace (the task worktree, else the project directory) and prints `{ action, base, onto, behind, branch_base }`: `onto` is the `origin/<base>` commit, `behind` the commits the branch lacks. With `action: none` (an up-to-date branch, or an adopted pull request, with a `reason`), go to Pull Request. A resumed `pr` phase whose base sync stopped midway gets `action: gates` (rebase recorded and gates not yet run, or post-rebase gates that failed): go to step 4; or `action: push` (gates passed): go to step 5.
-2. With `action: rebase`, run `git rebase origin/<base>`. On a conflict, run `git rebase --abort` (never resolve it here), then `ship.mjs base-sync --record --result conflict --reason "<conflicting files>"`: it stops the task `awaiting-human`, with the branch as it was before the rebase.
+1. Run `ship.mjs base-sync --run-dir <run-dir>`. It fetches `origin/<base>` in the workspace (the task worktree, else the project directory) and prints `{ action, base, onto, behind, branch_base }`: `onto` is the `origin/<base>` commit, `behind` the commits the branch lacks. With `action: none` (an up-to-date branch, or an adopted pull request, with a `reason`), go to Pull Request. A resumed `pr` phase whose base sync stopped midway gets `action: gates` (rebase recorded and gates not yet run, or post-rebase gates that failed): go to step 4; or `action: push` (gates passed): go to step 5. A base conflict whose builder was interrupted gets `action: fix`: go to Base Conflict.
+2. With `action: rebase`, run `git rebase origin/<base>`. On a conflict, run `git rebase --abort` (never resolve it here), then `ship.mjs base-sync --record --result conflict --reason "<conflicting files>"`, and act on `action`: `fix` goes to Base Conflict, `stop` ends the task.
 3. After a clean rebase, record it: `ship.mjs base-sync --record --result rebased`. It moves `base_sha` to the new merge-base, so `scope`, the review gate and the outcome count only the task's own changes.
 4. Run the full gates in `cwd` (the `commands` of `ship.mjs milestone gates --scope full --run-dir <run-dir> --project-dir <cwd>`, see gates.md), then record them: `--record --result pass`, or `--record --result fail --reason "<gate>: <first error>"`. A failure halts the task with `gates-exhausted` (a `failed` stop when `gates-exhausted` is not in `ship.halt_on`): read `action` (`recorded`, `stop` or `halt`) and end the task on `stop` or `halt`.
 5. After the gates pass, when the branch is already on `origin` (`git ls-remote --exit-code --heads origin <branch>` exits 0), run `git push --force-with-lease origin HEAD:<branch>` in `cwd`, so the Pull Request step finds the branch up to date and its plain push succeeds.
 
 A branch not yet on `origin` needs no force-push: the Pull Request step pushes it. A branch already there (reused by `workspace`, named by `--branch`, or pushed by a resumed run) is force-pushed by step 5, with `--force-with-lease` and the task branch only.
+
+### Base Conflict
+
+Other work often lands while a task runs, and a conflict with it rarely needs a person. `action: fix` starts one builder on it (`role`, `model`, `effort`, `step`, `merge`, `commit_title` and `reason` in the output):
+
+1. Delegate to one builder subagent with a fresh context window, briefed with [esp-builder.md](../../../../agents/esp-builder.md) as the `fixer` role (without subagents, follow it in this session), with the plugin root (`<plugin-root>`, see Phase Subagents in SKILL.md), the run dir, the plan path or the request, `step`, `cwd`, and this work item: merge `merge` into the branch with `git merge`, resolve every conflict so that both changes keep working (read the commits of the base that touched these files), run the full gates, and commit the merge with the title `commit_title`. A merge already in progress in the tree is its own to finish.
+   - In Claude Code, it is the `esp-skills:esp-builder` agent type
+2. On `Status: done`, record it: `ship.mjs base-sync --record --result merged`. It checks that the branch contains the base and moves `base_sha`. The full gates of the builder count as the gate run, so go to step 5 of Base Sync.
+3. On any other status, run `git merge --abort` when a merge is in progress, then record `--result conflict --reason "<conflicting files>: <why the builder stopped>"`: it stops the task `awaiting-human`, and the conflict is the question. A resumed run tries again from step 1 of Base Sync.
 
 ## Pull Request
 
@@ -34,7 +43,7 @@ A branch not yet on `origin` needs no force-push: the Pull Request step pushes i
 3. Record the wait: pipe its output into `ship.mjs record fix-review-wait --run-dir <run-dir>`. Read its `status`, not the exit code: a timeout is `awaiting-human` with exit 0.
 4. `ship.mjs pr-loop --after wait`:
    - **`fix`**: run a fix round. `failing_checks` names the checks that failed on the head. With `timed_out: true`, log a B-Decide decision: the comments and checks that arrived are fixed without waiting longer
-   - **`stop`**: the task ends (the stop is recorded), for example on a closed pull request
+   - **`stop`**: the task ends (the stop is recorded), for example on a closed pull request, or when GitHub holds the CI of the head commit for an approval (`awaiting-human`, with the link: no fix round starts it, and a resumed run waits again)
 
 ## Fix Rounds
 
@@ -64,4 +73,9 @@ Only in `all` mode, before each fix round. This session shows the round and asks
 3. `phase merge --status started`, then merge per `merge_policy`:
    - **`auto`**: spawn the `fixer` phase subagent on `skills/github/esp-merge/SKILL.md` with `--pr <pr url>`, plus `--checks none-expected` when `checks` is `none-expected`
    - **`human`**: a person merges. Run `node "../../../../scripts/merge-ready.mjs" wait-merge <pr url> --run-dir <run-dir>` in this session, in the background with an exit notification as for the review wait (with a shell timeout above `merge.human_wait_minutes`), and pipe its output into `ship.mjs record merge --run-dir <run-dir>`. It never merges: it polls until the pull request is merged (`merged`, with `outputs.merge_commit`), closed (`failed`) or still open at the deadline (`awaiting-human`). The deadline is kept in `<run-dir>/merge-wait.json`, so a rerun after the shell killed it keeps the first one, and a rerun after an `awaiting-human` deadline (for example on `--resume`) starts a new one
-4. `phase merge --status done` when it ended `merged` or `done`. A merge blocked by a condition, or a human merge wait that reached its deadline, ends the task with `awaiting-human` and the pull request left open. A pull request closed without merging ends it `failed`.
+4. `phase merge --status done` when it ended `merged` or `done`. Otherwise run `ship.mjs pr-loop --after merge`, which reads the recorded merge step:
+   - **`repair`**: failing checks, unresolved threads or requested changes block the merge, and an attempt is left (`attempt` of `max_attempts`, `fix-review.max_ci_attempts`). The `fix-review` phase is open again: go back to the loop, and run its wait and its fix round as usual. In the fixer's `<extra context>`, name the `failing` reasons, and say that an earlier fix did not clear them: find the root cause again instead of repeating it
+   - **`stop`**: the stop is recorded, with the pull request left open. `awaiting-human` when the attempts are used up, when what blocks the merge needs a person (an approval, a branch rule, a draft), on a conflict, or when a human merge wait reached its deadline; `failed` when the pull request was closed without merging
+   - **`merge`**: the merge subagent recorded nothing. Run the merge once more, then `ship.mjs stop --status failed` when it still records nothing
+
+A fix round started for failing checks counts as an attempt too, so the attempts cover the whole run, not only those after a blocked merge. `--resume` of a run stopped here gives it the same number of attempts again.

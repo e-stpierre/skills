@@ -13,6 +13,8 @@
 //                decision, print the outcome as JSON ({ status, summary, outputs })
 //   wait-merge [pr]  Wait for someone else to merge or close the pull request,
 //                print the outcome as JSON ({ status, summary, outputs })
+//   ci-approval [pr]  Whether GitHub holds workflow runs of the head commit for
+//                an approval (exit 1 while it does)
 //
 // Exit codes: 0 ok (check and method when they ran, read `ready` / `method`;
 // merge and wait-merge with any status but failed), 1 failed, 2 usage error.
@@ -33,7 +35,12 @@ import {
   findRepoRoot,
   loadConfig
 } from "./config.mjs";
-import { classifyChecks, fetchChecks } from "./lib/checks.mjs";
+import {
+  classifyChecks,
+  fetchChecks,
+  fetchHeldRuns,
+  heldReason
+} from "./lib/checks.mjs";
 import { requireKnownOption } from "./lib/cli-options.mjs";
 import { appendDecision } from "./runs.mjs";
 import { prArgument, repoFromUrl } from "./wait-for-review.mjs";
@@ -56,10 +63,12 @@ export const CONDITIONS = [
   "changes-requested",
   "threads",
   "checks",
+  "ci-approval",
   "up-to-date",
   "branch-protection"
 ];
 const SHORT_SHA = 7;
+const UNREGISTERED = "(not registered yet)";
 const HALTED_RUN_STATUSES = new Set(["halted", "failed", "canceled"]);
 
 // ---------------------------------------------------------------------------
@@ -185,6 +194,9 @@ export function ghClient({ cwd, env = process.env } = {}) {
     },
     checks(number, { required = false } = {}) {
       return fetchChecks(call, number, { required, ErrorClass: MergeError });
+    },
+    heldRuns(repo, sha) {
+      return fetchHeldRuns(call, repo, sha, { ErrorClass: MergeError });
     },
     unresolvedThreads(repo, number) {
       const [owner, name] = repo.split("/");
@@ -561,6 +573,14 @@ export function evaluate(facts, config = {}) {
     );
   }
 
+  // Listed only when it fails: most repositories never hold a workflow run.
+  if (facts.held?.length > 0)
+    conditions.push(
+      condition("ci-approval", "fail", heldReason(facts.held), {
+        held: facts.held
+      })
+    );
+
   if (policy.merge_queue)
     conditions.push(
       condition("up-to-date", "pass", "merge queue keeps the branch up to date")
@@ -631,7 +651,11 @@ export function evaluate(facts, config = {}) {
   if (pr.state === "MERGED") outcome = "merged";
   else if (pr.state !== "OPEN") outcome = "closed";
   else if (failed("halt")) outcome = "halted";
-  else if (["draft", "changes-requested", "threads", "checks"].some(failed))
+  else if (
+    ["draft", "changes-requested", "threads", "checks", "ci-approval"].some(
+      failed
+    )
+  )
     outcome = "blocked";
   else if (failed("up-to-date"))
     outcome = conditions.find((c) => c.name === "up-to-date").conflict
@@ -680,8 +704,18 @@ export function gather(ctx, target) {
     const since = Date.parse(client.commitDate(repo, pr.head) ?? "");
     const at = (ctx.now ?? (() => new Date()))().getTime();
     if (Number.isFinite(since) && at - since < grace * 1000)
-      checks.pending = [...checks.pending, "(not registered yet)"];
+      checks.pending = [...checks.pending, UNREGISTERED];
   }
+  // A held run registers no check, so it would pass for "no checks".
+  const held =
+    open &&
+    ctx.checks !== "none-expected" &&
+    merge.require_green_checks !== false &&
+    typeof client.heldRuns === "function"
+      ? client.heldRuns(repo, pr.head)
+      : [];
+  if (held.length > 0)
+    checks.pending = checks.pending.filter((c) => c !== UNREGISTERED);
   const threads =
     open && merge.require_resolved_threads !== false
       ? client.unresolvedThreads(repo, pr.number)
@@ -689,7 +723,7 @@ export function gather(ctx, target) {
   const compare =
     open && !policy.merge_queue ? client.compare(repo, pr.base, pr.head) : null;
   const halt = haltSignals(runDir);
-  return { repo, pr, policy, checks, threads, compare, halt };
+  return { repo, pr, policy, checks, held, threads, compare, halt };
 }
 
 function shortHead(sha) {
@@ -1194,6 +1228,8 @@ Commands:
   wait-merge [pr]         Wait for someone else to merge or close the pull request,
                           print the outcome { status, summary, outputs }: merged,
                           failed (closed) or awaiting-human (deadline)
+  ci-approval [pr]        List the workflow runs of the head commit that wait for an
+                          approval; exit 1 while there is one
 
 [pr] is a number, #<n>, or a URL (default: the pull request of the current branch).
 
@@ -1361,6 +1397,14 @@ export async function run(argv, env = process.env, io = {}) {
       return {
         output: JSON.stringify(block),
         exitCode: block.status === "failed" ? 1 : 0
+      };
+    }
+    case "ci-approval": {
+      const pr = ctx.client.pr(target);
+      const held = ctx.client.heldRuns(repoFromUrl(pr.url), pr.head);
+      return {
+        output: { pr: pr.url, head: pr.head, held },
+        exitCode: held.length > 0 ? 1 : 0
       };
     }
     case "wait-merge": {

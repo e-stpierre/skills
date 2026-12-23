@@ -1157,6 +1157,32 @@ describe("waiting for checks", () => {
     });
   });
 
+  test("a CI run held for an approval ends the wait at once", async () => {
+    const held = [{ name: "CI", url: "https://github.com/o/r/actions/runs/1" }];
+    const client = { ...fakeClient([{}]), heldRuns: () => held };
+    const clock = fakeClock();
+    const { result } = await waitForReview(baseOptions({ checks: true }), {
+      client,
+      ...clock
+    });
+    assert.equal(result.status, "awaiting-human");
+    assert.deepEqual(clock.sleeps, []);
+    assert.deepEqual(result.outputs.checks.held, held);
+    assert.match(result.blockers[0], /CI is waiting for an approval.*runs\/1/);
+  });
+
+  test("a pull request declared without checks never looks for held runs", async () => {
+    const client = {
+      ...fakeClient([reviewed]),
+      heldRuns: () => assert.fail("not asked")
+    };
+    const { result } = await waitForReview(
+      baseOptions({ checks: true, checksGraceSeconds: 0 }),
+      { client, ...fakeClock() }
+    );
+    assert.equal(result.status, "done");
+  });
+
   test("a timeout with pending checks asks to wait again", async () => {
     const client = fakeClient([
       { ...reviewed, checks: [check("ci", "pending")] }
@@ -1225,6 +1251,8 @@ describe("CLI", () => {
       `const args = process.argv.slice(2);
 if (args[0] === "pr" && args[1] === "view") {
   console.log(JSON.stringify({ number: 7, url: "https://github.com/o/r/pull/7", state: "OPEN", headRefOid: "${HEAD}", isDraft: false }));
+} else if (args[0] === "api" && args[1].includes("/actions/runs?")) {
+  console.log("[]");
 } else if (args[0] === "api" && args[1].startsWith("repos/o/r/commits/")) {
   console.log("${HEAD_DATE}");
 } else if (args[0] === "api" && args[2].includes("/reviews")) {

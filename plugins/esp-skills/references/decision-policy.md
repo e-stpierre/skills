@@ -123,7 +123,7 @@ Discovered: debt - Legacy rounding helper - src/round.js:1
 Question: Rename getUser() to fetchUser()? Options: keep it and defer (recommended); rename it and update 3 callers
 ```
 
-- `Status:` (always, first line): `done` (the work is complete), `failed` (it could not be done; the reason is in `Summary:`), `halted` (a stop condition is met, see Stop Conditions), or `needs-decision` (a question blocks the rest, see Asking Outside an Interactive Session). esp-ship also replies `paused`: it stopped at a clean boundary because its session's context budget is spent, and a fresh session continues it with `--resume`
+- `Status:` (always, first line): `done` (the work is complete), `failed` (it could not be done; the reason is in `Summary:`), `halted` (a stop condition is met, see Stop Conditions), or `needs-decision` (a question blocks the rest, see Asking Outside an Interactive Session). A milestone builder also replies `partial`: it reached its context limit, and a fresh builder continues the milestone from its commit. esp-ship also replies `paused`: it stopped at a clean boundary because its session's context budget is spent, and a fresh session continues it with `--resume`
 - `Commit:` (when the work made a commit): the full SHA from `git rev-parse HEAD`
 - `Summary:` (always): one or two sentences on what changed or what was found
 - `Blockers:` (when the caller must act): what stops the task, on the same line for one blocker or as a `-` list under it for several

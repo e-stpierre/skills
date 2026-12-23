@@ -12,10 +12,11 @@
 // done) or is not newer than state.events_handled_at.
 
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { now } from "../../runs.mjs";
 import { configOf, runDirOf } from "../ship/state.mjs";
 import { autonomyOf } from "./decide.mjs";
+import { TICKS_UNIT, untickedRows } from "./epic.mjs";
 import { readQueue } from "./queue.mjs";
 import { REPEATED } from "./recover.mjs";
 import {
@@ -233,9 +234,19 @@ export function briefOf(dir, state, graph, env = process.env) {
     graph.units
       .filter((u) => !isOutside(scope, u.id))
       .every((u) => TERMINAL.has(statuses[u.id]))
-  )
-    next.push({ action: "outcome", note: "every unit is terminal" });
-  else if (next.length === 0)
+  ) {
+    const rows = byId.has(TICKS_UNIT)
+      ? []
+      : untickedRows(graph, (id) => statuses[id] === "merged");
+    next.push(
+      rows.length > 0
+        ? {
+            action: "tick-index",
+            note: `unit add ${TICKS_UNIT} --kind fix --repo ${graph.epic.repo} --files ${relative(state.project_dir ?? ".", graph.epic.index).replace(/\\/g, "/")} --brief "Tick the rows ${rows.join(", ")} of ## Milestones: their pull requests are merged. Change nothing else"`
+          }
+        : { action: "outcome", note: "every unit is terminal" }
+    );
+  } else if (next.length === 0)
     next.push({ action: "wait", note: "children are running" });
   return brief;
 }

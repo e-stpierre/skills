@@ -63,6 +63,7 @@
   "fix-review": {
     "max_rounds": 3,
     "fix_ci": true,
+    "max_ci_attempts": 2,
     "reply_to_rejected": true,
     "deferred_items": "follow-up",
     "wait": {
@@ -134,8 +135,10 @@
       "lint": null,
       "typecheck": null,
       "build": null,
+      "fix": null,
       "always": []
     },
+    "builder": { "limit_tokens": null },
     "reuse": {
       "limit_tokens": 300000,
       "cost": {
@@ -157,6 +160,7 @@
     "default_range_days": 7,
     "fan_out_threshold": 5
   },
+  "release": { "branch": null, "workflow": null, "checks": "required" },
   "orchestrate": {
     "repos": {},
     "max_parallel": 3,
@@ -164,7 +168,10 @@
     "ask_on": ["scope", "product", "irreversible", "repeated-failure"],
     "pool_spare": 2,
     "max_recoveries": 2,
-    "models": { "ship": { "model": "opus" } },
+    "models": {
+      "ship": { "model": "opus" },
+      "last_attempt": { "model": "opus", "effort": "xhigh" }
+    },
     "quiet_minutes": 45,
     "launcher": "auto",
     "notify": ["question", "critical", "finished"],

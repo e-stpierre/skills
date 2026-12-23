@@ -267,7 +267,17 @@ describe("each row of the recovery table", () => {
       () => report("01", { status: "awaiting-human", summary }),
       null,
       ["critical", "critical-stop", "awaiting-human", 0]
-    ])
+    ]),
+    [
+      "CI held for an approval",
+      () =>
+        report("01", {
+          status: "awaiting-human",
+          summary: "CI is waiting for an approval: approve the held run"
+        }),
+      null,
+      ["ci-held", "critical-stop", "awaiting-human", 0]
+    ]
   ];
 
   for (const [name, left, given, [named, action, status, counted]] of rows)
@@ -489,6 +499,80 @@ describe("an await-pr unit", () => {
   });
 });
 
+describe("a release unit", () => {
+  const LIB = { repo: "acme/kitchen-lib", repo_dir: "/kitchen-lib" };
+  const setupRelease = () => {
+    setup({
+      units: [
+        ship("01", LIB),
+        ship("01-release", {
+          ...LIB,
+          kind: "release",
+          depends_on: ["01"],
+          release: {
+            branch: "changeset-release/main",
+            workflow: "release.yml",
+            checks: "required"
+          },
+          settings: { merge: "auto", checks: "required" }
+        }),
+        ship("02", { depends_on: ["01", "01-release"] })
+      ],
+      statuses: { "01": "merged", "01-release": "pending", "02": "pending" }
+    });
+    updateState(dir, (s) => {
+      s.units["01"].merge_commit = "aaa1111";
+    });
+  };
+  const option = (args, name) => args[args.indexOf(name) + 1];
+  const version = {
+    number: 34,
+    url: "https://github.com/acme/kitchen-lib/pull/34",
+    merge_commit: "bbb2222"
+  };
+
+  test("waits for the merge commits of its milestones, then keeps what was published", () => {
+    setupRelease();
+    const started = cli("wait", "start", "01-release");
+    assert.match(started.command, /release\.mjs/);
+    assert.equal(option(started.args, "--commits"), "aaa1111");
+    assert.equal(option(started.args, "--workflow"), "release.yml");
+    assert.ok(!started.args.includes("--after"));
+    const packages = [{ name: "@acme/kitchen", version: "1.2.0" }];
+    const result = { status: "done", outputs: { pr: version, packages } };
+    cli("wait", "record", "01-release", "--result", JSON.stringify(result));
+    assert.equal(entry("01-release").status, "done");
+    assert.equal(entry("01-release").merge_commit, "bbb2222");
+    assert.deepEqual(entry("01-release").packages, packages);
+    assert.deepEqual(
+      schedule().start.map((u) => u.id),
+      ["02"]
+    );
+  });
+
+  test("that failed starts again after its fix, and waits for that commit too", () => {
+    setupRelease();
+    cli("wait", "start", "01-release");
+    const failed = { status: "failed", summary: "no changeset" };
+    cli("wait", "record", "01-release", "--result", JSON.stringify(failed));
+    assert.equal(entry("02").status, "blocked");
+    cli(
+      ...["unit", "add", "changeset", "--kind", "fix"],
+      ...["--repo", LIB.repo, "--blocks", "01-release"],
+      ...["--files", ".changeset/oven.md", "--brief", "Add the changeset"]
+    );
+    updateState(dir, (s) => {
+      Object.assign(s.units.changeset, {
+        status: "merged",
+        merge_commit: "ccc3333"
+      });
+    });
+    const again = cli("wait", "start", "01-release");
+    assert.equal(option(again.args, "--commits"), "aaa1111");
+    assert.equal(option(again.args, "--after"), "ccc3333");
+  });
+});
+
 describe("a check unit", () => {
   test("waits for its command; a failed wait stops it and blocks its dependents", () => {
     const check = { kind: "check", command: "true", settings: {} };
@@ -610,7 +694,10 @@ describe("what record refuses", () => {
     report("01", { status: "paused" });
     shipRun("01", stop("paused", "Context is full"));
     record("01");
-    assert.throws(() => record("01"), /only a running unit is recorded/);
+    assert.throws(
+      () => record("01"),
+      /only a running unit, or one whose pull request was merged/
+    );
     restart("01");
     assert.throws(() => record("01"), /Nothing to record for unit 01/);
     report("01", { status: "failed", at: LATER, summary: "It burned" });
@@ -688,17 +775,65 @@ describe("the limit on recoveries", () => {
     return record("01", "--case", "died");
   };
 
-  test("past it, the owner is asked", () => {
+  test("past it, one last attempt, then the owner is asked", () => {
     assert.equal(die().recoveries, 1);
-    assert.equal(die().recoveries, 2);
+    const second = die();
+    assert.equal(second.recoveries, 2);
+    assert.equal(second.last_attempt, false);
+    const last = die();
+    assert.equal(last.case, "died");
+    assert.equal(last.last_attempt, true);
+    assert.equal(last.status, "pending");
+    assert.match(last.response.note, /Last attempt/);
+    assert.equal(entry("01").last_attempt, true);
     const out = die();
     assert.equal(out.case, "repeated-failure");
     assert.equal(out.last_case, "died");
     assert.equal(out.response.action, "decide");
     assert.equal(out.response.importance, "repeated-failure");
     assert.equal(out.status, "awaiting-human");
-    assert.equal(out.recoveries, 2);
+    assert.equal(out.recoveries, 3);
+    assert.equal(out.last_attempt, false);
     assert.equal(decisions().at(-1).risk, "high");
+  });
+
+  test("the count starts again when the unit advances", () => {
+    const at = (n) =>
+      shipRun(
+        "01",
+        {},
+        Object.fromEntries(
+          Array.from({ length: n }, (_, i) => [`M${i + 1}`, { status: "done" }])
+        )
+      );
+    at(1);
+    die();
+    assert.equal(die().recoveries, 2);
+    at(2);
+    assert.equal(die().recoveries, 1);
+    assert.equal(die().recoveries, 2);
+    // Opening the pull request is progress too, once.
+    github("OPEN");
+    shipRun(
+      "01",
+      { pr: PR },
+      { M1: { status: "done" }, M2: { status: "done" } }
+    );
+    assert.equal(die().recoveries, 1);
+    assert.equal(die().recoveries, 2);
+  });
+
+  test("a fix added for a last attempt is part of it", () => {
+    for (let i = 0; i < 3; i++) die();
+    report("01", { status: "failed", summary: "rebase conflict in a menu" });
+    updateState(dir, (s) => {
+      s.units["01"].status = "failed";
+    });
+    cli(
+      ...["unit", "add", "f1", "--kind", "fix"],
+      ...["--brief", "Mend the oven", "--blocks", "01"]
+    );
+    assert.equal(entry("f1").last_attempt, true);
   });
 
   test("with nobody to ask, the unit is stuck and the others continue", () => {
@@ -750,6 +885,120 @@ describe("the limit on recoveries", () => {
     cli("unit", "retry", "01", "--by", "owner");
     assert.equal(entry("01").status, "pending");
     assert.equal(entry("01").recoveries, 0);
+  });
+});
+
+describe("a merge that did not happen", () => {
+  const blocked = (outcome, conditions = {}, extra = {}) =>
+    shipRun("01", {
+      pr: PR,
+      steps: [
+        {
+          name: "merge",
+          at: START,
+          status: "awaiting-human",
+          summary: "Did not merge",
+          outputs: { outcome, conditions }
+        },
+        ...(extra.steps ?? [])
+      ],
+      ...stop("awaiting-human", "merge blocked: session limit test fails")
+    });
+  test("a failing check gets one fresh worker, then the owner", () => {
+    github("OPEN");
+    blocked("blocked", { checks: "fail" });
+    const first = record("01");
+    assert.equal(first.case, "pr-blocked");
+    assert.equal(first.response.action, "resume");
+    assert.equal(first.last_attempt, true);
+    assert.equal(first.status, "pending");
+    // The attempts of the pull request have their own count.
+    assert.equal(first.recoveries, 0);
+    restart("01");
+    updateState(dir, (s) => {
+      s.units["01"].recovery.at = START;
+      s.units["01"].started_at = START;
+    });
+    const second = record("01", "--case", "pr-blocked");
+    assert.equal(second.case, "repeated-failure");
+    assert.equal(second.last_case, "pr-blocked");
+    assert.equal(second.status, "awaiting-human");
+  });
+
+  for (const [name, outcome, conditions, expected, action] of [
+    ["open threads", "blocked", { threads: "fail" }, "pr-blocked", "resume"],
+    [
+      "requested changes",
+      "blocked",
+      { "changes-requested": "fail" },
+      "pr-blocked",
+      "resume"
+    ],
+    ["a conflict", "conflict", {}, "conflict", "fix"],
+    ["pending checks", "pending", {}, "merge-wait", "resume"],
+    ["a base that moved", "behind", {}, "merge-wait", "resume"],
+    ["a required approval", "protected", {}, "decision", "decide"],
+    [
+      "a draft",
+      "blocked",
+      { draft: "fail", checks: "fail" },
+      "decision",
+      "decide"
+    ]
+  ])
+    test(`${name}: ${expected}`, () => {
+      github("OPEN");
+      blocked(outcome, conditions);
+      const out = record("01");
+      assert.equal(out.case, expected);
+      assert.equal(out.response.action, action);
+      if (expected === "decision")
+        assert.equal(out.response.importance, "owner-only");
+    });
+
+  test("a step after the merge names the case instead", () => {
+    github("OPEN");
+    blocked(
+      "blocked",
+      { checks: "fail" },
+      { steps: [{ name: "fix-review", at: AT, status: "failed", outputs: {} }] }
+    );
+    assert.notEqual(record("01").case, "pr-blocked");
+  });
+});
+
+describe("a pull request the owner merged", () => {
+  const block = () => {
+    shipRun("01", { pr: PR, ...stop("failed", "rebase conflict in a menu") });
+    record("01");
+    cli(
+      ...["unit", "add", "f1", "--kind", "fix", "--branch", "bake/01"],
+      ...["--brief", "Mend it", "--blocks", "01"]
+    );
+  };
+
+  test("its unit lands, and the fix nobody else needs is dropped", () => {
+    github("OPEN");
+    block();
+    assert.throws(() => record("01"), /only a running unit/);
+    github("MERGED");
+    const out = record("01");
+    assert.equal(out.status, "merged");
+    assert.deepEqual(out.dropped, ["f1"]);
+    assert.equal(entry("01").status, "merged");
+    assert.equal(entry("f1").status, "done");
+    assert.ok(starts().includes("02"));
+  });
+
+  test("a fix that already started is kept", () => {
+    github("OPEN");
+    block();
+    updateState(dir, (s) => {
+      Object.assign(s.units.f1, { status: "running", started_at: AT });
+    });
+    github("MERGED");
+    assert.deepEqual(record("01").dropped, []);
+    assert.equal(entry("f1").status, "running");
   });
 });
 

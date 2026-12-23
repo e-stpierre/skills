@@ -48,6 +48,7 @@ export const STATE_FORMAT = 1;
 export const MILESTONE_STATUSES = [
   "pending",
   "in-progress",
+  "partial",
   "failed",
   "done",
   "halted"
@@ -329,8 +330,11 @@ export { filesOverlap };
  * - `halt`: `milestone` exhausted its retries or is halted
  * - `done`: every milestone is done
  * - `blocked`: nothing is runnable (a dependency is missing from the plan)
+ * `replies` holds the reply each in-progress builder recorded, by milestone:
+ * a `retry` of an attempt that was killed (`interrupted`) or that its builder
+ * handed over at its context limit (`partial`) keeps its number.
  */
-export function nextStep(state, { parallel = false } = {}) {
+export function nextStep(state, { parallel = false, replies = {} } = {}) {
   const ms = state.milestones;
   const order = state.order;
   const remaining = order.filter((id) => ms[id].status !== "done");
@@ -350,11 +354,12 @@ export function nextStep(state, { parallel = false } = {}) {
     return { ...base, action: "done", milestone: null, batch: [] };
 
   const current = order.find((id) =>
-    ["in-progress", "failed"].includes(ms[id].status)
+    ["in-progress", "partial", "failed"].includes(ms[id].status)
   );
   if (current) {
     const m = ms[current];
-    if (m.attempts >= attemptsAllowed(state, m))
+    const free = freeStart(m, replies[current]);
+    if (!free && m.attempts >= attemptsAllowed(state, m))
       return {
         ...base,
         action: "halt",
@@ -366,7 +371,8 @@ export function nextStep(state, { parallel = false } = {}) {
       action: "retry",
       milestone: current,
       batch: [current],
-      attempt: m.attempts + 1,
+      attempt: free ? m.attempts : m.attempts + 1,
+      ...(free ? { [free]: true } : {}),
       amend: m.commit ?? null,
       last_failure: m.last_failure,
       failures: m.last_failures ?? [],
@@ -421,7 +427,10 @@ function parallelOf(dir, state, options) {
 export function cmdMilestoneNext(options, env = process.env) {
   const dir = runDirOf(options);
   const state = readMilestoneState(dir);
-  const step = nextStep(state, { parallel: parallelOf(dir, state, options) });
+  const step = nextStep(state, {
+    parallel: parallelOf(dir, state, options),
+    replies: buildReplies(shipJson(dir), state)
+  });
   const carried = openCarried(state);
   if (carried.length > 0) step.carried_failures = carried;
   // The main session pauses before it starts another milestone when its own
@@ -464,6 +473,46 @@ export function attemptsAllowed(state, m) {
   return 1 + state.max_retries + (m.extra_attempts ?? 0);
 }
 
+/** Killed attempts of a milestone that start again without using an attempt. */
+export const FREE_RESTARTS = 3;
+
+/**
+ * Whether the attempt of `m` was killed, so starting it again is free: it was
+ * never finished (no verifier result), and its builder reported no failure
+ * (`reply`, its `build-<id>` step, is absent or done). A session limit, a
+ * reboot or a closed terminal says nothing about the work. After
+ * FREE_RESTARTS, a killed attempt counts: the milestone itself may be the
+ * cause.
+ */
+export const freeRestart = (m, reply = null) =>
+  m.status === "in-progress" &&
+  m.attempts > 0 &&
+  (!reply || ["done", "partial"].includes(reply.status)) &&
+  (m.interruptions ?? 0) < FREE_RESTARTS;
+
+/** Hand-overs of a milestone that continue it without using an attempt. */
+export const FREE_HANDOFFS = 5;
+
+/**
+ * Why starting `m` uses no attempt: `interrupted` (see freeRestart),
+ * `partial` (its builder reached its context limit and handed it over, at most
+ * FREE_HANDOFFS times: past them, the milestone does not converge), or null.
+ */
+const freeStart = (m, reply) =>
+  freeRestart(m, reply)
+    ? "interrupted"
+    : m.status === "partial" && (m.handoffs ?? 0) < FREE_HANDOFFS
+      ? "partial"
+      : null;
+
+/** The current reply of each in-progress milestone, by ID. */
+const buildReplies = (ship, state) =>
+  Object.fromEntries(
+    Object.entries(state.milestones)
+      .filter(([, m]) => m.status === "in-progress")
+      .map(([id, m]) => [id, buildReply(ship, id, m)])
+  );
+
 /**
  * On a resume, give the milestone that blocked the build one more attempt: a
  * halted milestone, or a failed one with no attempt left, becomes `failed`
@@ -504,21 +553,24 @@ function milestoneOf(state, id) {
 }
 
 /** Throws when attempt `id` cannot start: done, halted, or out of attempts. */
-function assertStartable(state, id) {
+function assertStartable(state, id, ship) {
   const m = milestoneOf(state, id);
   if (m.status === "done" || m.status === "halted")
     throw new ShipError(`${id} is ${m.status}; it cannot start again`);
-  if (m.attempts >= attemptsAllowed(state, m))
+  if (
+    !freeStart(m, buildReply(ship, id, m)) &&
+    m.attempts >= attemptsAllowed(state, m)
+  )
     throw new ShipError(`${id} has no attempts left (${m.attempts})`);
   return m;
 }
 
 export function cmdStart(id, options, env = process.env) {
   const dir = runDirOf(options);
-  // Check before touching the tree: a refused start deletes nothing.
-  assertStartable(readMilestoneState(dir), id);
-  // Probes (zz-*) a killed builder left behind never reach the next commit.
   const ship = shipJson(dir);
+  // Check before touching the tree: a refused start deletes nothing.
+  assertStartable(readMilestoneState(dir), id, ship);
+  // Probes (zz-*) a killed builder left behind never reach the next commit.
   const cwd =
     stringOption(options["project-dir"]) ??
     ship?.worktree ??
@@ -543,10 +595,17 @@ export function cmdStart(id, options, env = process.env) {
   const entry = updateState(
     dir,
     (state) => {
-      const m = assertStartable(state, id);
-      // An interrupted attempt (status still in-progress) counts as used.
+      const m = assertStartable(state, id, ship);
+      const free = freeStart(m, buildReply(ship, id, m));
+      if (m.status === "in-progress")
+        m.interruptions = (m.interruptions ?? 0) + 1;
+      // The next builder of a handed over milestone is always a fresh one.
+      if (m.status === "partial") {
+        m.handoffs = (m.handoffs ?? 0) + 1;
+        m.handed_over = true;
+      } else if (m.status !== "in-progress") delete m.handed_over;
       m.status = "in-progress";
-      m.attempts += 1;
+      if (!free) m.attempts += 1;
       m.started_at = now(env).toISOString();
       m.ended_at = null;
       // A retry with no commit to amend starts from the new HEAD (for example
@@ -556,12 +615,27 @@ export function cmdStart(id, options, env = process.env) {
       return {
         milestone: id,
         attempt: m.attempts,
+        ...(free ? { [free]: true } : {}),
         base: m.base,
         amend: m.commit
       };
     },
     env
   );
+  if (entry.interrupted)
+    appendDecision(
+      dir,
+      {
+        phase: "build",
+        source: "policy",
+        risk: "low",
+        decision: `Start attempt ${entry.attempt} of ${id} again`,
+        rationale:
+          "The attempt was killed: no verifier result and no failure from its builder, so it uses no attempt",
+        refs: [id]
+      },
+      env
+    );
   const out = { ...entry, removed_probes: probes.removed };
   // Other untracked files: an interrupted attempt's work, or the user's.
   if (probes.untracked.length > 0)
@@ -591,8 +665,8 @@ function failuresOption(raw) {
 export function cmdFinish(id, options, env = process.env) {
   const dir = runDirOf(options);
   const status = options.status;
-  if (!["done", "failed", "halted"].includes(status))
-    throw new ShipError("--status must be done, failed or halted", 2);
+  if (!["done", "partial", "failed", "halted"].includes(status))
+    throw new ShipError("--status must be done, partial, failed or halted", 2);
   const commit =
     options.commit && options.commit !== true ? String(options.commit) : null;
   if (commit && !SHA.test(commit))
@@ -968,6 +1042,8 @@ export function reuseDecision({
     if (dep) relevance = `${id} depends on ${dep}`;
     else if (shared) relevance = `${id} shares files with ${shared}`;
   }
+  if (last === id && m.handed_over)
+    return fresh(`the last builder of ${id} reached its context limit`);
   if (!relevance)
     return fresh(
       `${id} neither depends on nor shares files with ${ran.join(", ")}`
@@ -997,7 +1073,8 @@ export function cmdReuse(id, options, env = process.env) {
     throw new ShipError(`${id} is ${m.status}; nothing to build`, 2);
   const { limit, cost } = reuseSettings(configOf(state.config_snapshot));
   const next = nextStep(state, {
-    parallel: parallelOf(dir, state, options)
+    parallel: parallelOf(dir, state, options),
+    replies: buildReplies(shipJson(dir), state)
   });
   const agentId = stringOption(options["agent-id"]);
   // The transcript gives the exact context of the builder this session holds.
@@ -1062,11 +1139,25 @@ export function cmdReuse(id, options, env = process.env) {
 }
 
 /**
+ * The reply the builder of the current attempt of `id` recorded (its
+ * `build-<id>` step), or null: a step older than the attempt is the one of an
+ * earlier builder.
+ */
+function buildReply(ship, id, m) {
+  const step = (ship?.steps ?? []).find((r) => r.name === `build-${id}`);
+  if (!step) return null;
+  return Date.parse(step.at ?? "") < Date.parse(m.started_at ?? "")
+    ? null
+    : step;
+}
+
+/**
  * Record the builder agent that ran (an attempt of) milestone `id`: the same
  * agent ID as the last builder continues it, any other starts a new one.
  * `--tokens` is the usage the subagent result reported, which replaces the
  * estimate. `--worktree` marks a builder of a parallel batch: it never
- * continues.
+ * continues. In an esp-ship run, a builder with no recorded reply is refused:
+ * it still works, and its transcript would give the usage of its first calls.
  */
 export function cmdAgent(id, options, env = process.env) {
   const dir = runDirOf(options);
@@ -1080,6 +1171,10 @@ export function cmdAgent(id, options, env = process.env) {
   }
   const worktree = options.worktree === true;
   const ship = shipJson(dir);
+  if (ship && !buildReply(ship, id, milestoneOf(readMilestoneState(dir), id)))
+    throw new ShipError(
+      `${id} has no build-${id} step for its current attempt: run "milestone agent" after the builder returns, never when it is spawned. When it returned without recording its reply, record it first with "ship.mjs record build-${id}"`
+    );
   // The builder has returned: its transcript holds the context it used.
   const usage = agentUsage(agentId, {
     projectDir: stringOption(options["project-dir"]) ?? ship?.project_dir,

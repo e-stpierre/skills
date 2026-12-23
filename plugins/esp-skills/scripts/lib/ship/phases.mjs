@@ -14,7 +14,7 @@ import {
   now
 } from "../../runs.mjs";
 import { recordSessionUsage } from "./budget.mjs";
-import { finalGatesState, gatesFor } from "./gates.mjs";
+import { finalGatesAutofix, finalGatesState, gatesFor } from "./gates.mjs";
 import { grantRetry, readMilestoneState } from "./milestones.mjs";
 import {
   modeOf,
@@ -27,9 +27,11 @@ import { reviewLoop } from "./review-loop.mjs";
 import { prOptions } from "./tail.mjs";
 import {
   ADOPT_SKIPPED,
+  ciAttemptsOf,
   CHECKS_MODES,
   CORE_PHASE,
   configOf,
+  DEFAULT_CI_ATTEMPTS,
   freezeConfig,
   GATE_FAILURE_LIMIT,
   git,
@@ -41,6 +43,8 @@ import {
   positiveInt,
   projectDirOf,
   readState,
+  reopenFixReview,
+  repairable,
   runDirOf,
   SHA,
   ShipError,
@@ -50,6 +54,7 @@ import {
   stringOption,
   TRACK_PHASES,
   TRACKS,
+  tryGit,
   updateState,
   WAIT_PHASES,
   WAIT_STEP,
@@ -392,6 +397,10 @@ export function cmdInit(options, env = process.env) {
       done: 0,
       commits: 0
     },
+    ci_attempts: {
+      max: config["fix-review"]?.max_ci_attempts ?? DEFAULT_CI_ATTEMPTS,
+      done: 0
+    },
     max_files_changed: settings.max_files_changed,
     escalate: settings.escalate,
     max_milestones: settings.max_milestones,
@@ -501,6 +510,40 @@ function grantGateRetries(s) {
 }
 
 /**
+ * The checkout of a resumed run: the one given, when it is on the branch of
+ * the run. A new child may work in another worktree than the one that stopped,
+ * and git allows a branch in one worktree only, so the run follows its branch.
+ */
+function movedCheckout(s, options) {
+  const given = stringOption(options["project-dir"]);
+  if (!given || !s.branch || s.worktree) return null;
+  const dir = resolve(expandHome(given));
+  if (dir === resolve(s.project_dir)) return null;
+  const on = tryGit(["symbolic-ref", "--short", "-q", "HEAD"], dir)?.trim();
+  return on === s.branch ? dir : null;
+}
+
+/**
+ * Give a run whose merge was blocked a new set of CI attempts, and a fix round
+ * before the merge: the merge alone would find the same failing check.
+ */
+function grantCiAttempts(s) {
+  const merge = (s.steps ?? []).findLast((r) => r.name === "merge");
+  const fixCi = configOf(s.config_snapshot)["fix-review"]?.fix_ci ?? true;
+  if (s.phase_status.merge === "done" || !s.phases.includes("merge"))
+    return false;
+  if (repairable(merge, { fixCi }).length === 0) return false;
+  const { max, done } = ciAttemptsOf(s);
+  const each =
+    configOf(s.config_snapshot)["fix-review"]?.max_ci_attempts ??
+    DEFAULT_CI_ATTEMPTS;
+  if (each === 0) return false;
+  s.ci_attempts = { max: Math.max(max, done + each), done };
+  reopenFixReview(s);
+  return true;
+}
+
+/**
  * Resume a run, retrying what blocked it. Any stop (awaiting-human, paused,
  * failed, halted) and any halt is lifted, and the phases it left unfinished
  * are restored, keeping the completed work. What exhausted its retries gets
@@ -518,6 +561,7 @@ export function resumeRun(dir, env = process.env, options = {}) {
   const lifted = [];
   let interrupted = null;
   let gateRetries = [];
+  let moved = null;
   let budget = null;
   const state = updateState(
     dir,
@@ -547,6 +591,11 @@ export function resumeRun(dir, env = process.env, options = {}) {
       s.stop = null;
       s.halt = null;
       gateRetries = grantGateRetries(s);
+      // A pause did not use up the attempts: it goes on with those left.
+      if (lifted.some((l) => l.status !== "paused") && grantCiAttempts(s))
+        gateRetries.push("pull request fixes");
+      moved = movedCheckout(s, options);
+      if (moved) s.project_dir = s.repo_dir = moved;
       budget = budgetCheck(s, new Date(at));
       s.budget_started_at = at;
       delete s.paused_minutes;
@@ -602,6 +651,11 @@ export function resumeRun(dir, env = process.env, options = {}) {
     `Restart the wall-time budget (${budget.elapsed_minutes} min used before the resume)`,
     "--resume gives the resumed run its full wall-time budget"
   );
+  if (moved)
+    log(
+      `Continue the run in ${moved}`,
+      "--project-dir given with --resume is on the branch of the run"
+    );
   if (reviewers)
     log(
       `Replace the reviewers of the resumed run: ${reviewers}`,
@@ -771,7 +825,7 @@ export function dispatch(dir, state, at, config) {
   }
   if (phase === "final-gates") {
     const fg = finalGatesState(state);
-    const { gates, sources, commands } = gatesFor({
+    const { gates, sources, commands, fix } = gatesFor({
       projectDir: cwd,
       snapshot: state.config_snapshot,
       scope: "full"
@@ -780,6 +834,7 @@ export function dispatch(dir, state, at, config) {
       gates,
       sources,
       commands,
+      autofix: finalGatesAutofix(fg, fix, config),
       runs: fg.runs,
       fix_rounds: fg.fix_rounds,
       max_fix_rounds: fg.max_fix_rounds

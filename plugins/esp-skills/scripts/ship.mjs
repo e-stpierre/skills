@@ -91,13 +91,15 @@ Commands:
                        outputs }; an outcome key is unwrapped). Recording a step again replaces it
   final-gates          Record one run of the full gates in the main tree (--result pass|fail
                        [--gates <json>] [--reason <text>]): continue, fix (one fixer round),
-                       halt (gates-exhausted) or continue-failing
+                       halt (gates-exhausted) or continue-failing. --fixed [--commit <sha>]:
+                       record that the automatic fix (ship.gates.fix) ran before the gates
   review-gate          After the build, review_mode auto: decide the internal review from the
                        diff (files, lines), the milestone complexities, max_risk and
                        ship.review.always_paths; a skip marks the review phase skipped. Logs
                        one policy decision; later calls print the recorded gate
   review-loop          Internal review loop state: review, fix, done, stop or halt
-  pr-loop              Pull request rounds after a step (--after wait|fix): wait, fix, merge or stop
+  pr-loop              Pull request rounds after a step (--after wait|fix|merge): wait, fix, merge,
+                       repair (a blocked merge: the fix rounds are open again), done or stop
   workspace            Branch phase: pick the workspace (checkout, existing-branch, worktree) from
                        --branch <name>, the current branch, the dirty files and ship.dirty_tree,
                        and apply it; without a branch name it may return action name-branch.
@@ -105,11 +107,12 @@ Commands:
                        workspace that only reused it
   worktree             Create the task worktree on --branch <name> (from --from, default origin/<base>)
   base-sync            Before the pull request: fetch origin/<base> in the workspace and compare it
-                       with the base of the branch: { action: none|rebase|gates|push, base, onto,
-                       behind } (gates or push: a resume after an unfinished rebase or gates)
+                       with the base of the branch: { action: none|rebase|fix|gates|push, base,
+                       onto, behind } (fix, gates or push: a resume after an unfinished sync)
                        (an adopted pull request returns none with a reason). --record --result
-                       rebased|conflict|pass|fail [--reason <text>] records the outcome in
-                       base_sync: rebased updates base_sha, conflict stops awaiting-human, fail
+                       rebased|conflict|merged|pass|fail [--reason <text>] records the outcome in
+                       base_sync: rebased and merged update base_sha, the first conflict returns
+                       fix (one builder merges the base) and the next stops awaiting-human, fail
                        halts gates-exhausted (a failed stop when the key is not in halt_on)
   budget               Elapsed wall time vs the track's max_wall_minutes
   scope                Inline track: changed files since the base vs max_files_changed
@@ -129,7 +132,8 @@ Commands:
                        by init); a retry returns the progress lines of earlier attempts;
                        --session-id <id> returns pause before a milestone when the main session's
                        context would pass ship.session.limit_tokens
-    start <id>         Begin an attempt of a milestone; removes untracked zz-* probe files from the
+    start <id>         Begin an attempt of a milestone (a killed one starts again without using an
+                       attempt, at most 3 times: interrupted); removes untracked zz-* probe files from the
                        workspace first ({ removed_probes, untracked })
     finish <id>        End the attempt: --status done|failed|halted [--commit <sha>] [--reason <text>]
                        [--failures <json>] (the verifier's failures, returned by next on the retry)
@@ -148,7 +152,8 @@ Commands:
                        ship.reuse.cost and the median growth this run measured (cost_source); logs a
                        policy decision (--agent-id <id> held by this session, --parallel,
                        --model, --effort)
-    agent <id>         Record the builder agent of the current attempt (--agent-id <id>
+    agent <id>         After the builder returned (its build-<id> step is recorded, else this is
+                       refused), record the builder agent of the current attempt (--agent-id <id>
                        [--tokens <n> reported by the subagent result] [--worktree]
                        [--model <m>] [--effort <e>] as given to milestone models); records its
                        context growth and token use from its transcript (state.json usage,
@@ -206,6 +211,7 @@ const BOOLEAN_FLAGS = new Set([
   "record",
   "parallel",
   "new-branch",
+  "fixed",
   "help"
 ]);
 

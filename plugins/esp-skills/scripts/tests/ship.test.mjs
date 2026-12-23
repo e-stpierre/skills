@@ -19,6 +19,7 @@ import { gateFailureAction, scopeCheck } from "../lib/ship/inline.mjs";
 import {
   builderUsed,
   filesOverlap,
+  freeRestart,
   nextStep,
   parallelDecision,
   resolveModels,
@@ -71,6 +72,8 @@ function cli(script, args, extraEnv = {}) {
 }
 
 const ship = (...args) => cli(SCRIPT, [...args, "--run-dir", runDir]);
+const shipEnv = (env, ...args) =>
+  cli(SCRIPT, [...args, "--run-dir", runDir], env);
 const state = () => JSON.parse(readFileSync(join(runDir, "ship.json"), "utf8"));
 const milestones = () =>
   JSON.parse(readFileSync(join(runDir, "state.json"), "utf8"));
@@ -1102,6 +1105,13 @@ describe("loops", () => {
     });
     assert.equal(timedOut.action, "fix");
     assert.equal(timedOut.timed_out, true);
+    const held = prLoopAction(s, "wait", {
+      status: "awaiting-human",
+      summary: "t",
+      outputs: { checks: { failing: [], held: [{ name: "CI", url: "u" }] } }
+    });
+    assert.equal(held.action, "stop");
+    assert.match(held.reason, /waiting for an approval/);
     assert.equal(
       prLoopAction({ ...s, interactive: "all" }, "wait", {
         status: "awaiting-human",
@@ -1236,7 +1246,105 @@ describe("loops", () => {
       assert.equal(state().stop.status, "awaiting-human");
       assert.equal(ship("next").json().action, "finish");
     }
-    assert.equal(ship("pr-loop", "--after", "merge").code, 2);
+  });
+
+  const blockedMerge = (conditions = { checks: "fail" }, outcome = "blocked") =>
+    writeStep("merge", {
+      status: "awaiting-human",
+      summary: "Did not merge",
+      outputs: { outcome, conditions, failing: ["ci: test"] }
+    });
+  const failingWait = () =>
+    writeStep(
+      "fix-review-wait",
+      done({ checks: { failing: ["test"], pending: [], passing: [] } })
+    );
+  const fixRound = (n) =>
+    writeStep(
+      "fix-review",
+      done({ rounds: n, commits: Array.from({ length: n }, (_, i) => `c${i}`) })
+    );
+  const toMerge = () => {
+    for (const p of state().phases) {
+      if (p === "merge") break;
+      const facts =
+        p === "branch"
+          ? ["--branch", "feature/oauth"]
+          : p === "pr"
+            ? ["--pr", PR]
+            : [];
+      assert.equal(ship("phase", p, "--status", "done", ...facts).code, 0, p);
+    }
+  };
+  const afterMerge = () => ship("pr-loop", "--after", "merge").json();
+
+  test("pr-loop --after merge: two attempts on a failing check, then a stop; a resume gives two more", () => {
+    initInline("--max-rounds", "1");
+    assert.equal(afterMerge().action, "merge");
+    toMerge();
+    const attempt = (round) => {
+      failingWait();
+      const fix = ship("pr-loop", "--after", "wait").json();
+      assert.equal(fix.action, "fix");
+      assert.equal(fix.round, round);
+      fixRound(round);
+      assert.equal(ship("pr-loop", "--after", "fix").json().action, "merge");
+      ship("phase", "fix-review", "--status", "done");
+      blockedMerge();
+    };
+    attempt(1);
+    const repair = afterMerge();
+    assert.equal(repair.action, "repair");
+    assert.equal(repair.attempt, 2);
+    assert.deepEqual(repair.failing, ["ci: test"]);
+    assert.equal(ship("next").json().phase, "fix-review");
+    // The round of a repair is counted once: by the merge, not by its wait.
+    attempt(2);
+    const stopped = afterMerge();
+    assert.equal(stopped.action, "stop");
+    assert.equal(stopped.status, "awaiting-human");
+    assert.match(stopped.reason, /after 2 fix attempt/);
+    assert.equal(ship("next").json().action, "finish");
+
+    ship("init", "--resume");
+    assert.equal(state().stop, null);
+    assert.equal(ship("next").json().phase, "fix-review");
+    attempt(3);
+    assert.equal(afterMerge().action, "repair");
+    attempt(4);
+    assert.equal(afterMerge().action, "stop");
+  });
+
+  test("pr-loop --after merge: only what a fix clears reopens the rounds", () => {
+    const outcome = (conditions, name) => {
+      rmSync(join(runDir, "ship.json"), { force: true });
+      initInline();
+      toMerge();
+      blockedMerge(conditions, name);
+      return afterMerge().action;
+    };
+    assert.equal(outcome({ threads: "fail" }), "repair");
+    assert.equal(outcome({ "changes-requested": "fail" }), "repair");
+    assert.equal(outcome({ draft: "fail", checks: "fail" }), "stop");
+    assert.equal(outcome({}, "conflict"), "stop");
+    assert.equal(outcome({}, "protected"), "stop");
+    writeStep("merge", { status: "merged", summary: "Merged" });
+    assert.equal(afterMerge().action, "done");
+  });
+
+  test("--resume --project-dir follows the branch to another worktree", () => {
+    initInline();
+    git("checkout", "-q", "-b", "feature/moved");
+    ship("phase", "branch", "--status", "done", "--branch", "feature/moved");
+    const other = join(tmp, "other worktree");
+    git("checkout", "-q", "--detach");
+    git("worktree", "add", "-q", "--detach", other);
+    const resume = () =>
+      ship("init", "--resume", "--project-dir", other).json().project_dir;
+    // Not on the branch of the run: the run stays where it was.
+    assert.notEqual(resume(), other);
+    spawnSync("git", ["switch", "-q", "feature/moved"], { cwd: other });
+    assert.equal(resume(), other);
   });
 });
 
@@ -2258,7 +2366,91 @@ describe("milestone loop", () => {
     const next = ship("milestone", "next").json();
     assert.equal(next.action, "retry");
     assert.equal(next.milestone, "M1");
-    assert.equal(next.attempt, 2);
+    assert.equal(next.attempt, 1);
+    assert.equal(next.interrupted, true);
+  });
+
+  test("a killed attempt starts again without using an attempt, three times", () => {
+    const start = () => ship("milestone", "start", "M1").json();
+    assert.equal(start().attempt, 1);
+    // Killed twice: the milestone still has all its attempts.
+    for (let i = 0; i < 2; i++) {
+      const again = start();
+      assert.equal(again.attempt, 1);
+      assert.equal(again.interrupted, true);
+    }
+    assert.equal(
+      jsonl("decisions.jsonl").filter(
+        (d) => d.decision === "Start attempt 1 of M1 again"
+      ).length,
+      2
+    );
+    const failed = ship("milestone", "finish", "M1", "--status", "failed");
+    assert.equal(failed.json().attempts_left, 2);
+    // A failed attempt is not a killed one.
+    assert.equal(start().attempt, 2);
+    assert.equal(start().attempt, 2);
+    // Past three kills, the milestone may be the cause: each one counts.
+    assert.equal(ship("milestone", "next").json().attempt, 3);
+    assert.equal(start().attempt, 3);
+    assert.equal(ship("milestone", "next").json().action, "halt");
+    assert.equal(ship("milestone", "start", "M1").code, 1);
+  });
+
+  test("a builder at its context limit hands over without using an attempt", () => {
+    ship("milestone", "start", "M1", "--base", SHA1);
+    ship("milestone", "progress", "M1", "--text", "T1 done; next T2");
+    const partial = ship(
+      "milestone",
+      "finish",
+      "M1",
+      "--status",
+      "partial",
+      "--commit",
+      SHA2,
+      "--reason",
+      "T2 is left"
+    ).json();
+    assert.equal(partial.status, "partial");
+    const next = ship("milestone", "next").json();
+    assert.equal(next.action, "retry");
+    assert.equal(next.milestone, "M1");
+    assert.equal(next.attempt, 1);
+    assert.equal(next.partial, true);
+    assert.equal(next.amend, SHA2);
+    assert.equal(next.progress.length, 1);
+    // The second builder amends the commit and finishes the milestone.
+    const second = ship("milestone", "start", "M1", "--base", SHA2).json();
+    assert.deepEqual(
+      [second.attempt, second.base, second.amend, second.partial],
+      [1, SHA1, SHA2, true]
+    );
+    ship("milestone", "finish", "M1", "--status", "done", "--commit", SHA3);
+    const m = milestones().milestones.M1;
+    assert.deepEqual([m.status, m.attempts, m.commit], ["done", 1, SHA3]);
+  });
+
+  test("hand-overs past the limit count as attempts", () => {
+    const handOver = () => {
+      const out = ship("milestone", "start", "M1").json();
+      ship("milestone", "finish", "M1", "--status", "partial");
+      return out.attempt;
+    };
+    const attempts = Array.from({ length: 8 }, handOver);
+    assert.deepEqual(attempts, [1, 1, 1, 1, 1, 1, 2, 3]);
+    assert.equal(ship("milestone", "next").json().action, "halt");
+  });
+
+  test("a killed last attempt is retried instead of halting", () => {
+    for (let i = 0; i < 2; i++) {
+      ship("milestone", "start", "M1");
+      ship("milestone", "finish", "M1", "--status", "failed");
+    }
+    assert.equal(ship("milestone", "start", "M1").json().attempt, 3);
+    const next = ship("milestone", "next").json();
+    assert.equal(next.action, "retry");
+    assert.equal(next.attempt, 3);
+    assert.equal(ship("milestone", "start", "M1").json().attempt, 3);
   });
 
   test("a halted milestone stops the loop", () => {
@@ -2782,6 +2974,12 @@ ${call(3, 225000)}
     assert.equal(again.continued, true);
     assert.equal(again.used, 80000);
     assert.equal(milestones().milestones.M1.builder.attempt, 2);
+    // A builder that handed over at its context limit is never continued.
+    ship("milestone", "finish", "M1", "--status", "partial");
+    ship("milestone", "start", "M1");
+    const handedOver = reuse("M1", "--agent-id", "a1");
+    assert.equal(handedOver.decision, "fresh");
+    assert.match(handedOver.reason, /reached its context limit/);
   });
 
   test("parallel batches, --milestone mode, resume and a lost ID start fresh", () => {
@@ -2977,6 +3175,7 @@ describe("milestone models", () => {
       { model: "opus" }
     );
     ship("milestone", "start", "M1", "--base", SHA1);
+    writeStep("build-M1", done({}, { commit: SHA2 }));
     ship("milestone", "agent", "M1", "--agent-id", "a1", "--tokens", "10000");
     assert.equal(milestones().builder.model, "haiku");
     ship("milestone", "finish", "M1", "--status", "done", "--commit", SHA2);
@@ -3121,6 +3320,9 @@ describe("budgets, progress, carried failures and probes", () => {
     mkdirSync(projects(), { recursive: true });
     writeFileSync(join(projects(), `${id}.jsonl`), lines.join("\n"));
   };
+  /** The builder of the current attempt recorded its reply. */
+  const built = (id, facts = {}) =>
+    writeStep(`build-${id}`, { status: "done", commit: SHA2, ...facts });
   const setup = (...items) => {
     writeFileSync(join(runDir, "plan.md"), planText(1, items));
     init();
@@ -3141,6 +3343,12 @@ describe("budgets, progress, carried failures and probes", () => {
     agentTranscript("a1", [prompt("M1"), call(14000), call(150000, 1000)]);
     agentTranscript("v1", [prompt("verify"), call(16000, 200)]);
     ship("milestone", "start", "M1", "--base", SHA1);
+    // At the spawn, the transcript holds only the first calls: refused.
+    const early = ship("milestone", "agent", "M1", "--agent-id", "a1");
+    assert.equal(early.code, 1);
+    assert.match(early.stderr, /after the builder returns/);
+    assert.equal(milestones().milestones.M1.usage, undefined);
+    built("M1");
     const rec = ship("milestone", "agent", "M1", "--agent-id", "a1").json();
     assert.equal(rec.usage.start_context, 14000);
     assert.equal(rec.usage.end_context, 151000);
@@ -3173,6 +3381,7 @@ describe("budgets, progress, carried failures and probes", () => {
     agentTranscript("a2", [prompt("M1 retry"), call(12000), call(60000, 400)]);
     agentTranscript("v2", [prompt("verify"), call(16000, 200)]);
     ship("milestone", "start", "M1", "--base", SHA1);
+    built("M1");
     ship("milestone", "agent", "M1", "--agent-id", "a1");
     ship(
       "milestone",
@@ -3185,7 +3394,30 @@ describe("budgets, progress, carried failures and probes", () => {
       "--reason",
       "T1 fails"
     );
-    ship("milestone", "start", "M1", "--base", SHA1);
+    // The attempt of a builder that reported a failure is used, even when the
+    // session stopped before it finished the milestone.
+    const reported = {
+      milestones: { M1: { status: "in-progress", attempts: 1 } }
+    };
+    assert.equal(
+      freeRestart(reported.milestones.M1, { status: "failed" }),
+      false
+    );
+    assert.equal(freeRestart(reported.milestones.M1, { status: "done" }), true);
+    // The reply of the first builder does not stand for the second one.
+    const later = { ESP_RUNS_NOW: "2026-11-08T12:10:00.000Z" };
+    shipEnv(later, "milestone", "start", "M1", "--base", SHA1);
+    assert.equal(
+      shipEnv(later, "milestone", "agent", "M1", "--agent-id", "a2").code,
+      1
+    );
+    shipEnv(
+      later,
+      "record",
+      "build-M1",
+      "--json",
+      JSON.stringify({ status: "done", commit: SHA2 })
+    );
     ship("milestone", "agent", "M1", "--agent-id", "a2");
     const fin = ship(
       "milestone",
@@ -3220,6 +3452,7 @@ describe("budgets, progress, carried failures and probes", () => {
     // M1 grows by 200000, above the 170000 medium default.
     agentTranscript("a1", [prompt("M1"), call(10000), call(209500)]);
     ship("milestone", "start", "M1", "--base", SHA1);
+    built("M1");
     ship("milestone", "agent", "M1", "--agent-id", "a1");
     ship("milestone", "finish", "M1", "--status", "done", "--commit", SHA2);
     const out = ship("milestone", "reuse", "M2", "--agent-id", "a1").json();

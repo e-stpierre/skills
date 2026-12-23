@@ -5,7 +5,8 @@
 // code through child sessions, which an orchestrator session starts and
 // steers. Each unit of the task graph is a child (`ship`, `plan`, `adopt`,
 // `fix`, `investigate`), a wait with no session (`check`, an `await-pr` still
-// looking for its pull request) or an owner gate of an epic. This script keeps
+// looking for its pull request, a `release` of another repository) or an owner
+// gate of an epic. This script keeps
 // everything deterministic out of the model: the run state, the graph and its
 // validation, the repositories of the units, what may start, the children
 // and their reports, the queue, the recoveries, the waits, the housekeeping
@@ -17,7 +18,7 @@
 // init, show), graph (validation, order, repositories, intake), epic (the
 // graph of an epic index and the state of its milestones), schedule (which
 // units may run together, and the workers they need), units (the statuses,
-// the waits of check and await-pr units, and the housekeeping of a merged
+// the waits of check, await-pr and release units, and the housekeeping of a merged
 // unit), launch (the children, on Desktop workers or in the background),
 // report (what a child ends with), wait and events (sleep until something
 // happens), brief (the run in a short text, and the outcome), queue (what the
@@ -38,6 +39,7 @@ import { cmdAnswer, cmdDecide } from "./lib/orchestrate/decide.mjs";
 import { cmdIntakeEpic } from "./lib/orchestrate/epic.mjs";
 import { cmdEvents } from "./lib/orchestrate/events.mjs";
 import { cmdIntake } from "./lib/orchestrate/graph.mjs";
+import { cmdHealth } from "./lib/orchestrate/health.mjs";
 import {
   CHILD_FLAGS,
   CHILD_OPTIONS,
@@ -127,16 +129,16 @@ Commands:
                        investigation): writes reports/<id>.json. A report of an older attempt than
                        the brief of the unit is refused. With no --status, the ship.json of an ended
                        esp-ship run is the report of a ship unit
-  wait <cmd> <id>      Wait of a check or await-pr unit: start (pending and ready, or a
-                       started wait to restart, -> waiting; prints the wait-for.mjs command to
-                       run in the background) or record --result <json|file> (the wait-for.mjs
-                       output: a check ends done, an await-pr keeps the found pull request and
+  wait <cmd> <id>      Wait of a check, await-pr or release unit: start (pending and ready, or a
+                       started wait to restart, -> waiting; prints the wait-for.mjs or
+                       release.mjs command to run in the background) or record --result
+                       <json|file> (its output: a check or a release ends done, an await-pr keeps the found pull request and
                        is pending again for child start, which adopts it; awaiting-human and
                        failed stop the unit)
   wait                 With no command: sleep until something happens, then print the events
                        (saved in events.jsonl first). Exits on a child report, a new queue item,
                        a child gone or quiet (orchestrate.quiet_minutes), a permission prompt, an
-                       ended check or await-pr wait, a merged or closed pull request of a unit
+                       ended check, await-pr or release wait, a merged or closed pull request of a unit
                        that waits on GitHub, a child stopped by a usage limit (from its
                        transcript, with the reset time), a usage limit that reset, and a critical
                        stop whose check passed. Local files every 5 seconds, sessions every 30,
@@ -188,6 +190,11 @@ Commands:
                        (<runs.root>/.locks/epic-<slug>.json), each naming the session. A lock
                        of another live session is refused, one whose session is gone is taken
                        over. show; release --session-id <id>
+  health               Whether the orchestrator of each running run still works (no run
+                       directory): ok, stalled (its session is gone, waits on a permission
+                       prompt, or is idle with no wait, for --stale-minutes, 15 by default),
+                       abandoned (stalled for over 7 days) or unknown. A stalled run has its resume command, and new is true the first
+                       time a stall is printed. Starts nothing
   lock --epic <index>  Whether an orchestrator holds the epic (no sub-command, no run directory;
                        [--project-dir <path>] picks the config that gives runs.root). Prints
                        { epic, held, session_id, run_dir, taken_at, path }: exit 1 with held true
@@ -370,6 +377,7 @@ const KNOWN_OPTIONS = new Set([
   "request",
   "result",
   "run-dir",
+  "stale-minutes",
   "status",
   "summary",
   "timeout-minutes",
@@ -457,6 +465,8 @@ export function run(argv, env = process.env) {
       if (args.length === 0 && options.epic !== undefined)
         return cmdLockEpic(options, env);
       return { output: cmdLock(args, options, env) };
+    case "health":
+      return { output: cmdHealth(options, env) };
     case "outcome":
       return { output: cmdOutcome(options, env) };
     case "child":

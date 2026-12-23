@@ -443,6 +443,61 @@ describe("final-gates phase", () => {
     assert.equal(fix.commit_title, "fix(gates): <what changed>");
   });
 
+  test("ship.gates.fix runs before each run of the full gates", () => {
+    writeConfig({ gates: { fix: "pnpm lint --fix" } });
+    built();
+    const autofix = {
+      command: "pnpm lint --fix",
+      commit_title: "Apply automatic fixes"
+    };
+    assert.deepEqual(ok("next").autofix, autofix);
+    // A command that rewrites files is not a gate.
+    assert.equal(ok("next").commands.fix, undefined);
+    const out = ok("final-gates", "--fixed", "--commit", "a".repeat(40));
+    assert.equal(out.action, "gates");
+    // A resumed phase does not repeat it, and no gate run was counted.
+    const resumed = ok("next");
+    assert.equal(resumed.autofix, null);
+    assert.equal(resumed.runs, 0);
+    // The commit of a fixer round can need it again.
+    ok("final-gates", "--result", "fail", "--reason", "tests fail");
+    assert.deepEqual(ok("next").autofix, autofix);
+    ok("final-gates", "--fixed");
+    assert.equal(state().final_gates.autofix.commit, null);
+    assert.equal(ok("final-gates", "--result", "pass").action, "continue");
+    assert.equal(ship("final-gates", "--fixed", "--result", "pass").code, 2);
+    assert.equal(ship("final-gates", "--fixed", "--commit", "x").code, 2);
+  });
+
+  test("without ship.gates.fix, there is no automatic fix", () => {
+    built();
+    assert.equal(ok("next").autofix, null);
+    assert.equal(
+      ok("milestone", "gates", "--scope", "full", "--project-dir", repo).fix,
+      null
+    );
+  });
+
+  test("the automatic fix title follows commit.style", () => {
+    writeFileSync(
+      join(home, "config.json"),
+      JSON.stringify({
+        version: 1,
+        commit: { style: "conventional" },
+        ship: { gates: { fix: "make format" } }
+      })
+    );
+    built();
+    assert.equal(
+      ok("next").autofix.commit_title,
+      "style: apply automatic fixes"
+    );
+    assert.equal(
+      ok("milestone", "gates", "--scope", "full", "--project-dir", repo).fix,
+      "make format"
+    );
+  });
+
   test("a pass after the fixer round completes the phase", () => {
     built();
     ok("final-gates", "--result", "fail", "--reason", "tests fail");

@@ -464,7 +464,10 @@ export function summarizeChecks(checks, head, handled = {}) {
       link: check.link ?? null
     };
     if (bucket === "fail" || bucket === "cancel") {
-      entry.handled = Boolean(handled[entry.id]);
+      const last = handled[entry.id];
+      // A check left open is offered again, with what the last try found.
+      entry.handled = Boolean(last) && last.resolution !== "open";
+      if (last?.resolution === "open") entry.last_diagnosis = last.decision;
       failing.push(entry);
     } else if (bucket === "pending") pending.push(entry);
     else if (bucket === "skipping") skipped++;

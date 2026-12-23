@@ -105,7 +105,7 @@ The exit of the wait starts the next turn. Every turn is the same five moves: `b
 
 ## Recovery
 
-`record --unit <id>` reads what a child came to, from its report, its esp-ship run, its session and GitHub, and returns one response: `none` (landed), `resume`, `fix`, `investigate`, `decide`, `ask-owner`, `wait` or `critical-stop`. The cases are `paused`, `time-budget`, `conflict`, `verification`, `ci`, `decision`, `died`, `quiet`, `permission`, `usage-limit`, `critical`, `failure` and `repeated-failure` (more than `max_recoveries` recoveries of one unit). A unit lands only through `record`, which checks the merge on GitHub.
+`record --unit <id>` reads what a child came to, from its report, its esp-ship run, its session and GitHub, and returns one response: `none` (landed), `resume`, `fix`, `investigate`, `decide`, `ask-owner`, `wait` or `critical-stop`. The cases are `paused`, `time-budget`, `conflict`, `verification`, `ci`, `pr-blocked`, `merge-wait`, `decision`, `died`, `quiet`, `permission`, `usage-limit`, `critical`, `failure` and `repeated-failure` (the last attempt that follows `max_recoveries` recoveries of one unit failed too). A unit lands only through `record`, which checks the merge on GitHub.
 
 A stopped unit blocks only its dependents: independent units still finish, and `unit retry` or a `fix` unit added with `--blocks` sends it again once its cause is gone. A merged unit is never reverted.
 

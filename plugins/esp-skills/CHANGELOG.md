@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.19.0
+
+- An epic can span several repositories. The optional `## Repositories` section of its index lists the milestones of the other ones; each unit then gets its own checkout (`orchestrate.repos`, or a sibling folder), the Desktop workers open in each repository, and a milestone of another repository never ticks the index: a later one does
+- New `release` configuration (`branch`, `workflow`, `checks`) for a library that publishes through a version pull request, and new `release.mjs`: before a milestone that needs merged library work, `esp-orchestrate` waits for the version pull request, merges it once its CI passed and waits for the packages, with no session. The brief of the next milestone gives the published versions
+- `esp-epic` plans such an epic: it explores each repository, writes the section, puts the library milestones first with their changeset, and proposes the `release` configuration. The README shows how to set a library up
+- CI that GitHub holds for an approval (a pull request opened with `GITHUB_TOKEN`) is no longer read as "no checks": the review wait ends at once, `esp-merge` refuses to merge (`ci-approval`), and `esp-orchestrate` asks the owner (`ci-held`), then goes on by itself after the approval
+- `esp-ship` no longer stops at the first blocked merge: `ship.mjs pr-loop --after merge` sends failing checks, unresolved threads and requested changes back to a fix round, up to `fix-review.max_ci_attempts` (2) attempts. `--resume` gives the attempts again instead of only retrying the merge, and `--resume --project-dir <worktree>` continues the run in the worktree that holds its branch
+- `esp-orchestrate` answers a pull request that still cannot merge (`pr-blocked`) with one fresh worker before it asks the owner, and one with pending checks or a moved base (`merge-wait`) with a resume
+- Recoveries of a unit restart when it advances. After `orchestrate.max_recoveries`, a last attempt runs on `orchestrate.models.last_attempt`; a `repeated-failure` then waits for the owner at `ask-important`, since no default is left to apply
+- A conflict fix gets the branch even when a stopped child's worktree still holds it, and the unit finds the fixed branch when it resumes
+- Only a message written by Claude Code counts as a usage limit: a child that mentions one no longer holds the run
+- `record` lands a unit whose blocked pull request the owner merged, and drops the fixes only it waited for
+- New `esp-orchestrate --check` and `orchestrate.mjs health`: a push when an orchestrator stalled, for a scheduled task. A permission prompt of a child also sends a push
+- `esp-fix-review` offers a failing check left `open` again, with its last diagnosis
+- Builder and retro measurements: a subagent's time counts from its first model call (it could start an hour early), `esp-retro` flags only the subagents that were really cut (one that delivered its report is finished, one handed new work that never reported again is cut), and `milestone agent` refuses a builder that has not returned, whose usage would be the one of its first calls
+- A killed milestone attempt (a session limit, a reboot) no longer uses one of the milestone's attempts: `milestone start` begins it again for free, at most three times. Two kills could halt a run whose work was fine
+- New `ship.gates.fix`: a command (e.g., `npm run lint -- --fix`) that runs once before the full gates and commits what it changed, so a formatting miss no longer costs a fixer subagent
+- New optional builder context limit, `ship.builder.limit_tokens` (Claude Code, `null` by default: automatic compaction does the job): a builder that finishes a task past it commits what passes and replies `partial`, and a fresh builder finishes the milestone in the same commit, without using an attempt
+- A conflict with the base before the pull request no longer stops `esp-ship`: `base-sync --record --result conflict` returns `fix`, one builder merges `origin/<base>`, resolves and runs the full gates (`--result merged`), and the task waits for a person only when that builder fails. `esp-merge` merges the base again, instead of rebasing, into a branch that holds such a merge
+- `esp-plan`, `esp-epic` and the epic reviewer size a milestone by its builder's context (Milestone Size in `plan-format.md`): rules and content before the wiring, a search as its own milestone with a limit and a fallback, and no reviewer score as a criterion of the builder
+- `esp-builder` states that it reads, searches and changes files with the file tools (File Access), over the auto mode advice of recent Claude Code versions to do file work through Bash
+
 ## 0.18.0
 
 - `esp-orchestrate` is now a session loop: one Claude Code session on Desktop or the phone reads the run with `brief` on every turn, starts each ready unit as a child session (a pool of reusable Desktop workers, or background sessions), sleeps in `orchestrate.mjs wait` until something happens, and answers a failure with a recovery or a decision instead of a stop. Its options are `--autonomy`, `--max-parallel`, `--launcher`, `--only` and `--resume`. It takes an epic, a prompt or document that fits one pull request, a larger request that first becomes an epic, or open pull requests across repositories

@@ -151,6 +151,7 @@ Outcomes:
 
 - **`done`**: run the round with the comments that arrived and the failing checks in `outputs.checks.failing`
 - **`awaiting-human`** (timeout): in an interactive session (not a non-interactive session, not a subagent), ask whether to wait again or continue with what arrived, "wait again" first. On "wait again", run the same command with the same `--state` file. In a non-interactive session or a subagent, continue with the comments and checks that arrived. With `--run-dir`, log the choice with `runs.mjs decision` (`phase: fix-review`, `source: operator` for an answer, `policy` for the non-interactive continue)
+- **`awaiting-human`** with `outputs.checks.held`: GitHub holds the CI of the head commit until a person approves it. Waiting again or fixing does not start it: report the links and stop, with the items left as `--remaining`
 - **`failed`**: report the summary and go to the outcome with the items left as `--remaining`
 
 ### Classifying Items
@@ -175,7 +176,7 @@ When `fix-review.fix_ci` is on, in pull request mode, after the comments of a ro
 1. Take the failing checks: `outputs.checks.failing` of the wait that started the round, else `fix-review.mjs checks`. Never start a `gh pr checks --watch`: a check still pending is handled in the next round, after the next wait.
 2. For each failing check not yet `handled` (`fix-review.mjs checks` gives the `check:` IDs and the `handled` state): read its log (`gh run view <run-id> --log-failed`, the run ID from the check `link`), find the root cause, reproduce it locally with the matching project command, and fix it.
 3. Lint and format failures: run the project's auto-fix command when it has one. Test failures: fix them as Core Principles says for tests.
-4. Record each check with its `check:` ID: `fixed` with the commit, or `open` with the diagnosis when you cannot fix it.
+4. Record each check with its `check:` ID: `fixed` with the commit, or `open` with the diagnosis when you cannot fix it. A check left `open` is offered again to the next round or session, with `last_diagnosis`: start from it, and try another cause. Within one round, a check you recorded is done.
 
 ### The Round Loop
 

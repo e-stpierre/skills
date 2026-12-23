@@ -406,6 +406,47 @@ export function writeNewState(dir, state) {
   withLock(statePath(dir), () => writeJson(statePath(dir), state));
 }
 
+/** Fix attempts on failing checks one session makes before the run stops. */
+export const DEFAULT_CI_ATTEMPTS = 2;
+
+/** The CI attempts of a run; one started before they existed has none used. */
+export const ciAttemptsOf = (state) =>
+  state.ci_attempts ?? { max: DEFAULT_CI_ATTEMPTS, done: 0 };
+
+/** Merge conditions a fix round can clear. */
+export const REPAIRABLE = ["checks", "threads", "changes-requested"];
+
+/**
+ * What a fix round can clear in a blocked merge (a `merge` step record), as a
+ * list of condition names; empty when the merge was not blocked, or when it
+ * also needs something no fix gives (a draft, a CI run held for an approval).
+ */
+export function repairable(merge, { fixCi = true } = {}) {
+  const { outcome, conditions = {} } = merge?.outputs ?? {};
+  if (outcome !== "blocked") return [];
+  if (["draft", "ci-approval"].some((name) => conditions[name] === "fail"))
+    return [];
+  const failing = REPAIRABLE.filter((name) => conditions[name] === "fail");
+  return !fixCi && failing.includes("checks") ? [] : failing;
+}
+
+/**
+ * Put a fix round back before the merge, on top of the rounds already done, as
+ * one more attempt. `counted` tells the wait that opens the round not to count
+ * it again.
+ */
+export function reopenFixReview(s) {
+  if (!s.phases.includes("fix-review")) {
+    s.phases.splice(s.phases.indexOf("merge"), 0, "fix-review");
+    delete s.skipped_phases?.["fix-review"];
+  }
+  s.phase_status["fix-review"] = "pending";
+  s.phase_status.merge = "pending";
+  s.pr_rounds.max = Math.max(s.pr_rounds.max, s.pr_rounds.done + 1);
+  const attempts = ciAttemptsOf(s);
+  s.ci_attempts = { ...attempts, done: attempts.done + 1, counted: true };
+}
+
 /** Skip the phases still pending or started (a halt, a stop or an escalation). */
 export function skipUnfinished(state) {
   const unfinished = {};

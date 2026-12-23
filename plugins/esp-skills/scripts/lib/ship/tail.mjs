@@ -3,11 +3,14 @@
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { heldReason } from "../checks.mjs";
 import { collectRunArtifacts, readStepResults } from "../pr-body.mjs";
 import { appendDecision, now } from "../../runs.mjs";
 import { reviewLoop } from "./review-loop.mjs";
 import {
+  ciAttemptsOf,
   commitsSince,
+  configOf,
   FINISHED,
   filesSince,
   HALT_KEYS,
@@ -16,6 +19,8 @@ import {
   projectDirOf,
   readJson,
   readState,
+  reopenFixReview,
+  repairable,
   runDirOf,
   runJson,
   ShipError,
@@ -71,6 +76,13 @@ export function prLoopAction(
     const checks = failing.length > 0 ? { failing_checks: failing } : {};
     if (result.status === "done")
       return { action: "fix", round: done + 1, max_rounds: max, ...checks };
+    // No fix round starts a CI run that waits for an approval.
+    if (result.outputs?.checks?.held?.length > 0)
+      return {
+        action: "stop",
+        status: "awaiting-human",
+        reason: heldReason(result.outputs.checks.held)
+      };
     if (result.status === "awaiting-human" && interactive === "off")
       return {
         action: "fix",
@@ -120,6 +132,36 @@ export function prLoopAction(
 }
 
 /**
+ * After the merge step: `done` when it merged, `repair` when a fix round can
+ * clear what blocks it (failing checks, unresolved threads, requested changes)
+ * and an attempt is left, else `stop`.
+ */
+export function mergeRepairAction(state, merge, { fixCi = true } = {}) {
+  if (!merge) return { action: "merge", reason: "no merge record yet" };
+  if (FINISHED.has(merge.status)) return { action: "done" };
+  const { max, done } = ciAttemptsOf(state);
+  const conditions = repairable(merge, { fixCi });
+  if (conditions.length > 0 && done < max)
+    return {
+      action: "repair",
+      round: state.pr_rounds.done + 1,
+      attempt: done + 1,
+      max_attempts: max,
+      conditions,
+      failing: merge.outputs.failing ?? []
+    };
+  const why = merge.blockers?.join("; ") || merge.summary || "not merged";
+  return {
+    action: "stop",
+    status: merge.status,
+    reason:
+      conditions.length > 0
+        ? `merge blocked after ${done} fix attempt(s): ${why}`
+        : `merge blocked: ${why}`
+  };
+}
+
+/**
  * Log one medium-risk policy decision per reviewer the wait marked absent,
  * once per run (a reviewer stays absent across rounds). Returns the names.
  */
@@ -156,12 +198,38 @@ export function logAbsentReviewers(dir, result, env = process.env) {
   return names;
 }
 
+/** `pr-loop --after merge`: reopen the fix rounds, or record the stop. */
+function afterMerge(dir, state, env) {
+  const fixCi = configOf(state.config_snapshot)["fix-review"]?.fix_ci ?? true;
+  const merge = latestNamed(readStepResults(dir), "merge");
+  const out = mergeRepairAction(state, merge, { fixCi });
+  if (out.action === "repair" || out.action === "stop")
+    updateState(
+      dir,
+      (s) => {
+        if (out.action === "repair") {
+          reopenFixReview(s);
+          return;
+        }
+        s.stop = {
+          status: out.status,
+          reason: out.reason,
+          at: now(env).toISOString(),
+          unfinished: skipUnfinished(s)
+        };
+      },
+      env
+    );
+  return out;
+}
+
 export function cmdPrLoop(options, env = process.env) {
   const dir = runDirOf(options);
   const after = options.after;
-  if (!["wait", "fix"].includes(after))
-    throw new ShipError("--after must be wait or fix", 2);
+  if (!["wait", "fix", "merge"].includes(after))
+    throw new ShipError("--after must be wait, fix or merge", 2);
   const state = readState(dir);
+  if (after === "merge") return afterMerge(dir, state, env);
   const result = latestNamed(
     readStepResults(dir),
     after === "wait" ? WAIT_STEP : "fix-review"
@@ -169,11 +237,19 @@ export function cmdPrLoop(options, env = process.env) {
   const absent = after === "wait" ? logAbsentReviewers(dir, result, env) : [];
   const out = prLoopAction(state, after, result);
   if (absent.length > 0) out.absent = absent;
-  if (out.update || out.action === "stop") {
+  const { counted, ...attempts } = ciAttemptsOf(state);
+  const triesCi =
+    out.action === "fix" && (counted || out.failing_checks?.length > 0);
+  if (out.update || triesCi || out.action === "stop") {
     updateState(
       dir,
       (s) => {
         if (out.update) s.pr_rounds = { ...s.pr_rounds, ...out.update };
+        if (triesCi)
+          s.ci_attempts = {
+            ...attempts,
+            done: attempts.done + (counted ? 0 : 1)
+          };
         if (out.action === "stop")
           s.stop = {
             status: out.status,

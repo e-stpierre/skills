@@ -8,11 +8,12 @@ Paths here are relative to this file's directory. `orchestrate.mjs` is `node "..
 
 ## Reading a Response
 
-`record --unit <id> [--case <case>] [--until <time>]` reads the report of the child and its esp-ship run, checks a merge on GitHub, and prints `{ case, status, reason, response, recoveries, max_recoveries, dependents }`:
+`record --unit <id> [--case <case>] [--until <time>]` reads the report of the child and its esp-ship run, checks a merge on GitHub, and prints `{ case, status, reason, response, recoveries, max_recoveries, last_attempt, dependents }`:
 
 - **`case`**: what happened (see Recovery Cases). The files name it; `--case` names what they cannot show (a dead or quiet session, a permission prompt) or corrects a wrong guess
 - **`response.action`**: the first response, one of `none` (the unit landed), `resume`, `fix`, `investigate`, `decide`, `ask-owner`, `wait` or `critical-stop`. `response.note` says it in one line, `response.importance` gives the kind of a `decide`, `response.resume.how` says how a resumed child starts (`resume`, `adopt` or `start`), and `response.open_units` lists the fix and investigate units still open
-- **`recoveries`** of **`max_recoveries`** (`orchestrate.max_recoveries`, 2): what this unit used. Past the limit the case becomes `repeated-failure`, whatever happened
+- **`recoveries`** of **`max_recoveries`** (`orchestrate.max_recoveries`, 2): what this unit used. The count starts again when the unit advanced since its last record (a milestone finished, its pull request opened)
+- **`last_attempt`**: `true` once the unit used them all: this recovery is the last one before the owner is asked, and `child start` runs it on `orchestrate.models.last_attempt`, a stronger model with a fresh context. A `fix` or `investigate` unit added for it gets that model too. Tell the child what the earlier attempts tried, as notes. The failure after it becomes `repeated-failure`
 - **`dependents`**: the units that wait for this one. Name them when you tell the owner what a stop holds
 
 `record` logs its own decision. Log yours (the difficulty, the triage, a deferral) with `runs.mjs decision --run-dir <run-dir> --json <entry>` when you make it, with the unit ID in `refs`.
@@ -27,7 +28,9 @@ A child knows only its brief, and `child start` writes the brief from the files:
 
 ## Recovery Cases
 
-Each entry names the facts to read, the first response, what the next child is told, and when to stop trying. A case that counts uses one recovery of the unit; one that only waits for a reset or for the owner does not.
+Each entry names the facts to read, the first response, what the next child is told, and when to stop trying. A case that counts uses one recovery of the unit; one that only waits for a reset or for the owner does not. "At `max_recoveries`" below means after the last attempt that follows them.
+
+A pull request the owner merged by hand lands with `record --unit <unit>` whatever the status of its unit, and drops the fixes only that unit waited for.
 
 ### `paused`: The Context Budget of the Child
 
@@ -64,6 +67,20 @@ Each entry names the facts to read, the first response, what the next child is t
 - **Next child**: each blocked unit gets a note naming the fix pull request, so it rebases after the merge instead of fixing the test itself
 - **Stop trying**: at `max_recoveries` for the unit. A base fix that fails is recovered as its own unit; never add a second fix for the same broken test
 
+### `pr-blocked`: The Pull Request Cannot Merge Yet
+
+- **Facts**: the merge step of the esp-ship run: failing checks, unresolved threads or requested changes that esp-ship could not clear in its own attempts (`fix-review.max_ci_attempts`, 2)
+- **First response**: `resume`, with a fresh worker on the last-attempt model: `unit retry <unit>` is not needed, the brief offers the unit again. Its resumed run gets the same number of attempts again. When the report says the base branch is broken, record it with `--case ci` instead
+- **Next child**: one note with what the first worker tried and what still fails
+- **Stop trying**: after that one fresh worker. The next `pr-blocked` of the unit is a `repeated-failure`, and the owner is asked. It has its own count, which progress does not reset
+
+### `merge-wait`: The Checks or the Base Kept Moving
+
+- **Facts**: the merge step ended `pending` (checks still running) or `behind` (the base moved)
+- **First response**: `resume`: the run waits again and merges
+- **Next child**: nothing new
+- **Stop trying**: at `max_recoveries`
+
 ### `decision`: A Criterion That Cannot Be Met, or a Choice of the Owner
 
 - **Facts**: `response.importance` (`scope`, `irreversible`, `critical-security`, `product` or `owner-only`), the question the child raised, and the options it gave
@@ -87,7 +104,7 @@ Each entry names the facts to read, the first response, what the next child is t
 
 ### `usage-limit`: The Account Reached Its Usage Limit
 
-- **Facts**: the reset time in the event
+- **Facts**: the reset time in the event. Only a message Claude Code itself wrote counts: a child that talks about usage limits is not limited
 - **First response**: `record --unit <unit> --case usage-limit --until <reset time>` for each unit it stopped. Start nothing until the `limit-reset` event; then the brief offers the held units again. With no reset time, `limit clear` once the owner writes. Does not count
 - **Next child**: nothing new
 - **Stop trying**: never; the limit resets
@@ -98,6 +115,13 @@ Each entry names the facts to read, the first response, what the next child is t
 - **First response**: `critical add --units <unit> --action "<what the owner must do>" --cause billing|login|secret|other --check "<command>"`, then push it when `critical` is in `orchestrate.notify`. The wait runs the check; on `critical-cleared`, `critical clear <CS-n> --by orchestrator`, and its units go again. Units it does not hold keep running. Does not count
 - **Next child**: nothing new
 - **Stop trying**: never on a default: only the owner fixes it. After five failed checks (`check-failing`), tell the owner what is still missing
+
+### `ci-held`: GitHub Holds the CI for an Approval
+
+- **Facts**: the held workflow runs in the report or in the wait or merge step of the esp-ship run. No check starts before a person approves them, usually because a workflow opened the pull request with `GITHUB_TOKEN`
+- **First response**: `critical add` as for `critical`, with the action and the check command that `response.note` gives, then push it. On `critical-cleared` the unit goes again. Never merge it without its CI. Does not count
+- **Next child**: nothing new
+- **Stop trying**: never on a default: only a person approves the run
 
 ### `failure`: Any Other Failure
 
@@ -111,9 +135,19 @@ Each entry names the facts to read, the first response, what the next child is t
 - **Facts**: `last_case` (what happened this time), the earlier recoveries in `decisions.jsonl`, and the dependents
 - **First response**: `record` answers `decide` with importance `repeated-failure`. Raise it with `queue add --unit <unit> --kind failure --blocks <unit>` and choices (retry with a stated change, split the milestone, drop it and its dependents), then `decide`. At `full-auto` the unit is `stuck`: nothing asks, and the outcome reports it. Only the owner sends it again, with `unit retry <unit> --by owner`
 - **Next child**: when the owner retries, what changed since the last attempt, as a note
-- **Stop trying**: here. This session never sends a repeated failure again on its own
+- **Stop trying**: here. This session never sends a repeated failure again on its own, and at `ask-important` it waits for the answer: its last attempt already failed, so no default is applied
 
 A fix or investigation unit that fails is recorded like any other, with its own recoveries. Never add an investigation of an investigation: past its recoveries, ask the owner.
+
+### `release` Units: A Library Is Not Published
+
+A `release` unit has no child, so `record` never reads it: `wait record` stops it with the reason of `release.mjs`.
+
+- **Facts**: the `summary` of the wait, and the pull request or workflow run it names
+- **`awaiting-human`**: ask the owner with a push. CI held for an approval, a missing check, a requested change or a merge policy that leaves the merge to a person: nothing else unblocks it. Once it is done, `unit retry <release-id>`: it goes on from what GitHub shows. After a deadline, retry it once without asking
+- **`failed`, no changeset**: `unit add <fix-id> --kind fix --repo <library> --blocks <release-id> --files .changeset --brief "Add the changeset of <merged pull requests>: the release workflow opened no version pull request"`. The release starts again after it
+- **`failed`, a red check or a workflow that failed twice**: `unit add <inv-id> --kind investigate --repo <library> --blocks <release-id>` with the URL as evidence, then a fix with `--blocks <release-id>` when the cause is in the code. A cause outside it (a registry token, a permission of the app) is a `critical add`
+- **Stop trying**: after one fix. The next failure goes to the owner. Never publish by hand, and never merge a version pull request without its CI
 
 ## Merge Blocked Causes
 
@@ -124,6 +158,7 @@ The stops that end an unattended loop, and the one response each gets here:
 | Rebase conflict, in a tracked log file or a content file       | `conflict`     | `fix` unit on the branch: resolve, gates, push; then the unit resumes                               |
 | Time budget reached with the work nearly done                  | `time-budget`  | `resume` (tasks were finished since the last start)                                                 |
 | Verification attempts used up, with the fix already committed  | `verification` | `investigate` (`low`) to confirm, its result as a note, then resume                                 |
+| Failing checks, open threads or requested changes              | `pr-blocked`   | `resume` once with a fresh worker, then the owner                                                   |
 | A failing test that came from the base branch                  | `ci`           | `investigate`, then one `fix` pull request on the base that blocks every affected unit, then resume |
 | An acceptance criterion that cannot be met, or a design choice | `decision`     | Queue item and `decide`: at `ask-important`, ask the owner and continue on the default              |
 | GitHub billing, or a missing production secret                 | `critical`     | `critical add` with a check, push; the units resume on `critical-cleared`                           |
