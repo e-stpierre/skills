@@ -4,7 +4,7 @@
 // Decides whether a pull request may merge, under objective conditions only,
 // and with which method the repository allows. The model never decides that a
 // pull request is mergeable: it runs this script, and acts on its outcome
-// (rebase when behind, wait when checks are pending, stop otherwise).
+// (update the branch when behind, wait when checks are pending, stop otherwise).
 //
 // Commands:
 //   check [pr]   Evaluate every merge condition, print the report
@@ -467,7 +467,7 @@ export { classifyChecks };
  * `{ ready, outcome, conditions }`. Conditions are `pass`, `fail` or
  * `pending`. Outcomes, by precedence: `closed`, `merged`, `halted`, `blocked`
  * (a condition only a human or another skill can fix), `conflict`, `behind`
- * (rebase and re-check), `pending` (checks running), `protected` (branch
+ * (update the branch and re-check), `pending` (checks running), `protected` (branch
  * protection unmet, never bypassed), `queued` (already in the merge queue),
  * `ready`.
  */
