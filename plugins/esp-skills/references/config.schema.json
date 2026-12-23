@@ -639,6 +639,27 @@
         "fan_out_threshold": { "type": "integer", "minimum": 1 }
       }
     },
+    "release": {
+      "description": "How this repository publishes its packages: a workflow opens a version pull request, and publishes once it is merged. esp-orchestrate then releases the merged milestones of this repository before a milestone of another one that needs them. Off while branch or workflow is null.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "description": "Head branch of the version pull request, for example changeset-release/main.",
+          "type": ["string", "null"],
+          "minLength": 1
+        },
+        "workflow": {
+          "description": "File name of the release workflow in .github/workflows, for example release.yml. It runs on each push to the default branch.",
+          "type": ["string", "null"],
+          "minLength": 1
+        },
+        "checks": {
+          "description": "required: the version pull request is merged only after a CI check passed on it. none-expected: the repository runs no CI on it.",
+          "enum": ["required", "none-expected"]
+        }
+      }
+    },
     "orchestrate": {
       "description": "esp-orchestrate: repository map, parallelism, autonomy, child sessions, wait settings and housekeeping.",
       "type": "object",

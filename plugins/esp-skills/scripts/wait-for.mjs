@@ -175,7 +175,7 @@ export function waitTarget(kind, spec) {
 // State
 // ---------------------------------------------------------------------------
 
-function readJson(path) {
+export function readJson(path) {
   if (!path || !existsSync(path)) return null;
   try {
     return JSON.parse(readFileSync(path, "utf8"));
@@ -184,7 +184,7 @@ function readJson(path) {
   }
 }
 
-function writeJson(path, value) {
+export function writeJson(path, value) {
   if (!path) return;
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;

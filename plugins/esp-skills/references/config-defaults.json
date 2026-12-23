@@ -160,6 +160,7 @@
     "default_range_days": 7,
     "fan_out_threshold": 5
   },
+  "release": { "branch": null, "workflow": null, "checks": "required" },
   "orchestrate": {
     "repos": {},
     "max_parallel": 3,
