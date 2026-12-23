@@ -29,6 +29,7 @@ import { cmdReport } from "../lib/orchestrate/report.mjs";
 import {
   newUnitEntry,
   readState,
+  updateState,
   writeGraph,
   writeNewState
 } from "../lib/orchestrate/state.mjs";
@@ -1005,6 +1006,36 @@ describe("desktop worker pool", () => {
     const call = out.calls.find((c) => c.input.cwd === lib);
     assert.match(call.note, /must have trusted .*kitchen lib/);
     assert.ok(cwds.every((c) => c === lib || c === null));
+  });
+
+  test("with work left in one repository only, the missing workers open there", () => {
+    const lib = join(dir, "kitchen lib");
+    git(dir, "clone", "--quiet", origin, lib);
+    const units = [
+      noMerge("01", { repo: "acme/kitchen-lib", repo_dir: lib }),
+      noMerge("02")
+    ];
+    const cwds = () => launch("workers").calls.map((c) => c.input.cwd ?? null);
+    const land = (id) =>
+      updateState(runDir, (s) => {
+        s.units[id].status = "merged";
+      });
+
+    // Only the library is left: the open home worker is no use to it.
+    setupRun(units);
+    openWorker(1);
+    land("02");
+    assert.deepEqual(cwds(), [lib, lib, lib]);
+
+    // Only the home repository is left: its worker counts, one of the
+    // library does not.
+    setupRun(units);
+    openWorker(2);
+    const wt = join(dir, "app worktrees", "lib");
+    git(lib, "worktree", "add", "--quiet", "-b", "claude/lib", wt, "main");
+    launch("started", "W3", { "session-id": "S3", worktree: wt });
+    land("01");
+    assert.deepEqual(cwds(), [null, null]);
   });
 
   test("the workers are archived at the end of the run, once nothing is left uncommitted", () => {

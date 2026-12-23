@@ -213,7 +213,8 @@ export function listWorkers(options) {
   const config = configOf(state.config_snapshot);
   const countText = stringOption(options.count);
   let size;
-  // What each repository of the plan needs, when it has several.
+  // What each repository with work left needs. One is enough to matter: it may
+  // not be the home one, and the open workers may be of another.
   let repos = [];
   if (countText !== null) {
     size = Number(countText);
@@ -233,7 +234,7 @@ export function listWorkers(options) {
       spare: config.orchestrate?.pool_spare ?? 2
     });
     size = planned.workers;
-    if (planned.repos.length > 1) repos = planned.repos;
+    repos = planned.repos;
   }
   const workers = workersOf(state);
   const open = workers.filter((w) => ["free", "assigned"].includes(w.status));
@@ -246,7 +247,9 @@ export function listWorkers(options) {
     const common = commonDirOf(folder);
     const have = open.filter((w) => sameRepo(w, common)).length;
     folders.push(
-      ...Array(Math.max(0, needed - have)).fill(common === home ? null : folder)
+      ...Array(Math.max(0, needed - have)).fill(
+        common === null || common === home ? null : folder
+      )
     );
   }
   const missing = folders.length;
