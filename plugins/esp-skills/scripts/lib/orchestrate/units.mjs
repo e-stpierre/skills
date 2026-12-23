@@ -593,7 +593,7 @@ export function housekeepingIssues(state, graph) {
   for (const unit of graph.units) {
     const h = state.units[unit.id]?.housekeeping;
     if (!h) continue;
-    if (h.status === "skipped" && h.reason === "dirty")
+    if (h.reason === "dirty")
       dirty.push({ unit: unit.id, repo_dir: unit.repo_dir, files: h.files });
     else if (["partial", "failed"].includes(h.status))
       issues.push({

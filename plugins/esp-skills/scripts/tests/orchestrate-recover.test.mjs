@@ -648,12 +648,13 @@ describe("housekeeping after a merge", () => {
     assert.equal(entry("01").housekeeping.status, "done");
   });
 
-  test("a dirty checkout is left alone and named in the outcome", () => {
+  test("a dirty checkout keeps its changes and is named in the outcome", () => {
     merged();
     write(join(repo, "a.txt"), "changed\n");
     const out = record("01");
-    assert.equal(out.housekeeping.status, "skipped");
-    assert.ok(branches().includes("bake/01"));
+    assert.equal(out.housekeeping.status, "partial");
+    assert.ok(!branches().includes("bake/01"));
+    assert.equal(readFileSync(join(repo, "a.txt"), "utf8"), "changed\n");
     assert.deepEqual(
       cli("outcome").dirty.map((d) => [d.unit, d.repo_dir]),
       [["01", repo]]

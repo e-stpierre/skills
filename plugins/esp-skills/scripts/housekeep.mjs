@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// esp-skills git housekeeping for esp-orchestrate.
+// esp-skills git housekeeping for esp-orchestrate and esp-ship.
 //
 // After a pull request merges, tidies the local checkout of its repository:
 // fast-forwards the base branch, deletes the merged local task branch, removes
@@ -7,7 +7,11 @@
 // the new base. Every step is guarded so that nothing unmerged or foreign is
 // lost:
 //
-//   - A dirty checkout is reported and left untouched
+//   - A dirty checkout keeps its branch and its changes: the base is only
+//     fast-forwarded where git loses none of them, and the merged worktree and
+//     branch still go
+//   - With keepOther, a checkout on an unrelated branch stays on it: only the
+//     local base ref moves
 //   - A non-fast-forward base is reported, never forced
 //   - A branch is deleted only when `gh pr view` reports its pull request
 //     merged with a matching head (squash-safe: never `git branch --merged`)
@@ -18,7 +22,7 @@
 //   - A conflicting rebase is aborted, and the base branch checked out again
 //   - Nothing is ever pushed
 //
-// Every command prints JSON to stdout. Exit codes: 0 ok (done, skipped or
+// Every command prints JSON to stdout. Exit codes: 0 ok (done or
 // partial), 1 failed, 2 usage.
 
 import { spawnSync } from "node:child_process";
@@ -181,23 +185,80 @@ const step = (name, target, result, detail) => ({
   detail
 });
 
-/** Fetch the base, switch to it and fast-forward it to origin/<base>. */
+/**
+ * Fast-forward the local base ref of a checkout that stays on `current`.
+ * `git fetch origin base:base` refuses anything but a fast-forward.
+ */
+function syncBaseRef({ repoDir, base }, current) {
+  const stays = `the checkout stays on ${current || "a detached HEAD"}`;
+  const other = otherCheckout(repoDir, base);
+  if (other)
+    return step(
+      "base",
+      base,
+      "kept",
+      `${stays}; ${base} is checked out in ${other.path}`
+    );
+  const ref = () =>
+    git(repoDir, ["rev-parse", "--verify", "--quiet", `refs/heads/${base}`])
+      .stdout;
+  const before = ref();
+  const fetch = git(repoDir, ["fetch", "origin", `${base}:${base}`]);
+  if (!fetch.ok)
+    return step(
+      "base",
+      base,
+      "diverged",
+      `${stays}; local ${base} was not fast-forwarded: ${gitError(fetch)}`
+    );
+  const after = ref();
+  return before === after
+    ? step("base", base, "up-to-date", `at ${after.slice(0, 7)}; ${stays}`)
+    : step(
+        "base",
+        base,
+        "fast-forwarded",
+        `${before.slice(0, 7) || "new"} -> ${after.slice(0, 7)}; ${stays}`
+      );
+}
+
+/**
+ * Fetch the base, switch to it and fast-forward it to origin/<base>. A dirty
+ * checkout, or with `keepOther` one on a branch that is neither the base nor
+ * the task branch, is never switched. A checkout whose base is checked out in
+ * another worktree is detached at origin/<base> instead.
+ */
 function syncBase(ctx) {
-  const { repoDir, base, dryRun } = ctx;
+  const { repoDir, base, branch, dirty, keepOther, dryRun } = ctx;
+  const current = git(repoDir, ["branch", "--show-current"]).stdout;
+  const stays =
+    current !== base && (dirty || (keepOther && current !== branch));
   if (dryRun)
     return step(
       "base",
       base,
       "planned",
-      `git fetch origin ${base}; git switch ${base}; git merge --ff-only origin/${base}`
+      stays
+        ? `git fetch origin ${base}:${base}`
+        : `git fetch origin ${base}; git switch ${base}; git merge --ff-only origin/${base}`
     );
   const fetch = git(repoDir, ["fetch", "origin", base]);
   if (!fetch.ok) return step("base", base, "failed", gitError(fetch));
+  if (stays) return syncBaseRef(ctx, current);
   const remote = `origin/${base}`;
-  const current = git(repoDir, ["branch", "--show-current"]).stdout;
   if (current !== base) {
-    const sw = git(repoDir, ["switch", base]);
+    const other = otherCheckout(repoDir, base);
+    const sw = other
+      ? git(repoDir, ["switch", "--detach", remote])
+      : git(repoDir, ["switch", base]);
     if (!sw.ok) return step("base", base, "failed", gitError(sw));
+    if (other)
+      return step(
+        "base",
+        base,
+        "detached",
+        `at ${remote}: ${base} is checked out in ${other.path}`
+      );
   }
   const before = git(repoDir, ["rev-parse", "HEAD"]).stdout;
   const after = git(repoDir, ["rev-parse", remote]);
@@ -221,7 +282,9 @@ function syncBase(ctx) {
       `local ${base} has commits not on ${remote}: not fast-forwarded`
     );
   const merge = git(repoDir, ["merge", "--ff-only", remote]);
-  if (!merge.ok) return step("base", base, "failed", gitError(merge));
+  // git refuses when the merge would overwrite an uncommitted change.
+  if (!merge.ok)
+    return step("base", base, dirty ? "kept" : "failed", gitError(merge));
   return step(
     "base",
     base,
@@ -276,6 +339,8 @@ function deleteBranch(ctx, branch, pr) {
       "kept",
       `local commits not in pull request ${pr}`
     );
+  if (git(repoDir, ["branch", "--show-current"]).stdout === branch && !dryRun)
+    return step("branch", branch, "kept", "checked out in this checkout");
   const other = otherCheckout(repoDir, branch, ctx.planned);
   if (other)
     return step(
@@ -409,29 +474,15 @@ export function housekeep(options, env = process.env) {
   const head = { repo_dir: repoDir, base, dry_run: dryRun };
 
   const files = dirtyFiles(repoDir);
-  if (files.length > 0) {
-    const steps = [
-      step(
-        "clean",
-        repoDir,
-        "skipped",
-        `dirty checkout (${files.length} changed files): nothing changed`
-      )
-    ];
-    return {
-      status: "skipped",
-      reason: "dirty",
-      files,
-      ...head,
-      summary: `Skipped: the checkout at ${repoDir} has uncommitted changes`,
-      steps
-    };
-  }
+  const dirty = files.length > 0;
 
   let root = null;
   const ctx = {
     repoDir,
     base,
+    branch: options.branch ?? null,
+    dirty,
+    keepOther: Boolean(options.keepOther),
     dryRun,
     env,
     planned: new Set(),
@@ -454,8 +505,8 @@ export function housekeep(options, env = process.env) {
   const baseStep = syncBase(ctx);
   steps.push(baseStep);
   const baseOk = baseStep.result !== "failed";
-  const blocked = (name, target) =>
-    step(name, target, "skipped", `the ${base} sync failed`);
+  const blocked = (name, target, why = `the ${base} sync failed`) =>
+    step(name, target, "skipped", why);
 
   // Worktrees first: a task branch checked out in a run worktree can only be
   // deleted once that worktree is gone.
@@ -468,10 +519,27 @@ export function housekeep(options, env = process.env) {
         : blocked("branch", options.branch)
     );
   for (const branch of options.rebases ?? [])
-    steps.push(baseOk ? rebaseBranch(ctx, branch) : blocked("rebase", branch));
+    steps.push(
+      !baseOk
+        ? blocked("rebase", branch)
+        : dirty
+          ? blocked("rebase", branch, "the checkout is dirty")
+          : rebaseBranch(ctx, branch)
+    );
 
-  const status = overallStatus(steps);
-  return { status, ...head, summary: summarize(status, steps, dryRun), steps };
+  let status = overallStatus(steps);
+  if (!dirty)
+    return { status, ...head, summary: summarize(status, steps, dryRun), steps };
+  // The checkout itself was not brought to the base: never a plain `done`.
+  if (status === "done") status = "partial";
+  return {
+    status,
+    reason: "dirty",
+    files,
+    ...head,
+    summary: `${summarize(status, steps, dryRun)}; the checkout at ${repoDir} has uncommitted changes, left as they are`,
+    steps
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -480,12 +548,15 @@ export function housekeep(options, env = process.env) {
 
 const USAGE = `Usage: housekeep.mjs run --repo-dir <path> --base <branch> [options]
 
-Tidies a clean local checkout after a pull request merged. Never pushes.
+Tidies a local checkout after a pull request merged. Never pushes.
 
 Steps:
-  1. A dirty checkout returns status skipped (reason dirty) and changes nothing
+  1. A dirty checkout (reason dirty, status partial) keeps its branch and its
+     changes: only the local base moves, where that loses nothing. Steps 3 and
+     4 run as usual, step 5 is skipped
   2. git fetch origin <base>, switch to <base>, fast-forward to origin/<base>
-     (a base with local commits is reported, not forced)
+     (a base with local commits is reported, not forced; a base checked out in
+     another worktree leaves this one detached at origin/<base>)
   3. Each --worktree: its links are unlinked and the lock of its setup is
      dropped, then git worktree remove (no --force), only for a linked worktree
      of this repository under worktrees.root. A lock of yours keeps it
@@ -501,16 +572,18 @@ Options:
   --pr <url>              Pull request of --branch
   --worktree <path>       Run worktree to remove (repeatable)
   --rebase <branch>       Later branch to rebase onto the new base (repeatable)
+  --keep-other            Leave a checkout on a branch other than --base and
+                          --branch where it is, and move only the local base
   --dry-run               Report the planned steps, change nothing
 
-Output: { status: done|skipped|partial|failed, steps: [{ step, target, result, detail }] }
+Output: { status: done|partial|failed, reason, files, steps: [{ step, target, result, detail }] }
 
-Exit codes: 0 done, skipped or partial; 1 failed; 2 usage error.
+Exit codes: 0 done or partial; 1 failed; 2 usage error.
 
 Environment:
   ESP_GH_CMD              JSON array replacing the gh command (tests)`;
 
-const BOOLEAN_OPTIONS = new Set(["dry-run", "help"]);
+const BOOLEAN_OPTIONS = new Set(["dry-run", "keep-other", "help"]);
 const REPEATABLE = { worktree: "worktrees", rebase: "rebases" };
 const KNOWN = new Set([
   "repo-dir",
@@ -520,6 +593,7 @@ const KNOWN = new Set([
   "worktree",
   "rebase",
   "dry-run",
+  "keep-other",
   "help"
 ]);
 
@@ -568,6 +642,7 @@ export function run(argv, env = process.env) {
       pr: options.pr,
       worktrees: options.worktrees,
       rebases: options.rebases,
+      keepOther: options["keep-other"],
       dryRun: options["dry-run"]
     },
     env
