@@ -56,6 +56,7 @@ import { cmdReviewGate } from "./lib/ship/review-gate.mjs";
 import { cmdTriage } from "./lib/ship/triage.mjs";
 import { cmdWorkspace, cmdWorktree } from "./lib/ship/workspace.mjs";
 import { now } from "./runs.mjs";
+import { cmdIntegrate, cmdTaskWorktree } from "./lib/ship/task-branches.mjs";
 
 export { ShipError };
 
@@ -141,6 +142,14 @@ Commands:
                        [--failures <json>] (the verifier's failures, returned by next on the retry)
                        [--verifier-agent-id <id>] (records the verifier's usage from its transcript);
                        carries the failing-check discovered items of the build-<id> step
+    worktree <id>      The worktree of a task of a parallel batch, on its own branch from the HEAD
+                       of the run's branch, set up: { action: created|use, path, branch, base }.
+                       A recorded one is returned with its work. --discard drops it
+    integrate <id>     Land a verified task branch on the run's branch: landed (the milestone is
+                       done, its branch and worktree are gone), fix (a conflict: one builder runs
+                       command in cwd and resolves files, then integrate again) or verify (the
+                       conflict is resolved: verify commit from base, then finish). Takes the
+                       --verifier-agent-id of finish
     progress <id>      Record one progress line of the current attempt (--text <line>, at most 200
                        characters): what is done and what is next
     carry              Failing checks outside a milestone's scope: --command <cmd> --reason <text>
@@ -214,6 +223,7 @@ const BOOLEAN_FLAGS = new Set([
   "parallel",
   "new-branch",
   "fixed",
+  "discard",
   "help"
 ]);
 
@@ -301,6 +311,10 @@ function runMilestone(sub, args, options, env) {
       return { output: cmdStart(args[0], options, env) };
     case "finish":
       return { output: cmdFinish(args[0], options, env) };
+    case "worktree":
+      return { output: cmdTaskWorktree(args[0], options, env) };
+    case "integrate":
+      return { output: cmdIntegrate(args[0], options, env) };
     case "models":
       return { output: cmdModels(args[0], options) };
     case "reuse":

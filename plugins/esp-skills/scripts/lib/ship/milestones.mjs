@@ -97,7 +97,7 @@ export function checkMilestoneState(state) {
 }
 
 /** Read-modify-write state.json under its lock. */
-function updateState(dir, fn, env) {
+export function updateMilestones(dir, fn, env) {
   const path = statePath(dir);
   return withLock(path, () => {
     const state = readMilestoneState(dir);
@@ -258,7 +258,7 @@ export function cmdMilestoneInit(options, env = process.env) {
 
 export const PARALLEL_MODES = ["auto", "on", "off"];
 
-const worktreeRoot = (config) =>
+export const worktreeRoot = (config) =>
   resolve(
     expandHome(String(config.worktrees?.root ?? "~/.esp-skills/worktrees"))
   );
@@ -433,6 +433,9 @@ export function cmdMilestoneNext(options, env = process.env) {
   });
   const carried = openCarried(state);
   if (carried.length > 0) step.carried_failures = carried;
+  // A task of a batch that was interrupted or failed goes on in its worktree.
+  const task = taskWorktreeOf(state, step.milestone);
+  if (step.action === "retry" && task) step.worktree = task;
   // The main session pauses before it starts another milestone when its own
   // context would pass ship.session.limit_tokens (see budget.mjs).
   const sessionId = stringOption(options["session-id"]);
@@ -457,6 +460,12 @@ export function cmdMilestoneNext(options, env = process.env) {
   }
   return step;
 }
+
+/** The recorded worktree of a task that has not landed (task-branches.mjs). */
+const taskWorktreeOf = (state, id) =>
+  (state.task_worktrees ?? []).find(
+    (e) => e.milestone === id && e.stage !== "landed" && existsSync(e.path)
+  ) ?? null;
 
 const openCarried = (state) =>
   (state.carried_failures ?? []).filter((c) => c.status === "open");
@@ -522,7 +531,7 @@ const buildReplies = (ship, state) =>
  */
 export function grantRetry(dir, env = process.env) {
   if (!existsSync(statePath(dir))) return [];
-  return updateState(
+  return updateMilestones(
     dir,
     (state) => {
       const granted = [];
@@ -569,10 +578,12 @@ export function cmdStart(id, options, env = process.env) {
   const dir = runDirOf(options);
   const ship = shipJson(dir);
   // Check before touching the tree: a refused start deletes nothing.
-  assertStartable(readMilestoneState(dir), id, ship);
+  const before = readMilestoneState(dir);
+  assertStartable(before, id, ship);
   // Probes (zz-*) a killed builder left behind never reach the next commit.
   const cwd =
     stringOption(options["project-dir"]) ??
+    taskWorktreeOf(before, id)?.path ??
     ship?.worktree ??
     ship?.project_dir ??
     null;
@@ -592,7 +603,7 @@ export function cmdStart(id, options, env = process.env) {
       },
       env
     );
-  const entry = updateState(
+  const entry = updateMilestones(
     dir,
     (state) => {
       const m = assertStartable(state, id, ship);
@@ -609,7 +620,7 @@ export function cmdStart(id, options, env = process.env) {
       m.started_at = now(env).toISOString();
       m.ended_at = null;
       // A retry with no commit to amend starts from the new HEAD (for example
-      // after a parallel batch was cherry-picked), so its base moves with it.
+      // after another task of its batch landed), so its base moves with it.
       if (m.base === null || (m.commit === null && options.base))
         m.base = options.base ?? m.base;
       return {
@@ -686,7 +697,7 @@ export function cmdFinish(id, options, env = process.env) {
     (ship?.steps ?? []).find((r) => r.name === `build-${id}`)
       ?.discovered_items ?? []
   ).filter((d) => d?.type === "failing-check" && typeof d.command === "string");
-  const entry = updateState(
+  const entry = updateMilestones(
     dir,
     (state) => {
       const m = milestoneOf(state, id);
@@ -776,7 +787,7 @@ export function cmdCarry(options, env = process.env) {
       )
     };
   }
-  return updateState(
+  return updateMilestones(
     dir,
     (state) => {
       const at = now(env).toISOString();
@@ -820,7 +831,7 @@ export function cmdProgress(id, options, env = process.env) {
       `A progress line holds at most ${PROGRESS_MAX_LENGTH} characters (got ${text.length}): keep only what is done and what is next`,
       2
     );
-  return updateState(
+  return updateMilestones(
     dir,
     (state) => {
       const m = milestoneOf(state, id);
@@ -1124,7 +1135,7 @@ export function cmdReuse(id, options, env = process.env) {
     env
   );
   const result = { ...gate, decision_id: decision.id };
-  updateState(
+  updateMilestones(
     dir,
     (s) => {
       s.milestones[id].reuse = {
@@ -1180,7 +1191,7 @@ export function cmdAgent(id, options, env = process.env) {
     projectDir: stringOption(options["project-dir"]) ?? ship?.project_dir,
     env
   });
-  const result = updateState(
+  const result = updateMilestones(
     dir,
     (state) => {
       const m = milestoneOf(state, id);
