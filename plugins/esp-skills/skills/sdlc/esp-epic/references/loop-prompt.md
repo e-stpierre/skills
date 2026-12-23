@@ -141,7 +141,7 @@ A blocked milestone stops the loop: the next milestone never starts before this 
 ## Rules
 
 - **One milestone per iteration**, delivered by esp-ship. Never implement a task, open a pull request, answer a review, or merge by hand: esp-ship does each of them, its merge included.
-- **Never commit or push to `{{base}}`**, never force-push (esp-ship's own `--force-with-lease` after a rebase is the only exception), and never merge with `--admin`, a disabled rule, or a dismissed review.
+- **Never commit or push to `{{base}}`**, never force-push (esp-ship's own `--force-with-lease`, in a repository that lands pull requests by rebase, is the only exception), and never merge with `--admin`, a disabled rule, or a dismissed review.
 - **Never edit a plan's tasks or decisions** to get past a failure: a blocked milestone goes to the owner.
 - **Test runs stay light**: the index's build rules bind you, esp-ship, and every builder.
 {{conventions}}

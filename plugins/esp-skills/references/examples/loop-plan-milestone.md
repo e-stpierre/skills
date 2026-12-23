@@ -18,6 +18,26 @@
 - [ ] T2 Sync endpoint
 - [ ] T3 Client sync loop
 
+### Task Map
+
+Generated from the dependencies and files of the tasks: never edit it by hand. An arrow is a dependency. Nothing here runs in parallel.
+
+```mermaid
+graph LR
+  subgraph S1["Step 1"]
+    NT1["T1 Change log in the local store"]
+  end
+  subgraph S2["Step 2"]
+    NT2["T2 Sync endpoint"]
+  end
+  subgraph S3["Step 3"]
+    NT3["T3 Client sync loop"]
+  end
+  NT1 --> NT2
+  NT1 --> NT3
+  NT2 --> NT3
+```
+
 ### T1 Change log in the local store
 
 **Goal**: Record every field edit as a change the sync can send.

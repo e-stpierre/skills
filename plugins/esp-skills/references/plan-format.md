@@ -90,7 +90,7 @@ No other `**Field**` or `####` subsection is allowed in a milestone. Plan-lint w
 
 ## Parallel Batches
 
-`esp-ship` builds milestones of the same batch at the same time, each in its own worktree. `plan.mjs batches <file>` prints the batches:
+`esp-ship` builds milestones of the same batch at the same time, each on its own branch and worktree. `plan.mjs batches <file>` prints the batches:
 
 - **Waves**: wave N holds the milestones whose longest `Depends` chain has N - 1 links, so every milestone of a wave can start once the earlier waves are done
 - **Batches**: each wave is split, in plan order, into batches of milestones whose `Files` do not overlap. Two refs overlap when they are the same path, one is a directory of the other, or a glob's directory prefix covers the other. A milestone with `.` (or a top-level glob) covers the whole repository and is always a batch alone

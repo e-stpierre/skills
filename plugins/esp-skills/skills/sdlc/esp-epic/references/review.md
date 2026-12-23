@@ -22,8 +22,10 @@ Read every file in full, then the code each plan cites. Look for:
   missing or circular, the checklist out of step with the documents, a branch name reused
 - Parallel work: a milestone with a task that has no `**Files**` list, two milestones that share a file with neither
   a dependency nor a stated reason, a `## Parallel Work` section that is missing or names a milestone that does not
-  exist, a port, GPU or database two independent milestones use that the section does not name. Parallel work is
-  allowed, never a goal: propose no split only to gain it
+  exist, a port, GPU or database two independent milestones use that the section does not name. Inside a milestone, a
+  task that uses the code of another one with no `**Depends**`, or a `**Depends**` that is only an order
+- Forced parallel work: a split, a frozen interface or a dropped dependency that exists only to run things at the same
+  time, where a sequence is simpler. Parallel work is found, never forced: propose no split only to gain it
 - Several repositories (an index with a `## Repositories` section): a plan that changes files of a repository it is not
   listed under, a library milestone that breaks the version in use or has no changeset task, a milestone that uses a
   library change without `needs` on its milestone, a release or publish step written as a task

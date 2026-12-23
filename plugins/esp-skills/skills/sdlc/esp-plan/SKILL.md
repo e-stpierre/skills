@@ -78,11 +78,11 @@ The list abbreviates `node "../../../scripts/runs.mjs"` as `runs.mjs` (same for 
 
 ### Parallel Milestones
 
-`esp-ship` builds milestones that do not depend on each other and touch disjoint files at the same time, in separate worktrees. Shape the milestones so the most work can run in parallel:
+`esp-ship` builds milestones that do not depend on each other and touch disjoint files at the same time, each on its own branch and worktree, then merges each into the branch of the run. Find what can run in parallel, never force it: a sequence is better when it is the simpler plan.
 
 - **Depends**: declare a dependency only when the milestone really needs the other one's code. Order alone is not a dependency
 - **Files**: list every file the milestone creates or changes, so the list is exhaustive. Keep the lists of milestones that could run at the same time disjoint, and avoid `.` (the whole repository): such a milestone always runs alone
-- **Shared scaffolding**: move what several milestones need (a shared type, a config entry, a registry line) into its own early milestone, so the later ones fan out from it instead of touching the same file
+- **Shared scaffolding**: what several milestones need (a shared type, a config entry, a registry line) goes in an early milestone when it is real work of its own. Otherwise make them depend on each other rather than split a milestone only to run them together
 
 ### Asking and Deciding
 
