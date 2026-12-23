@@ -23,8 +23,7 @@ function repoSettings(cwd, env) {
     [...prefix.slice(1), "repo", "view", "--json", REPO_FIELDS],
     { cwd, encoding: "utf8", windowsHide: true, timeout: GH_TIMEOUT_MS }
   );
-  if (res.error)
-    throw new MergeError(`gh could not run: ${res.error.message}`);
+  if (res.error) throw new MergeError(`gh could not run: ${res.error.message}`);
   if (res.status !== 0)
     throw new MergeError(
       `gh repo view failed: ${(res.stderr || res.stdout || "").trim()}`

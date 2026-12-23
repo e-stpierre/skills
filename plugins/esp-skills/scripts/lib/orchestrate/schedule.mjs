@@ -111,7 +111,7 @@ function sharedFiles(a, b) {
 }
 
 /** What keeps two independent units apart. */
-function pairFacts(a, b) {
+export function pairFacts(a, b) {
   // Two repositories share no file, so a missing list says nothing about them.
   const apart = Boolean(a.repo && b.repo) && !sameRepo(a, b);
   const own = new Set((b.resources ?? []).map((r) => r.toLowerCase()));

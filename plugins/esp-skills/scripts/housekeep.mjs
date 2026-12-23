@@ -529,7 +529,12 @@ export function housekeep(options, env = process.env) {
 
   let status = overallStatus(steps);
   if (!dirty)
-    return { status, ...head, summary: summarize(status, steps, dryRun), steps };
+    return {
+      status,
+      ...head,
+      summary: summarize(status, steps, dryRun),
+      steps
+    };
   // The checkout itself was not brought to the base: never a plain `done`.
   if (status === "done") status = "partial";
   return {

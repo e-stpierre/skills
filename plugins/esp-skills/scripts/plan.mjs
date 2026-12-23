@@ -11,6 +11,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { requireKnownOption } from "./lib/cli-options.mjs";
+import { dependencyMap, mapReport } from "./lib/dependency-map.mjs";
 import { parseFrontmatter } from "./lib/frontmatter.mjs";
 
 export class PlanError extends Error {
@@ -545,6 +546,72 @@ export function planBatches(plan, { maxParallel = Infinity, done = [] } = {}) {
       (w) =>
         `Wave ${w.wave}: ${w.batches.map((b) => b.join(" + ")).join(", then ")}`
     )
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Task map
+// ---------------------------------------------------------------------------
+
+/** What keeps two independent milestones or tasks out of one batch, or null. */
+function apartReason(a, b) {
+  const solo = [a, b].filter((m) => m.files.length === 0 || wholeRepo(m.files));
+  if (solo.length > 0)
+    return `no file list in ${solo.map((m) => m.id).join(", ")}`;
+  if (!filesOverlap(a.files, b.files)) return null;
+  const shared = a.files.filter((f) => filesOverlap([f], b.files));
+  return shared.length > 2
+    ? `shares ${shared[0]} and ${shared.length - 1} more`
+    : `shares ${shared.join(", ")}`;
+}
+
+/** The dependency map of milestones or tasks, with the rules of planBatches. */
+export const taskMap = (items) =>
+  dependencyMap(
+    items.map((m) => ({ ...m, depends_on: m.depends })),
+    { apart: apartReason }
+  );
+
+/** `map <file>`: the Task Map of a task list, or the map of a plan. */
+function runMap(file, { write = false, verify = false }) {
+  const path = resolve(file);
+  if (!existsSync(path)) throw new PlanError(`File not found: ${path}`);
+  const text = readFileSync(path, "utf8");
+  const { packages } = parseTaskList(text);
+  if (packages.length === 0) {
+    if (write || verify)
+      throw new PlanError(
+        "--write and --verify need a task list (a milestone plan of an epic)",
+        2
+      );
+    const { plan, errors } = readPlan(path);
+    if (errors.length > 0)
+      return { output: { valid: false, errors }, exitCode: 1 };
+    const { mermaid, steps, parallel, largest } = taskMap(plan.milestones);
+    return { output: { file: path, steps, parallel, largest, mermaid } };
+  }
+  const {
+    status,
+    text: placed,
+    report
+  } = mapReport(text, {
+    title: "Task Map",
+    parent: /^(tasks|progress)\b/i,
+    map: taskMap(packages),
+    noun: "tasks"
+  });
+  if (write && placed === null)
+    throw new PlanError(
+      `No task checklist under a "## Tasks" heading: ${path}`
+    );
+  if (write && status !== "current") writeFileSync(path, placed, "utf8");
+  return {
+    output: {
+      file: path,
+      status: write && status !== "current" ? "written" : status,
+      ...report
+    },
+    exitCode: verify && status !== "current" ? 1 : 0
   };
 }
 
@@ -1111,6 +1178,11 @@ Commands:
   synthesize              A one-milestone plan with no model (--title, --goal, --validation)
   batches <file>          Dependency waves split into batches of milestones with disjoint
                           files: { waves: [{ wave, milestones, batches }], max_batch, parallel }
+  map <file>              The Task Map of a milestone plan of an epic (a task list): a Mermaid
+                          graph of its dependencies, step by step, with what can run in parallel.
+                          --write puts it after the task checklist (or replaces it), --verify
+                          exits 1 when the file holds none or an outdated one. A plan in plan
+                          format is only printed
 
 Options:
   --completed <M1,M2>     Completed milestone IDs (diff, batches)
@@ -1144,8 +1216,11 @@ const KNOWN_OPTIONS = new Set([
   "task",
   "title",
   "type",
-  "validation"
+  "validation",
+  "verify",
+  "write"
 ]);
+const BOOLEAN_OPTIONS = new Set(["verify", "write"]);
 
 function parseArgs(argv) {
   const options = {};
@@ -1157,6 +1232,10 @@ function parseArgs(argv) {
       const eq = arg.indexOf("=");
       const key = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
       requireKnownOption(key, KNOWN_OPTIONS, PlanError);
+      if (BOOLEAN_OPTIONS.has(key)) {
+        options[key] = true;
+        continue;
+      }
       const value = eq === -1 ? argv[++i] : arg.slice(eq + 1);
       if (value === undefined)
         throw new PlanError(`--${key} requires a value`, 2);
@@ -1249,6 +1328,13 @@ export function run(argv) {
           done: [...done]
         })
       };
+    }
+    case "map": {
+      if (!args[0])
+        throw new PlanError("Usage: map <file> [--write | --verify]", 2);
+      if (options.write && options.verify)
+        throw new PlanError("map takes --write or --verify, not both", 2);
+      return runMap(args[0], options);
     }
     case "tasks": {
       if (!args[0]) throw new PlanError("Usage: tasks <file>", 2);
