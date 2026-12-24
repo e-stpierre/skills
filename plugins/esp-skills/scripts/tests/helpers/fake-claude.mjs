@@ -15,6 +15,7 @@
 //       "stderr": "text"
 //     },
 //     "agents": { "exit_code": 0, "stdout": "text" },  // replaces the list
+//     "auto_mode": { "exit_code": 0, "stdout": "text" },  // auto-mode config
 //     "stop": { "exit_code": 0, "stderr": "text" }
 //   }
 
@@ -55,6 +56,11 @@ if (argv[0] === "agents") {
   if (agents.stdout !== undefined) process.stdout.write(agents.stdout);
   else process.stdout.write(JSON.stringify(readSessions(), null, 2));
   process.exit(agents.exit_code ?? 0);
+}
+
+if (argv[0] === "auto-mode") {
+  process.stdout.write(scenario.auto_mode?.stdout ?? "");
+  process.exit(scenario.auto_mode?.exit_code ?? 0);
 }
 
 if (argv[0] === "stop" || argv[0] === "kill") {

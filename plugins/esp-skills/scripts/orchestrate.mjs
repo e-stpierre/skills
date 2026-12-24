@@ -25,7 +25,8 @@
 // units raise outside their own work, in queue.jsonl and ask-orchestrator.md),
 // decide (the autonomy level, and where an answer of the owner goes), recover
 // (what a child that ended means for its unit, and the next step), limits
-// (usage limits and the critical stops only the owner can lift) and resume (a
+// (usage limits and the critical stops only the owner can lift), merge-rule
+// (whether auto mode lets the children merge) and resume (a
 // new session continues the run, and the locks of the run and of its epic).
 //
 // Every command prints JSON to stdout. Exit codes: 0 ok, 1 failure or invalid
@@ -55,6 +56,7 @@ import {
 import { cmdReport } from "./lib/orchestrate/report.mjs";
 import { cmdLock, cmdLockEpic, cmdResume } from "./lib/orchestrate/resume.mjs";
 import { cmdMap } from "./lib/orchestrate/map.mjs";
+import { cmdMergeRule } from "./lib/orchestrate/merge-rule.mjs";
 import { cmdPool, cmdSchedule } from "./lib/orchestrate/schedule.mjs";
 import {
   cmdInit,
@@ -109,6 +111,12 @@ Commands:
                        step by step, with what can run in parallel. Reads only the epic files.
                        --write puts it after the milestone checklist (or replaces it), --verify
                        exits 1 when the index holds none or an outdated one
+  merge-rule           Whether auto mode lets the children merge on their own, in each repository
+                       of the run whose merge policy is auto (or in --repo <owner/name>, with
+                       no run): { status, repos, covered, missing, rules, settings, paste }.
+                       status: covered, missing, unknown (the claude command could not say) or
+                       not-needed. --permission-mode <mode> is the one of the session (default
+                       auto). paste is the setting the owner adds; this command writes nothing
   unit <cmd> <id>      Change the running graph: add --kind fix|investigate --brief <text>
                        [--title <text>] [--blocks <id>] [--files <path>] [--branch <name>]
                        [--repo <owner/name>] puts a unit in it (the blocked units wait for it,
@@ -439,6 +447,8 @@ export function run(argv, env = process.env) {
       return { output: cmdPool(options, env) };
     case "map":
       return cmdMap(options);
+    case "merge-rule":
+      return { output: cmdMergeRule(options, env) };
     case "unit":
       if (!GRAPH_COMMANDS.includes(args[0]))
         throw new OrchestrateError(

@@ -48,7 +48,7 @@ If the line above holds no arguments or an unreplaced placeholder, read them fro
 - **Never hold the turn**: ask the owner in plain text, numbered (`Q3: a, b or c`), with a push. Never use the session's question tool: it holds the turn open until the answer, and the run stops handling events meanwhile. Every wait runs in the background
 - **Continue on the default**: at `ask-important`, a question never holds work. The recommended default is applied at once, dependent work included, and a later answer is applied where the work stands
 - **Never on a default, at any level**: an owner gate, an open critical security finding, a force-push outside a task branch, a bypassed branch rule, and anything only the owner can do (billing, a login, a secret)
-- **No wider permissions**: a child gets this session's permission mode or a narrower one. A child blocked on a permission prompt is answered by the owner in that session, never relaunched with more
+- **No wider permissions**: a child gets this session's permission mode or a narrower one. A child blocked on a permission prompt is answered by the owner in that session, never relaunched with more. An approval the owner gives here does not reach a child: never relay one, and never run in this session, or in another, what a child was refused
 - **Merged means checked**: a unit lands only through `orchestrate.mjs record`, which checks the merge on GitHub
 - Run every script with a shell, with long option names. Paths are relative to this skill's directory (a reference file's paths are relative to that file). Resolve a path to an absolute one before running a command with it: commands run from the user's repository
 - Log each decision this session makes with `runs.mjs decision` when it is made; `decide` and `answer` log their own
@@ -65,6 +65,7 @@ Setup and state:
 - `intake --epic <index> [--project-dir <checkout>] [--record]`: the graph of an epic, with the state of each milestone read from GitHub and its run directory. Without `--record` it writes nothing and needs no run
 - `intake --graph <file> [--record]`: validate a graph written by this session (see intake.md); `--record` writes it
 - `pool` (or `pool --epic <index> [--project-dir <checkout>]` before a run): the workers the plan needs, `min(max_parallel, peak) + pool_spare`, with `reason` when the peak is below `max_parallel`
+- `merge-rule --permission-mode <mode>`: whether auto mode lets the children merge in each repository of the run: `status` `covered`, `missing`, `unknown` or `not-needed`, with the setting to `paste`. It writes nothing
 - `lock take --session-id <id>`, `lock release --session-id <id>`: one orchestrator per run and per epic
 - `lock --epic <index> [--project-dir <checkout>]`: whether an orchestrator holds the epic (exit 1 while one does), the check a ralph loop runs first
 - `brief`: the whole run in a short text: settings, progress, running children, held and stopped units, events not handled, questions, open queue items, and `Next allowed actions`
@@ -76,8 +77,8 @@ Setup and state:
 Children and workers:
 
 - `child workers [--count <n>] [--orchestrator-model <model>]`: the pool, and the `calls` that open the missing workers
-- `child started <W<n>> --session-id <id> --worktree <path>`: record an opened worker
-- `child start <unit> --permission-mode <mode> [--session-tools] [--orchestrator-model <model>] [--model <model>] [--effort <effort>] [--launcher <launcher>]`: give the unit to a free worker (`calls`: set its model, then send the brief) or start a background child; `fallback` says why a unit got a background child
+- `child started <W<n>> --session-id <id> --worktree <path> --model <model>`: record an opened worker, with the model of its call
+- `child start <unit> --permission-mode <mode> [--session-tools] [--orchestrator-model <model>] [--model <model>] [--effort <effort>] [--launcher <launcher>]`: give the unit to a free worker (`calls`: set its model when it runs another one, then send the brief) or start a background child; `fallback` says why a unit got a background child
 - `child refused <unit> --call model|message|clear --reason <text> [--permission-mode <mode>]`: a session tool refused a call
 - `child release <unit>`, then `child cleared <unit>`: clear the worker of a unit recorded as finished, then record the clear
 - `child state <unit>`, `child stop <unit>`, `child open <unit>`: `working`, `needs-permission`, `idle` or `gone`; stop the child; the command that opens it in Desktop
@@ -112,7 +113,8 @@ Check in this order. The first three stop the run with `Status: failed` and the 
 3. **A trusted folder**: in `~/.claude.json`, the `projects` entry of `<repo-root>` has `hasTrustDialogAccepted: true`. Otherwise no child can start in its worktrees: the fix is to run `claude` once in `<repo-root>` and accept the trust prompt. After the intake, check the checkout of every other repository of the graph (`repo_dir`) the same way, before any unit starts
 4. **The model**: this session runs on Opus. On another model, warn that children never get a model above this session's
 5. **The auto-compact window**: `autoCompactWindow` in `~/.claude/settings.json` is at least `400000`. A smaller window compacts a long run often; nothing is lost, since every turn starts from `brief`
-6. **Remote Control for pushes**: pushes reach the phone only while Remote Control is connected and mobile push is on in `/config`. Without it, questions still wait in this session
+6. **The merge rule**: auto mode refuses a merge no person reviewed, so each pull request would wait for the owner. Checked after the intake, which gives the repositories (step 4)
+7. **Remote Control for pushes**: pushes reach the phone only while Remote Control is connected and mobile push is on in `/config`. Without it, questions still wait in this session
 
 ### The Loop
 
@@ -131,6 +133,7 @@ A message from the owner is handled at step 2 of the turn it starts: an answer, 
 ### Events
 
 - **`report`, `child-gone`, `quiet`, `pr-merged`, `pr-closed`**: `record --unit <id>`. On a `release` unit, `pr-merged` takes `unit retry <id>` instead: the release goes on. With `response.action` `none` the unit landed: release its worker (see Workers). Any other action is a recovery (see recovery.md): carry it out with `unit retry`, `unit add`, `decide`, `critical add` or a question, as the response says
+- **A refused merge** (`record` names the case `merge-denied`): the pull request is ready, and auto mode did not let the child merge it. Give the owner the ways of `response.owner`, with a push when `question` is in `orchestrate.notify` (see recovery.md). Keep the worker: `child release` refuses it until the pull request merged
 - **`permission`**: the child waits on a permission prompt. Ask the owner to answer it in that session (`child open <unit>` gives the command that opens it), with a push when `question` is in `orchestrate.notify`: nothing else unblocks it. Record nothing until it moves
 - **`usage-limit`**: `record --unit <id> --case usage-limit --until <reset time>`. Start nothing until `limit-reset`
 - **`limit-reset`**: the held units are offered again by the brief: start them
@@ -144,8 +147,8 @@ A message from the owner is handled at step 2 of the turn it starts: an answer, 
 
 With the `desktop` launcher, or `auto` with the Desktop session tools, the children run in a pool of Desktop workers that the owner sees under this session. Desktop opens a session only on a turn the owner typed, and refuses over Remote Control on any other turn; it accepts messages, model changes and clears on any turn:
 
-- **Opening**: `child workers --orchestrator-model <model>` lists the `calls` that open the missing workers. Make each call (in Claude Code, `mcp__ccd_session__start_session` with its `input`), then `child started <W<n>> --session-id <id> --worktree <path>` with the session ID and the worktree the app made. Do it on the launch turn, and again on each later turn the owner types, so lost workers come back. A call with a `cwd` opens a worker in the checkout of another repository. When the app answers that the repository must be trusted first, it shows one request at a time: tell the owner, and make that call again once they accepted it
-- **Assigning**: `child start` picks a free worker and returns two calls: set the model (in Claude Code, `mcp__ccd_session_mgmt__set_session_model`), then send the brief (`SendMessage`). Make them in that order. The last attempt of a unit whose worker still holds it gets a clear call first: when it is refused, record it with `child refused <unit> --call clear`, and make the other two. A refused model or message: `child refused <unit> --call model|message --reason '<error>' --permission-mode <mode>`, which starts a background child for the unit
+- **Opening**: `child workers --orchestrator-model <model>` lists the `calls` that open the missing workers. Make each call (in Claude Code, `mcp__ccd_session__start_session` with its `input`), then the `child started` command of its `then`, with the session ID and the worktree the app made. Do it on the launch turn, and again on each later turn the owner types, so lost workers come back. A call with a `cwd` opens a worker in the checkout of another repository. When the app answers that the repository must be trusted first, it shows one request at a time: tell the owner, and make that call again once they accepted it
+- **Assigning**: `child start` picks a free worker and returns its `calls`: set the model (in Claude Code, `mcp__ccd_session_mgmt__set_session_model`), only when the worker runs another one, then send the brief (`SendMessage`). Make them in that order, and never add a model change it did not return: the app can stop on it to ask the owner, which holds the whole run. The last attempt of a unit whose worker still holds it gets a clear call first: when it is refused, record it with `child refused <unit> --call clear`, and make the others. A refused model or message: `child refused <unit> --call model|message --reason '<error>' --permission-mode <mode>`, which starts a background child for the unit
 - **Releasing**: once a unit is recorded as finished, `child release <unit>` returns the clear call (in Claude Code, `mcp__ccd_session_mgmt__clear_session`). Then `child cleared <unit>`, or `child refused <unit> --call clear --reason '<error>'`: a worker open on screen, pinned, busy or serving Remote Control cannot be cleared, and stays out of the pool until the next try. A paused unit keeps its worker
 - **No free worker**: `child start` gives the unit a background child and logs why. Ask the owner for a message when the pool should grow: their typed turn opens the missing workers
 - **End of the run**: `child archive` returns the archive calls (in Claude Code, `mcp__ccd_session_mgmt__archive_session`) of the workers with nothing uncommitted
@@ -180,7 +183,7 @@ A `start` action marked `(wait start)` is a `check` unit, a `release` unit, or a
    - **An epic index**: `intake --epic <index> --record`. Its `warnings` go into the start message
    - **Anything else**: write the graph as intake.md says (one `ship` unit for a request that fits one pull request, one `plan` unit for a larger one, `adopt`, `check` and `await-pr` units for open pull requests and other repositories), then `intake --graph <run-dir>/graph.draft.json`, fix every error it lists, and run it again with `--record`
 
-   Then `lock take --session-id <id>`. Done when `intake` prints `recorded: true` and the lock is taken.
+   Then `lock take --session-id <id>`, and `merge-rule --permission-mode <mode>` with the mode of this session. On `missing` or `unknown`, warn in the start message, with its `paste` in full, its `settings` path and its `reason`. Never write that setting: only the owner may widen what auto mode allows. Done when `intake` prints `recorded: true`, the lock is taken and the merge rule is checked.
 
 5. **Pool**: `orchestrate.mjs pool`. Its `workers` is the pool size, and its `reason` and `apart` say why it is smaller than `max_parallel` allows. A request that must first become an epic has one `plan` unit, so the pool covers one unit: once the epic is read (see the Follow-On Run section of [intake.md](references/intake.md)), if `child workers` shows `missing` above 0, ask the owner for a message to open the rest. Done when the size and its reason are known.
 6. **Start message**: tell the owner, in a few short lines (see Templates):
@@ -190,7 +193,7 @@ A `start` action marked `(wait start)` is a `check` unit, a `release` unit, or a
    - That workers are cleared and reused from unit to unit, so a worker's history is short
    - How to steer: write to this session (an answer, a correction, pause, stop, a new task), and open a worker on the PC for details. Pushes come only for the kinds in `orchestrate.notify`
    - To leave no finished worker open on screen: an open worker cannot be cleared and reused
-   - The preflight warnings
+   - The preflight warnings. A missing merge rule comes with the setting to paste, in a code block, and what happens without it: each pull request waits for the owner
 
    Done when the message is sent.
 

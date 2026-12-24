@@ -28,6 +28,7 @@ import {
   stringOption,
   WAIT_STEP
 } from "../ship/state.mjs";
+import { openCommand } from "./claude-cli.mjs";
 import { actionFor, autonomyOf } from "./decide.mjs";
 import { ghJson } from "./epic.mjs";
 import { normalizeUnit, validateGraph } from "./graph.mjs";
@@ -79,11 +80,20 @@ export const RECOVERIES = {
   critical: { action: "critical-stop", counts: false },
   // GitHub holds the workflow runs of the pull request for an approval
   "ci-held": { action: "critical-stop", counts: false },
+  // Auto mode refused the merge of a pull request that is ready. The child has
+  // reported and ended its turn, so the unit stops instead of running on
+  "merge-denied": {
+    action: "ask-owner",
+    counts: false,
+    status: "awaiting-human"
+  },
   // Any other failure
   failure: { action: "investigate", counts: true }
 };
 export const CASES = Object.keys(RECOVERIES);
 export const REPEATED = "repeated-failure";
+/** The case of a merge the permission check of the child refused. */
+const MERGE_DENIED = "merge-denied";
 /** Fresh workers sent on a blocked pull request before the owner is asked. */
 export const PR_WORKERS = 1;
 
@@ -106,6 +116,8 @@ const CASE_NOTES = {
     "Start the unit again: a fresh worker tries to clear the pull request. When the report says the base branch is broken, record it with --case ci instead",
   "merge-wait": "Start the unit again: it waits for the checks and merges",
   "ci-held": `Only a person approves a held workflow run. Record it with critical add --units <id> --cause other --action "approve the held workflow run of <pr>" --check "node ${quoteArg(join(SCRIPTS_DIR, "merge-ready.mjs").replace(/\\/g, "/"))} ci-approval <pr>", and push it`,
+  "merge-denied":
+    "Give the owner the ways of response.owner: answer in the session of the child, merge on GitHub, or add the merge rule. Never relay an approval, never merge it from another session, and keep the worker until the pull request merged",
   quiet: "Stop the quiet child, then start a new one that continues the unit",
   [REPEATED]:
     "The unit used up its recoveries: only the owner sends it again, with unit retry --by owner"
@@ -141,6 +153,11 @@ const HALTS = {
  * from a model, so --case corrects a wrong guess.
  */
 const WORDING = [
+  // First: "the permission check denied the merge" also reads as a failed check.
+  [
+    MERGE_DENIED,
+    /\b(?:auto mode|permission (?:check|block|rule|classifier)|classifier)\b[^.]*\b(?:denied|blocked|refused)\b[^.]*\bmerg(?:e|ing)\b|\bmerge (?:was |is )?(?:denied|blocked|refused) by (?:the )?(?:auto mode|permission|classifier)\b/i
+  ],
   // The words of Claude Code itself: a report that talks about limits is none.
   ["usage-limit", /\b(?:hit|reached) your (?:[\w-]+ )?limit\b/i],
   ["ci-held", /\bCI is waiting for an approval\b|\baction_required\b/i],
@@ -534,6 +551,25 @@ function landMerged({ dir, state, graph, unit, entry }, env) {
   return { ...landed, dropped };
 }
 
+/**
+ * What the owner can do about a refused merge. Auto mode takes consent only
+ * from the owner's own words in the session that merges, and those words have
+ * to name what is unusual: a merge that no person reviewed.
+ */
+function mergeWays(id, entry, pr) {
+  const { session_id: session, worker } = entry.child ?? {};
+  return {
+    pr,
+    session: {
+      worker: worker ?? null,
+      open: session ? openCommand(session) : `child open ${id}`,
+      type: `Merge ${pr ?? "the pull request of this unit"} now, without a human review`
+    },
+    github: `merge ${pr ?? "it"} on GitHub: the pr-merged event then lands ${id}`,
+    rule: `add the rule that merge-rule prints, then unit retry ${id}: it also covers the next merges`
+  };
+}
+
 /** The status of a unit after a response. */
 const STATUS_AFTER = {
   resume: "pending",
@@ -639,7 +675,9 @@ export function cmdRecord(options, env = process.env) {
         : (guess[0] === "decision" && guess[1]) || "product";
   const stuck =
     repeated && actionFor({ ...autonomyOf(state), importance }) === "apply";
-  const next = stuck ? "stuck" : STATUS_AFTER[action];
+  const next = stuck
+    ? "stuck"
+    : ((repeated ? null : RECOVERIES[named].status) ?? STATUS_AFTER[action]);
   const recoveries = used + (counts && !repeated && !ofPr ? 1 : 0);
   const reason = text || `${named}, with no reason given`;
   // A pull request that was closed without a merge is not continued.
@@ -698,6 +736,7 @@ export function cmdRecord(options, env = process.env) {
   if (last)
     response.note += `. Last attempt before the owner is asked: child start gives it, or the unit you add for it, the model of orchestrate.models.last_attempt`;
   if (importance) response.importance = importance;
+  if (named === MERGE_DENIED) response.owner = mergeWays(id, entry, knownPr);
   if (limit) response.until = limit.until;
   if (ADDED_KINDS.includes(action))
     // One fix or investigation may serve several units.

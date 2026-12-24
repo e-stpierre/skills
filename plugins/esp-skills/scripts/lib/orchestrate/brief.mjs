@@ -104,6 +104,8 @@ function stoppedAction(id, entry, awaited) {
     return `queue add --unit ${id} --blocks ${id} and decide, then ${retry}`;
   if (action === "critical-stop")
     return `critical add --units ${id} --action <what the owner must do> [--check <command>], push it, then critical clear once fixed`;
+  if (entry.recovery?.case === "merge-denied")
+    return `the owner merges ${entry.pr ?? "its pull request"}, in the session of child open ${id} or on GitHub (record --unit ${id} lands it), or adds the merge-rule, then ${retry}`;
   if (action === "ask-owner" || entry.status === "awaiting-human")
     return `ask the owner, then ${retry}`;
   return `look at ${id} (${entry.status}), then unit add or unit retry`;

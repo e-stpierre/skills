@@ -72,7 +72,7 @@ export const SESSION_TOOLS = {
 /** The calls a session may report as refused. */
 export const REFUSABLE_CALLS = ["model", "message", "clear"];
 /** Recorded cases after which a unit keeps its worker: it resumes there. */
-const HOLD_CASES = ["paused", "usage-limit", "pr-blocked"];
+const HOLD_CASES = ["paused", "usage-limit", "pr-blocked", "merge-denied"];
 /** Model families from the smallest to the largest. */
 const MODEL_FAMILIES = ["haiku", "sonnet", "opus"];
 const DEFAULT_ORCHESTRATOR_MODEL = "opus";
@@ -126,6 +126,21 @@ export function workerModel(model, orchestrator) {
     return { model, narrowed: false };
   if (model === orchestrator) return { model, narrowed: false };
   return { model: orchestrator, narrowed: true };
+}
+
+/**
+ * Whether a worker already runs the model asked for: the same name, or the
+ * bare family (`opus`) of the model it has. A full ID asked of a worker known
+ * only by its family is not settled, so it is set.
+ */
+export function hasModel(current, asked) {
+  const have = String(current ?? "").toLowerCase();
+  const want = String(asked ?? "").toLowerCase();
+  if (!have || !want) return false;
+  return (
+    have === want ||
+    (MODEL_FAMILIES.includes(want) && modelRank(have) === modelRank(want))
+  );
 }
 
 const orchestratorModel = (options, config) =>
@@ -278,7 +293,7 @@ export function listWorkers(options) {
         `Only on a turn the owner typed. The app opens it in a worktree of its own (use_worktree)${folder ? `. The owner must have trusted ${slash(folder)} in Desktop: when the app asks for it, tell them, and make this call again once they did` : ""}`
       ),
       worker: id,
-      then: `child started ${id} --session-id <session ID> --worktree <its worktree>`
+      then: `child started ${id} --session-id <session ID> --worktree <its worktree> --model ${model}`
     });
   }
   return {
@@ -303,10 +318,12 @@ export function recordWorker(options, env = process.env) {
       "child started needs --session-id <id> and --worktree <path>",
       2
     );
-  const state = readState(dir);
-  const config = configOf(state.config_snapshot);
+  // The model it was opened with. Unknown without the option, never guessed:
+  // the first unit then sets it, and a guess could leave the wrong one.
   const model =
-    stringOption(options.model) ?? orchestratorModel(options, config);
+    stringOption(options.model) ??
+    stringOption(options["orchestrator-model"]) ??
+    null;
   const at = now(env).toISOString();
   const worker = {
     id,
@@ -381,8 +398,8 @@ function prelude({ worker, held, branch, base, repo, dir }) {
 
 /**
  * Assign a unit to a worker: the one that holds it (a paused unit resumes
- * there), else a free one. Returns the calls (set the model, then send the
- * brief) and records the assignment, or `{ fallback: <reason> }` when no
+ * there), else a free one. Returns the calls (set the model when the worker
+ * runs another one, then send the brief) and records the assignment, or `{ fallback: <reason> }` when no
  * worker can take it.
  */
 export function assignWorker(options, env = process.env) {
@@ -444,7 +461,11 @@ export function assignWorker(options, env = process.env) {
   const config = configOf(state.config_snapshot);
   const top = orchestratorModel(options, config);
   const asked = modelOf(unit, config, options, entry);
-  const { model, narrowed } = workerModel(asked.model, top);
+  const { model: wanted, narrowed } = workerModel(asked.model, top);
+  // A model change can make Desktop ask the owner, which holds the turn: no
+  // call when the worker has the model already.
+  const keepsModel = hasModel(worker.model, wanted);
+  const model = keepsModel ? worker.model : wanted;
   const base = stringOption(options.base) ?? defaultBranchOf(repo) ?? "main";
   const branch = branchOf(unit, dir);
   const held = Boolean(holder);
@@ -480,15 +501,21 @@ export function assignWorker(options, env = process.env) {
           )
         ]
       : []),
-    call(
-      "model",
-      { session_id: worker.session_id, model },
-      "The model of the unit, before the brief"
-    ),
+    ...(keepsModel
+      ? []
+      : [
+          call(
+            "model",
+            { session_id: worker.session_id, model },
+            "The model of the unit, before the brief. An answer that lists the model IDs is not a refusal: call again with the ID of the same family"
+          )
+        ]),
     call(
       "message",
       { to: worker.session_id, message: brief.prompt },
-      "Then the brief, once the model is set"
+      keepsModel
+        ? `The brief. ${worker.id} already runs ${model}: change no model`
+        : "Then the brief, once the model is set"
     )
   ];
   const child = {
@@ -565,6 +592,12 @@ function heldBy(state, id, entry) {
 /** Whether a unit is recorded as finished, so its worker may be cleared. */
 function finished(entry) {
   if (entry.status === "running") return false;
+  // The owner may still answer the refused merge in the worker's session.
+  if (
+    entry.status === "awaiting-human" &&
+    entry.recovery?.case === "merge-denied"
+  )
+    return false;
   if (entry.status === "pending" && HOLD_CASES.includes(entry.recovery?.case))
     return false;
   return true;

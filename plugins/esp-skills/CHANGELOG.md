@@ -7,6 +7,9 @@
 - `esp-epic` looks for parallel work at two levels, the milestones of the epic and the tasks of each milestone, without forcing it, and shows both as generated Mermaid graphs: `### Milestone Map` in the index and `### Task Map` in each plan (new `orchestrate.mjs map` and `plan.mjs map`)
 - A moved base is merged into the branch, before the pull request opens and while it is open. Only a pull request that lands by rebase is still rebased and force-pushed
 - `housekeep.mjs` handles a dirty checkout (it keeps the changes and still removes the merged worktree and branch), a base checked out in another worktree, and a checkout on other work (`--keep-other`, used by `esp-orchestrate`)
+- `esp-orchestrate` checks at the start that auto mode lets its children merge, and warns with the exact setting to paste when no rule covers a repository (new `orchestrate.mjs merge-rule`). The README has the setup of a computer, with the CI to require on GitHub
+- A merge that auto mode refused is its own case (`merge-denied`): the owner answers in the session of the worker, merges on GitHub or adds the rule. An approval is never relayed, and the worker is kept until the pull request merged
+- `child start` changes the model of a worker only when it runs another one, since the app can stop to ask the owner. `child started` takes the `--model` the worker was opened with
 
 ## 0.19.0
 

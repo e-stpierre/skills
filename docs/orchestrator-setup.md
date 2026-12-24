@@ -21,6 +21,7 @@ Checked on 2026-12-20 against the Claude Code documentation (Desktop, Remote Con
 | Push for a question or prompt  | `/config` row "Push when actions required" (key `inputNeededNotifEnabled`)                                                                 | On                                          | 2026-12-20    |
 | Phone app                      | The Claude app (iOS or Android), signed in to the same account and organization as Claude Code, with notifications allowed by the phone OS | Installed and signed in                     | 2026-12-20    |
 | Permission mode of the session | The mode selector in the row under the prompt box, or "Permission mode" in the prompt box "+" menu; key `permissions.defaultMode`          | `auto`, or a narrower mode                  | 2026-12-20    |
+| Merge rule                     | `autoMode.allow` in `~/.claude/settings.json`, once per repository (see [Merge Rule](#merge-rule))                                         | The rule that `merge-rule` prints           | 2026-12-23    |
 | Trusted folder                 | Run `claude` once in the repository and accept the trust prompt (the orchestrator checks it at start; the page does not document the menu) | Accepted                                    | not confirmed |
 | Auto-compact window            | `autoCompactWindow` in `~/.claude/settings.json`                                                                                           | `400000`                                    | 2026-12-20    |
 
@@ -46,6 +47,14 @@ On iOS, Focus modes can hold or hide a push. On Android, battery optimization ca
 A child never gets wider permissions than the orchestrator: it starts in the permission mode of the orchestrator session, or in a narrower one. Pick the mode of the orchestrator before the first message, since a mode you pick in a local session is remembered per folder and outranks the `defaultMode` of the project. Auto mode is the one the test used, and children inherited it.
 
 If "Auto" is grayed out or missing in the selector, the Desktop documentation has an "Auto mode availability" section that says why. A child that waits on a permission prompt is answered by you in that child session, never started again with more permissions.
+
+### Merge Rule
+
+In auto mode, a child cannot merge a pull request that no person approved: each one waits for you, until your own settings allow it. The steps, with the CI to require on GitHub, are in [Set Up Once per Computer](../plugins/esp-skills/README.md#set-up-once-per-computer) of the plugin README.
+
+The orchestrator warns at the start of a run when a repository has no such rule. It reads the rules that name the repository (`owner/name`) and a merge, so a rule written in other words shows a warning and still works.
+
+Checked on 2026-12-23 (Configure auto mode and Permission modes pages): `autoMode` is read from the user settings, the managed settings and `--settings`, never from the settings of a project. The pages name no way for a plugin to supply it. They say that open sessions reload changed permissions, and say nothing about `autoMode`.
 
 ## Auto-Compact at 400k
 
@@ -175,6 +184,7 @@ All checked on 2026-12-20. The first four are in the Claude Code documentation a
 - Remote Control: starting a session from the phone, and mobile push notifications
 - Settings reference: `autoCompactWindow`, `remoteControlAtStartup`, `agentPushNotifEnabled`, `inputNeededNotifEnabled` and `permissions.defaultMode`
 - Permission modes: the modes and the Auto mode availability
+- Configure auto mode (checked on 2026-12-23): `autoMode.allow`, `"$defaults"` and the files it is read from
 - Windows sleep (support.microsoft.com, "Power settings in Windows 11"): the screen and sleep timeouts, plugged in and on battery
 - Windows lid (support.microsoft.com, "Shut down, sleep, or hibernate your PC"): "Choose what closing the lid does" and "When I close the lid"
 - macOS sleep (support.apple.com, Mac User Guide, "Set sleep and wake settings"): the options that prevent automatic sleeping on a laptop and on a desktop Mac. The closed lid with power and an external display, and `caffeinate`, are not confirmed by a page

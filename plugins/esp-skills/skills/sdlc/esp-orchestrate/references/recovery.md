@@ -102,6 +102,18 @@ A pull request the owner merged by hand lands with `record --unit <unit>` whatev
 - **Next child**: none; the same child continues
 - **Stop trying**: never on a default: the prompt waits for the owner, and the outcome lists it while it does
 
+### `merge-denied`: Auto Mode Refused the Merge
+
+- **Facts**: the report says that auto mode, or the permission check, denied the merge. The pull request is ready, and nothing failed. Auto mode takes consent only from the owner's own words in the session that merges, or from a rule in the owner's settings
+- **First response**: tell the owner, with a push when `question` is in `orchestrate.notify`, and give the three ways of `response.owner`, the first two for now and the third for good:
+  1. **In the session of the child**: open it with `session.open`, and type `session.type` there. The words name the pull request and the missing review, which auto mode asks for
+  2. **On GitHub**: merge the pull request
+  3. **The merge rule**: run `merge-rule` and give its `paste`. Once the owner added it, `unit retry <unit>`: the child resumes and merges. When it is refused again, its session may have read the settings before the change: use one of the first two ways
+- **What never works**: an approval the owner gives in this session. When they answer here, say so and give the ways again. Do not note it, message it to the child, raise a queue item for it or retry the unit on it. Never merge it from this session either
+- **After the merge**: the `pr-merged` event comes by itself. `record --unit <unit>` lands the unit, then release its worker. Does not count
+- **Next child**: nothing new
+- **Stop trying**: never on a default. The outcome lists the pull request while it waits
+
 ### `usage-limit`: The Account Reached Its Usage Limit
 
 - **Facts**: the reset time in the event. Only a message Claude Code itself wrote counts: a child that talks about usage limits is not limited
@@ -161,9 +173,10 @@ The stops that end an unattended loop, and the one response each gets here:
 | Failing checks, open threads or requested changes               | `pr-blocked`   | `resume` once with a fresh worker, then the owner                                                   |
 | A failing test that came from the base branch                   | `ci`           | `investigate`, then one `fix` pull request on the base that blocks every affected unit, then resume |
 | An acceptance criterion that cannot be met, or a design choice  | `decision`     | Queue item and `decide`: at `ask-important`, ask the owner and continue on the default              |
+| Auto mode refused the merge of a ready pull request             | `merge-denied` | The owner answers in the session of the child, merges on GitHub, or adds the merge rule             |
 | GitHub billing, or a missing production secret                  | `critical`     | `critical add` with a check, push; the units resume on `critical-cleared`                           |
 
-Only the last two need the owner, and only the last one stops work while it waits.
+Only the last three need the owner. A refused merge and a critical stop hold their unit while they wait.
 
 ## Difficulty and Models
 

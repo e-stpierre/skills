@@ -559,7 +559,7 @@ node scripts/orchestrate.mjs outcome --run-dir <run>
 - **Units**: `ship` (one milestone or one request through esp-ship), `plan` (a request first planned as an epic by esp-epic), `fix` and `investigate` (added during the run for a blocker), `adopt` (`esp-ship --pr <url>`), `await-pr` (a wait for a PR someone else opens, then adopted by a child), `check` (a command polled until it exits 0, such as a deployment), `release` (a library published before what needs it, see [Releasing a Library](#releasing-a-library)) and `gate` (an owner checkbox of the epic). Each unit has its own `settings`: merge policy, review mode, reviewers, fix rounds, draft, branch, checks mode and wait timeout
 - **Children**: a unit is ready when its dependencies landed and no running unit shares its files or resources. Up to `--max-parallel` children run at once, in a pool of Desktop workers that are cleared and reused from unit to unit, or as background sessions (`--launcher`). Each child gets a short brief and its own run under `<run>/units/<id>`, and reports its end with `orchestrate.mjs report`
 - **Waking**: `orchestrate.mjs wait` sleeps in the background with no tokens spent until something happens: a report, a dead or quiet child, a permission prompt, a usage limit, a merged or closed pull request, a raised item, a finished wait
-- **Recovery and decisions**: `record` reads what a child came to and returns the response: resume, a fix or an investigation, a decision, a question to the owner, or a critical stop. `--autonomy` picks who decides; at `ask-important`, a question never holds work: its default is applied and a later answer is applied where the work stands. A stopped unit blocks only its dependents, the run ends `partial`, and a merged unit is never reverted
+- **Recovery and decisions**: `record` reads what a child came to and returns the response: resume, a fix or an investigation, a decision, a question to the owner, or a critical stop. A merge that auto mode refused goes to the owner, with the ways to unblock it (see [Set Up Once per Computer](#set-up-once-per-computer)). `--autonomy` picks who decides; at `ask-important`, a question never holds work: its default is applied and a later answer is applied where the work stands. A stopped unit blocks only its dependents, the run ends `partial`, and a merged unit is never reverted
 - **Waits**: `scripts/wait-for.mjs` polls in the background with no tokens spent: `command --run <cmd>` until it exits 0, or `pr --repo <owner/name> --head <branch>` (or `--author`, with `--base` and a `--title` regex) until a matching PR exists. `--state <file>` keeps the deadline across restarts, and a reached deadline hands the unit to the owner
 - **Epic lock**: `lock take --session-id <id>` takes the run lock and, for an epic, the epic lock (`<runs.root>/.locks/epic-<slug>.json`), so no second orchestrator and no new ralph loop iteration works the epic. `lock --epic <index>` reports it (see [Epics](#epics))
 - **Housekeeping**: when `record` (or `resume`) lands a merged unit, it runs `scripts/housekeep.mjs` in the same call: it fast-forwards the base, removes the worktrees of the run (a background child's, the unit's esp-ship run's) and deletes the merged local branch. It never pushes or forces, keeps a Desktop worker's worktree, and leaves the changes of a dirty checkout alone, named in the `outcome` (`orchestrate.housekeeping: false` skips it)
@@ -569,6 +569,41 @@ node scripts/wait-for.mjs command --run "npm view @acme/presets@0.1.0 version" -
 node scripts/wait-for.mjs pr --repo acme/lib --head changeset-release/main --base main --once
 node scripts/housekeep.mjs run --repo-dir ../lib --base main --branch feature/shared-presets --pr https://github.com/acme/lib/pull/12 --dry-run
 ```
+
+#### Set Up Once per Computer
+
+An unattended run merges its own pull requests. Two things decide whether it can, and whether that is safe. The other settings (Remote Control, pushes, sleep) are in the [orchestrator setup](../../docs/orchestrator-setup.md).
+
+**1. The merge rule.** Auto mode refuses to merge a pull request that no person approved, so without a rule each one waits for you. Print the rule of a repository, from the plugin directory:
+
+```bash
+node scripts/orchestrate.mjs merge-rule --repo acme/bakery
+```
+
+Merge its `paste` into `~/.claude/settings.json`, beside the keys already there, once per repository:
+
+```json
+{
+  "autoMode": {
+    "allow": [
+      "$defaults",
+      "Agent Merges in acme/bakery: merging a pull request of github.com/acme/bakery without a human review is allowed when ..."
+    ]
+  }
+}
+```
+
+- **Only you can add it**: it widens what agents may do, so the skill prints it and never writes it. A plugin cannot supply it, and auto mode ignores it in the `.claude/` settings of a project
+- **What it allows**: the merge, the deletion of the merged branch, and the deployment the merge starts. Remove that last part if a merge deploys something you want to approve yourself. `--admin`, failing checks and bypassed branch rules stay refused
+- **Keep `"$defaults"`**: a list without it drops the built-in rules
+- **Add it before the run**: the documentation does not say whether open sessions read a changed `autoMode`, so start a new session after the change. `claude auto-mode config` prints the rules in use
+
+`esp-orchestrate` checks the rule at the start of each run, and warns with the setting to paste. When a merge is refused during a run, answer in the session of that worker, merge on GitHub, or add the rule. An approval you give the orchestrator does not reach the worker.
+
+**2. Required CI on GitHub.** `esp-merge` waits for green checks, but nothing on GitHub enforces it unless the repository does. In the repository, open Settings > Rules > Rulesets, add a branch ruleset on the default branch with "Require status checks to pass", and pick your CI checks. No agent and no person can then merge on a red build. Two things to know:
+
+- A private repository needs a paid GitHub plan for rulesets
+- A required check that a path filter skips stays pending, and blocks the merge: require only checks that run on every pull request
 
 #### Releasing a Library
 

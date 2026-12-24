@@ -105,7 +105,7 @@ The exit of the wait starts the next turn. Every turn is the same five moves: `b
 
 ## Recovery
 
-`record --unit <id>` reads what a child came to, from its report, its esp-ship run, its session and GitHub, and returns one response: `none` (landed), `resume`, `fix`, `investigate`, `decide`, `ask-owner`, `wait` or `critical-stop`. The cases are `paused`, `time-budget`, `conflict`, `verification`, `ci`, `pr-blocked`, `merge-wait`, `decision`, `died`, `quiet`, `permission`, `usage-limit`, `critical`, `failure` and `repeated-failure` (the last attempt that follows `max_recoveries` recoveries of one unit failed too). A unit lands only through `record`, which checks the merge on GitHub.
+`record --unit <id>` reads what a child came to, from its report, its esp-ship run, its session and GitHub, and returns one response: `none` (landed), `resume`, `fix`, `investigate`, `decide`, `ask-owner`, `wait` or `critical-stop`. The cases are `paused`, `time-budget`, `conflict`, `verification`, `ci`, `pr-blocked`, `merge-wait`, `decision`, `died`, `quiet`, `permission`, `merge-denied`, `usage-limit`, `critical`, `failure` and `repeated-failure` (the last attempt that follows `max_recoveries` recoveries of one unit failed too). A unit lands only through `record`, which checks the merge on GitHub.
 
 A stopped unit blocks only its dependents: independent units still finish, and `unit retry` or a `fix` unit added with `--blocks` sends it again once its cause is gone. A merged unit is never reverted.
 
@@ -169,7 +169,7 @@ Statuses: `merged` (every unit landed), `partial` (some units landed, others sto
 - ⚠️ **Required checks on bot pull requests**: when the base branch requires checks, a pull request opened with `GITHUB_TOKEN` never starts them and cannot merge. A unit whose pull request cannot merge is a critical stop, with the blocking condition from `esp-merge` in the report
 - ⚠️ **Desktop opens sessions only on a typed turn**: the pool is opened on the launch turn and refilled on each turn the owner types; in between, a unit with no free worker gets a background child
 - **Trust**: a child cannot start in a folder whose trust prompt was never accepted, so preflight checks it
-- **Permission prompts**: a child blocked on a prompt waits for the owner in that session; it is never relaunched with wider permissions
+- **Permission prompts**: a child blocked on a prompt waits for the owner in that session; it is never relaunched with wider permissions. A merge that auto mode refused is the same: only the words of the owner in that session, a merge on GitHub or a rule in their own settings unblock it, never an approval passed on by the orchestrator
 
 ## Configuration
 
