@@ -137,7 +137,7 @@ Plan-lint warns on two milestones with no dependency path between them that shar
 
 ## Milestone Size
 
-One builder implements a milestone in one context, and the cost and the mistakes grow with that context. Size a milestone by what its builder must read, write and try, not by its number of tasks: aim for a builder under 150k tokens of context, and never plan one above 300k.
+One builder implements a milestone in one context. Size a milestone by what its builder must read, write and try, not by its number of tasks: aim for a builder that ends between 250k and 300k tokens of context. One automatic compaction is acceptable. Split a milestone expected to compact more than once: a very large task that compacts again and again is the one thing to prevent. Smaller is fine when the work is small: never merge milestones only to reach the target, and never cut one that fits it.
 
 - **Layers**: split a change that crosses the domain rules, the protocol, the server and the client. The rules and their content come first, with their tests, and the wiring second. For a discount code: the pricing rule and the codes in one milestone, the endpoint and the checkout form in the next
 - **Searches**: work whose result is found by trying (a layout, a look, a threshold, a performance target) is its own milestone, for one item or one set of items. Each try stays in the builder's context, so a search inside another milestone is what makes it grow

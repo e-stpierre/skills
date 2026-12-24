@@ -143,10 +143,7 @@ describe("schema and defaults", () => {
       limit_tokens: 300000,
       cost: { trivial: 50000, low: 90000, medium: 170000, high: 250000 }
     });
-    assert.deepEqual(ship.session, {
-      limit_tokens: 350000,
-      step_tokens: 25000
-    });
+    assert.equal(ship.session, undefined);
     assert.equal(ship.phases, undefined);
     assert.deepEqual(fixReview.wait.default_reviewers, ["claude"]);
     assert.equal(fixReview.wait.reviewers.claude.login, "claude[bot]");

@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { flagsOf } from "../retro.mjs";
 import { projectSlug, transcriptUsage } from "../lib/transcript.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -174,6 +175,54 @@ describe("transcript usage", () => {
     assert.equal(u.peak_context, 120025);
     assert.equal(u.tool_errors.length, 1);
     assert.equal(u.ended_with_answer, true);
+  });
+});
+
+describe("compactions", () => {
+  const compacted = (at) => ({
+    type: "system",
+    subtype: "compact_boundary",
+    timestamp: at
+  });
+  const records = [
+    user("2026-11-01T10:00:00Z", "Build M1"),
+    assistant("2026-11-01T10:01:00Z", "k1", usage(10000, 0, 0)),
+    assistant("2026-11-01T10:02:00Z", "k2", usage(350000, 0, 0)),
+    compacted("2026-11-01T10:03:00Z"),
+    {
+      ...user("2026-11-01T10:03:01Z", "This session is being continued"),
+      isCompactSummary: true
+    },
+    assistant("2026-11-01T10:04:00Z", "k3", usage(50000, 0, 0)),
+    user(
+      "2026-11-01T10:05:00Z",
+      "<task-notification>\n<status>completed</status>"
+    ),
+    assistant("2026-11-01T10:06:00Z", "k4", usage(70000, 0, 0))
+  ];
+
+  test("the dropped context counts, and a summary or a notice is no new work", () => {
+    const path = join(tmp, "compacted.jsonl");
+    jsonl(path, records);
+    const u = transcriptUsage(path, { subagent: true });
+    assert.equal(u.compactions, 1);
+    assert.equal(u.dropped_tokens, 300000);
+    assert.deepEqual(u.continuations, []);
+  });
+
+  test("only a second compaction is flagged", () => {
+    const agent = (compactions) => ({
+      session_id: "s",
+      peak_context: 1,
+      minutes: 5,
+      compactions,
+      dropped_tokens: 9,
+      subagents: []
+    });
+    const kinds = (n) =>
+      flagsOf([agent(n)], [], 300000, 400000).map((f) => f.kind);
+    assert.deepEqual(kinds(1), []);
+    assert.deepEqual(kinds(2), ["compacted_again"]);
   });
 });
 

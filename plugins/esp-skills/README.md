@@ -95,6 +95,14 @@ codex plugin marketplace add e-stpierre/skills --ref v0.12.5
 
 <!-- esp-install:end -->
 
+### Recommended Settings
+
+**Set `autoCompactWindow` to `400000`** in `~/.claude/settings.json` (Claude Code). It is highly recommended: the skills size a milestone for a builder of 250k to 300k tokens, set no limit on the main session, and leave a longer context to automatic compaction. A smaller window compacts ordinary milestones.
+
+```json
+{ "autoCompactWindow": 400000 }
+```
+
 ### Harness Support
 
 How each skill group runs in each harness: `Full`, `Degraded` (runs with a limit, named in parentheses) or `Unsupported`.
@@ -311,8 +319,6 @@ Keys read by the current skills:
 | `ship.builder.limit_tokens`                  | `null`                                                     | `esp-ship`                                | Optional context limit of a builder: past it, a fresh one continues the milestone (`null`: automatic compaction; Claude Code)                            |
 | `ship.reuse.limit_tokens`                    | `300000`                                                   | `esp-ship`                                | Context budget of a builder continued with the next milestone                                                                                            |
 | `ship.reuse.cost`                            | `trivial: 50000, low: 90000, medium: 170000, high: 250000` | `esp-ship`                                | Context a milestone adds to a builder, per complexity; raised to the run's measured median when higher                                                   |
-| `ship.session.limit_tokens`                  | `350000`                                                   | `esp-ship`                                | Main session context budget: past it, the run pauses and a fresh session resumes it (Claude Code)                                                        |
-| `ship.session.step_tokens`                   | `25000`                                                    | `esp-ship`                                | Context the main session adds per milestone or phase, kept free below the limit                                                                          |
 | `pr.body_from_run`                           | `true`                                                     | `esp-ship`, `esp-pr`                      | Write the PR body from the run, not the diff                                                                                                             |
 | `pr.body_sections`                           | `summary, changes, decisions, follow-ups`                  | `esp-ship`, `esp-pr`                      | Sections of that body, in order                                                                                                                          |
 | `ralph.max_iterations`                       | `25`                                                       | `esp-ralph`                               | Iterations of one loop launch when `--max-iterations` is not given                                                                                       |
@@ -464,7 +470,6 @@ node scripts/ship.mjs milestone reuse M3 --agent-id <id> --run-dir ~/.esp-skills
 - **Scoped gates**: builders and verifiers run the milestone's validation commands plus `ship.gates.always`; the full gates run once after the build, with one fixer round before the task halts
 - **Builder reuse**: a builder whose milestone the next one depends on, or shares files with, continues with it while the same model and effort apply and its context plus the milestone's cost stays within `ship.reuse.limit_tokens`. The context is measured from the builder's Claude Code transcript, and the cost is `ship.reuse.cost.<complexity>`, raised to the median growth the run measured. Verifiers are always fresh
 - **Builder context limit** (off by default): with `ship.builder.limit_tokens`, in Claude Code, a builder that finishes a task past the limit commits what passes and replies `partial`, and a fresh builder amends that commit and finishes the milestone, without using a retry. Without it, the automatic compaction handles a long context
-- **Session budget**: in Claude Code, the main session measures its own context before each phase and milestone; past `ship.session.limit_tokens` the run stops as `paused`, and `--resume` continues it in a fresh session
 - **Telemetry**: each builder's context growth and tokens, and each verifier's, go to `state.json` (`milestones.<id>.usage`), and their peaks and totals to `run.json` `budgets_used`, for esp-retro
 - **Interruptions**: builders record one progress line per task (`milestone progress`), which the builder of a retry reads; `milestone start` deletes untracked `zz-*` probe files an interrupted builder left
 - **Carried failures**: a check a builder sees failing outside its scope (`failing-check` discovered item, or `milestone carry`) is re-run after every later milestone until it passes

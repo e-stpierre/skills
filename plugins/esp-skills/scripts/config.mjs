@@ -95,7 +95,11 @@ function readJson(path) {
 
 // Keys removed from the schema that older configs and frozen run snapshots
 // still hold: dropped on read so a run started before the removal resumes.
-const REMOVED_KEYS = ["orchestrate.unit_mode", "orchestrate.write_back"];
+const REMOVED_KEYS = [
+  "orchestrate.unit_mode",
+  "orchestrate.write_back",
+  "ship.session"
+];
 
 /** Remove the keys of REMOVED_KEYS from a config layer, in place; return it. */
 export function dropRemovedKeys(data) {

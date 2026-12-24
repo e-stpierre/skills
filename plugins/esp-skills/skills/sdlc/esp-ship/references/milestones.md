@@ -11,11 +11,10 @@ The `build` phase of the orchestrated track. `ship.mjs next` returns `phase: bui
 
 ## Loop
 
-Run `milestone next` (with `--session-id` in a main session, see Session Budget in SKILL.md) and act on `action`. It returns batches when `milestone init` resolved them on, or when the run was started with `--parallel` (recorded in `ship.json`):
+Run `milestone next` and act on `action`. It returns batches when `milestone init` resolved them on, or when the run was started with `--parallel` (recorded in `ship.json`):
 
 - **`done`**: every milestone is done. Go to Wrap Up
 - **`halt`** or **`blocked`**: follow Halting
-- **`pause`**: the session budget is reached before `paused_before`. Run `ship.mjs stop --status paused --reason <reason>` and leave the `build` phase `started`: a fresh session resumes the loop at that milestone
 - **`run`** or **`retry`** with a `batch` of two or more: follow Parallel Batches, then loop
 - **`run`** or **`retry`**: build `milestone` with the steps below, then loop
 

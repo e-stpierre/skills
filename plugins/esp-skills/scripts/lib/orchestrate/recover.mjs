@@ -56,7 +56,7 @@ import {
  * unit. What only waits, for a reset or for the owner, does not.
  */
 export const RECOVERIES = {
-  // The child reached its context budget
+  // The owner stopped the child, or an older esp-ship paused on its context
   paused: { action: "resume", counts: false },
   // Becomes an investigation when no task was finished since the last start
   "time-budget": { action: "resume", counts: true },

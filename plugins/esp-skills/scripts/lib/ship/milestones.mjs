@@ -23,7 +23,6 @@ import {
   builderRunUsage,
   cleanProbes,
   learnedCost,
-  recordSessionUsage,
   runBudgets,
   setAgentUsage,
   writeRunBudgets
@@ -440,28 +439,6 @@ export function cmdMilestoneNext(options, env = process.env) {
   // One that landed through a conflict is more than one commit.
   const expected = state.milestones[step.milestone]?.expected_commits;
   if (step.action === "retry" && expected) step.expected_commits = expected;
-  // The main session pauses before it starts another milestone when its own
-  // context would pass ship.session.limit_tokens (see budget.mjs).
-  const sessionId = stringOption(options["session-id"]);
-  if (sessionId && ["run", "retry"].includes(step.action)) {
-    const ship = shipJson(dir);
-    const session = recordSessionUsage(dir, {
-      config: configOf(state.config_snapshot),
-      sessionId,
-      projectDir: stringOption(options["project-dir"]) ?? ship?.project_dir,
-      milestones: state,
-      env
-    });
-    if (session.action === "pause")
-      return {
-        ...step,
-        action: "pause",
-        paused_before: step.milestone,
-        reason: session.reason,
-        session
-      };
-    step.session = session;
-  }
   return step;
 }
 
@@ -751,7 +728,7 @@ export function cmdFinish(id, options, env = process.env) {
     env
   );
   if (verifier)
-    writeRunBudgets(dir, runBudgets(readMilestoneState(dir), ship), env);
+    writeRunBudgets(dir, runBudgets(readMilestoneState(dir)), env);
   return entry;
 }
 
@@ -1222,13 +1199,20 @@ export function cmdAgent(id, options, env = process.env) {
       const run = builderRunUsage(usage, {
         continued,
         previousEnd: builder.runs.at(-1)?.end_context,
+        previousTotals: builder.runs.at(-1)?.totals,
         complexity: m.complexity ?? "medium"
       });
       builder.runs.push({
         milestone: id,
         attempt: m.attempts,
         complexity: m.complexity,
-        ...(run ? { end_context: run.end_context, growth: run.growth } : {})
+        ...(run
+          ? {
+              end_context: run.end_context,
+              growth: run.growth,
+              totals: run.totals
+            }
+          : {})
       });
       if (run) setAgentUsage(m, "builder", run);
       if (tokens !== null) {
@@ -1259,7 +1243,7 @@ export function cmdAgent(id, options, env = process.env) {
     env
   );
   if (usage)
-    writeRunBudgets(dir, runBudgets(readMilestoneState(dir), ship), env);
+    writeRunBudgets(dir, runBudgets(readMilestoneState(dir)), env);
   return result;
 }
 

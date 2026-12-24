@@ -161,6 +161,7 @@ function compact(u, withErrors) {
       ? { tool_errors: u.tool_errors, api_errors: u.api_errors }
       : {}),
     compactions: u.compactions,
+    dropped_tokens: u.dropped_tokens,
     continuations: u.continuations,
     last_event: u.last_event
   };
@@ -415,7 +416,6 @@ export function readRun(dir, { projectDir, env }) {
     ship: ship
       ? {
           track: ship.track ?? null,
-          session_usage: ship.session_usage ?? null,
           reuse: snapshot?.ship?.reuse ?? null,
           session: snapshot?.ship?.session ?? null
         }
@@ -474,6 +474,15 @@ export function flagsOf(sessions, runs, soft, hard) {
           s.session_id,
           agent,
           `peak ${a.peak_context}`
+        );
+      // One compaction is normal; an agent that needs two had too much to do.
+      if (a.compactions >= 2)
+        add(
+          "compacted_again",
+          "orange",
+          s.session_id,
+          agent,
+          `${a.compactions} compactions, ${a.dropped_tokens} tokens dropped`
         );
       if (a.api_error_count) {
         const sample = a.api_error_samples[0] ?? "";
@@ -736,7 +745,7 @@ export function toMarkdown(out) {
   lines.push("", "## Sessions", "");
   table(
     lines,
-    "Session Agent Model Min Turns Peak Output Cache_reads Bash Errors End".split(
+    "Session Agent Model Min Turns Peak Compactions Output Cache_reads Bash Errors End".split(
       " "
     ),
     out.sessions.flatMap((s) =>
@@ -747,6 +756,7 @@ export function toMarkdown(out) {
         a.minutes,
         a.turns,
         k(a.peak_context),
+        a.compactions,
         k(a.output_tokens),
         k(a.cache_read_tokens),
         `${Math.round(a.bash_share * 100)}%`,

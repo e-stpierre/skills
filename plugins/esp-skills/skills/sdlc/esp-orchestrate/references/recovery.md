@@ -32,9 +32,9 @@ Each entry names the facts to read, the first response, what the next child is t
 
 A pull request the owner merged by hand lands with `record --unit <unit>` whatever the status of its unit, and drops the fixes only that unit waited for.
 
-### `paused`: The Context Budget of the Child
+### `paused`: A Child Stopped at a Clean Boundary
 
-- **Facts**: the report status `paused`. Nothing failed: esp-ship stopped at a clean boundary
+- **Facts**: the report status `paused`. Nothing failed: the owner stopped the child, or it runs an esp-ship older than 0.21.0 that paused on its context
 - **First response**: none beyond `record`. The unit is `pending` with `resume: true`, and the brief offers it at step 3 of the loop; `child start` gives the child `esp-ship --resume`. The worker of the unit keeps it. Does not count
 - **Next child**: nothing new; its brief already says to resume the run
 - **Stop trying**: never on its own, since it does not count. When a child pauses for the third time in a row with no milestone finished since the first pause, record it with `--case failure` instead

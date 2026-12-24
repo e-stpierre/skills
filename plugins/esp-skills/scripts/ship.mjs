@@ -81,9 +81,7 @@ Commands:
                        lost without a stop (interrupted), and takes --model, --parallel, --reviewers
   show                 Print ship.json
   next                 What to run now: { action, track, phase, sub, skill, role, model, effort, cwd, ... };
-                       action finish means every phase ended: go to the outcome. --session-id <id>
-                       measures the main session's context (its Claude Code transcript) and returns
-                       action pause when it would pass ship.session.limit_tokens
+                       action finish means every phase ended: go to the outcome
   phase <name>         Record a phase: --status started|done|skipped|failed, and its facts
                        (--plan <file>, --branch, --base, --base-sha, --commit, --pr, --summary,
                        --gates <json>, --reason)
@@ -137,11 +135,9 @@ Commands:
   milestone <cmd>      Milestone state (state.json) of the orchestrated track:
     init               Create state.json from the latest plan (or --plan), or sync it with an
                        amended plan; uses the run's frozen config
-    next               What to run now: { action: run|retry|halt|done|blocked|pause, milestone, batch,
+    next               What to run now: { action: run|retry|halt|done|blocked, milestone, batch,
                        carried_failures } (--parallel for a batch; defaults to the one recorded
-                       by init); a retry returns the progress lines of earlier attempts;
-                       --session-id <id> returns pause before a milestone when the main session's
-                       context would pass ship.session.limit_tokens
+                       by init); a retry returns the progress lines of earlier attempts
     start <id>         Begin an attempt of a milestone (a killed one starts again without using an
                        attempt, at most 3 times: interrupted); removes untracked zz-* probe files from the
                        workspace first ({ removed_probes, untracked })
@@ -274,7 +270,6 @@ const KNOWN_OPTIONS = new Set([
   "reviewers",
   "run-dir",
   "scope",
-  "session-id",
   "status",
   "summary",
   "text",

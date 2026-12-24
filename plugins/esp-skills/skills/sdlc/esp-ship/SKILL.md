@@ -112,17 +112,9 @@ If a command exits with code 1 (invalid config), report its error and stop. If i
 - **`review-gate`**: run `ship.mjs review-gate`, then `next` again (see review.md)
 - **`complete`**: the internal review loop ended. Record `phase review --status done`
 - **`halt`**: run `ship.mjs halt` with its `key` and `reason`
-- **`pause`**: the session budget is reached (see Session Budget). Run `ship.mjs stop --status paused --reason <reason>`, then go to the outcome
 - **`stop`**: run `ship.mjs stop` with its `status` and `reason`
 - **`cleanup`**: the pull request merged, or may have since the run ended (a resume). Run `ship.mjs cleanup` from `cwd`, then `next` again (see Cleanup in pr-tail.md)
 - **`finish`**: every phase ended: go to the outcome
-
-### Session Budget
-
-This session holds every phase reply and milestone loop step, so its own context grows with the run. Before each phase and each milestone, `next` and `milestone next` measure it when they get `--session-id <id>`, and return `pause` when its context plus `ship.session.step_tokens` (`25000`) would pass `ship.session.limit_tokens` (`350000`). The run then stops as `paused`, and a fresh session continues it with `--resume`: the state, the decisions, the notes and the committed milestones carry over.
-
-- In Claude Code, pass `--session-id ${CLAUDE_SESSION_ID}` to `next` and `milestone next` when this skill runs in a main session.
-- Pass no session ID in a subagent, with `--parent-run` (the parent run owns the session), or in a harness that writes no session transcript: nothing is measured and nothing pauses.
 
 ### Phase Map
 
@@ -188,7 +180,7 @@ A message the user sends while the task runs is read at the next phase or milest
 4. **Resolve the run**: with `--run-dir`, use it (`runs.mjs create --run-dir <path>` is a no-op on an existing run). Otherwise `runs.mjs create <slug> --title <task title> --workflow esp-ship --repo <owner/name or repo path> --project-dir <repo-root>`, adding `--parent <parent-run>` with `--parent-run`, so the parent lists the run from the start. Resolve the base: with `--pr`, its base branch (`gh pr view <url> --json baseRefName`), else `pr.base`, else the default branch of `<repo-root>`. Done when the run directory exists and the base is named.
 5. **Triage** (new runs only, never with `--pr`: the adopted pull request pins the inline track): run `ship.mjs triage` on the request (or, without `[context]`, on the plan of the run) and pick the track and the plan source (see [triage.md](references/triage.md)). Done when `ship.mjs triage --record` has logged the choices. With `nothing_to_do`, skip to step 9 with the triage facts (`result` of `--record`, also in `<run-dir>/triage.json`).
 6. **Initialize**: `ship.mjs init --request <request text> --track <track> --base <base> --project-dir <repo-root>`, with `--plan-source <source>` from triage, `--plan-mode` and `--review-mode` when given, and the long form of each other flag that was given (`--no-pr`, `--no-merge`, `--draft`, `--worktree`, `--parallel`, `--model`, `--max-rounds`, `--interactive`, `--reviewers`, `--merge-policy`, `--checks`, `--parent-run`). Without `[context]`, leave `--request` out: `init` takes the plan title. With `--pr`, run `ship.mjs init --pr <url> --base <base> --project-dir <repo-root>` with the other flags and no `--track` or `--plan-source`: the request defaults to `Adopt <url>`. For a resume, run `ship.mjs init --resume` without `--request`, adding `--model`, `--parallel` and `--reviewers` when given. When the printed `phases` have no `branch`, the current branch must not be the default branch: stop with `status: failed` otherwise. Done when `init` prints the state.
-7. **Loop**: run `ship.mjs next` (with `--session-id`, see Session Budget) and act on `action` (see Task State and Phase Map). Before each phase, handle user messages and the interactive checkpoints. Done when `next` returns `finish`.
+7. **Loop**: run `ship.mjs next` and act on `action` (see Task State and Phase Map). Before each phase, handle user messages and the interactive checkpoints. Done when `next` returns `finish`.
 8. **Outcome**: `ship.mjs outcome`. Pass `--summary` when the default one does not say enough. Done when it prints the outcome JSON.
 9. **Summary and run status**: write `<run-dir>/summary.md` per the summary template (`workflow: esp-ship`, the track in the outcome, `status` is the outcome status), from the outcome and `decisions.jsonl`, naming the workspace (`outputs.workspace`) and each skipped phase with its reason (`outputs.skipped_phases`, `outputs.review_gate`), until `runs.mjs check` passes on it. Set `runs.mjs update --status` to the outcome status (`merged`, `done`, `awaiting-human`, `paused`, `halted`, `failed`).
 10. **Report** (see Output Guidance), ending with the reply.

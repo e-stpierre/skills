@@ -13,7 +13,6 @@ import {
   linkParent,
   now
 } from "../../runs.mjs";
-import { recordSessionUsage } from "./budget.mjs";
 import { finalGatesAutofix, finalGatesState, gatesFor } from "./gates.mjs";
 import { grantRetry, readMilestoneState } from "./milestones.mjs";
 import {
@@ -872,29 +871,7 @@ export function dispatch(dir, state, at, config) {
 export function cmdNext(options, env = process.env) {
   const dir = runDirOf(options);
   const state = readState(dir);
-  const out = dispatch(dir, state, now(env), configOf(state.config_snapshot));
-  // The main session pauses at a phase boundary when its own context would
-  // pass ship.session.limit_tokens: a fresh session resumes the run.
-  const sessionId = stringOption(options["session-id"]);
-  if (!sessionId || out.action !== "run") return out;
-  const session = recordSessionUsage(dir, {
-    config: configOf(state.config_snapshot),
-    sessionId,
-    projectDir: stringOption(options["project-dir"]) ?? state.project_dir,
-    milestones: existsSync(join(dir, "state.json"))
-      ? readMilestoneState(dir)
-      : null,
-    env
-  });
-  if (session.action === "pause")
-    return {
-      ...out,
-      action: "pause",
-      paused_before: out.phase,
-      reason: session.reason,
-      session
-    };
-  return { ...out, session };
+  return dispatch(dir, state, now(env), configOf(state.config_snapshot));
 }
 
 // ---------------------------------------------------------------------------

@@ -3333,10 +3333,6 @@ describe("budgets, progress, carried failures and probes", () => {
     mkdirSync(sub, { recursive: true });
     writeFileSync(join(sub, `agent-${id}.jsonl`), lines.join("\n"));
   };
-  const sessionTranscript = (id, lines) => {
-    mkdirSync(projects(), { recursive: true });
-    writeFileSync(join(projects(), `${id}.jsonl`), lines.join("\n"));
-  };
   /** The builder of the current attempt recorded its reply. */
   const built = (id, facts = {}) =>
     writeStep(`build-${id}`, { status: "done", commit: SHA2, ...facts });
@@ -3562,25 +3558,38 @@ describe("budgets, progress, carried failures and probes", () => {
     assert.equal(existsSync(join(repo, "zz-debug.json")), true);
   });
 
-  test("the session budget pauses before a milestone and a phase, and resume lifts it", () => {
-    setup(milestone("M1"));
-    sessionTranscript("s1", [prompt("ship"), call(340000)]);
-    const m = ship("milestone", "next", "--session-id", "s1").json();
-    assert.equal(m.action, "pause");
-    assert.equal(m.paused_before, "M1");
-    assert.equal(state().session_usage.peak_context, 340500);
-    assert.equal(runJson().budgets_used["peak_context.session"], 340500);
-    const n = ship("next", "--session-id", "s1").json();
-    assert.equal(n.action, "pause");
-    // Without a session ID, or with an unknown one, nothing pauses.
+  test("growth counts what a compaction dropped, per milestone", () => {
+    setup(milestone("M1"), milestone("M2", { depends: "M1" }));
+    const boundary = { type: "system", subtype: "compact_boundary" };
+    const first = [
+      prompt("M1"),
+      call(14000),
+      call(360000),
+      JSON.stringify(boundary),
+      call(40000),
+      call(90000)
+    ];
+    agentTranscript("a1", first);
+    ship("milestone", "start", "M1", "--base", SHA1);
+    built("M1");
+    const m1 = ship("milestone", "agent", "M1", "--agent-id", "a1").json();
+    assert.equal(m1.usage.compactions, 1);
+    // 360500 before the compaction, 40000 after it.
+    assert.equal(m1.usage.dropped_tokens, 320500);
+    assert.equal(m1.usage.growth, 90500 - 14000 + 320500);
+    ship("milestone", "finish", "M1", "--status", "done", "--commit", SHA2);
+    // The next milestone of the same builder does not count it again.
+    agentTranscript("a1", [...first, call(120000)]);
+    ship("milestone", "start", "M2", "--base", SHA2);
+    built("M2");
+    const m2 = ship("milestone", "agent", "M2", "--agent-id", "a1").json();
+    assert.equal(m2.continued, true);
+    assert.equal(m2.usage.compactions, 0);
+    assert.equal(m2.usage.growth, 30000);
+  });
+
+  test("a frozen config that still holds ship.session is read without it", () => {
+    init({ ship: { session: { limit_tokens: 1, step_tokens: 1 } } });
     assert.equal(ship("next").json().action, "run");
-    assert.equal(ship("next", "--session-id", "nope").json().action, "run");
-    const stop = ship("stop", "--status", "paused", "--reason", n.reason);
-    assert.equal(stop.code, 0, stop.stderr);
-    assert.equal(ship("outcome").json().status, "paused");
-    const resumed = ship("init", "--resume").json();
-    assert.equal(resumed.resumed, true);
-    sessionTranscript("s2", [prompt("ship"), call(70000)]);
-    assert.equal(ship("next", "--session-id", "s2").json().action, "run");
   });
 });

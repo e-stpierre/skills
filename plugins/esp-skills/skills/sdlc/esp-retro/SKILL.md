@@ -63,7 +63,7 @@ For the options, run `node "../../../scripts/retro.mjs" --help`. What the help d
 
 ### Scope Without Transcripts
 
-In a harness that writes no Claude Code transcripts, `collect` returns no sessions. Review the run directories only: milestone `usage`, `budgets_used`, `session_usage`, decisions and probe files, and say in the report that agent context was not measured.
+In a harness that writes no Claude Code transcripts, `collect` returns no sessions. Review the run directories only: milestone `usage`, `budgets_used`, decisions and probe files, and say in the report that agent context was not measured.
 
 ## Instructions
 

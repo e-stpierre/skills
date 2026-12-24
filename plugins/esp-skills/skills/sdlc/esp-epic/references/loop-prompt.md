@@ -123,7 +123,7 @@ The pull request exists but no esp-ship run does, for example after the owner fi
 Read the `Status:` line of the esp-ship reply and the outcome in its report.
 
 - **Merged**: esp-ship switched back to `{{base}}`; pull it, then end the iteration (see [Loop Signals](#loop-signals)).
-- **Paused** (esp-ship's session budget): end the iteration; the next one resumes the run.
+- **Paused** (the owner stopped the run): end the iteration; the next one resumes the run.
 - **Anything else** (`awaiting-human`, `halted`, `failed`, or a pull request left open): follow [Milestone Blocked](#milestone-blocked).
 
 ### Milestone Blocked
@@ -148,7 +148,7 @@ A blocked milestone stops the loop: the next milestone never starts before this 
 
 ## Loop Signals
 
-Stop the iteration without a signal after a merged milestone that is not the last, or when esp-ship paused on its session budget. End the loop only when every milestone of the index has a merged pull request, when `{{base}}` does not hold the index yet, when an orchestrator holds the epic or its lock could not be checked (see [Check the Epic Lock](#check-the-epic-lock): write the one-line note before the signal), or when a milestone is blocked and recorded (see [Milestone Blocked](#milestone-blocked)), or an open `Merge blocked` entry already names the current milestone. To end the loop, output:
+Stop the iteration without a signal after a merged milestone that is not the last, or when the owner paused esp-ship. End the loop only when every milestone of the index has a merged pull request, when `{{base}}` does not hold the index yet, when an orchestrator holds the epic or its lock could not be checked (see [Check the Epic Lock](#check-the-epic-lock): write the one-line note before the signal), or when a milestone is blocked and recorded (see [Milestone Blocked](#milestone-blocked)), or an open `Merge blocked` entry already names the current milestone. To end the loop, output:
 
 ```json
 { "ralph_complete": true, "promise": "COMPLETED" }
