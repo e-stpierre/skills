@@ -47,6 +47,7 @@ import {
   cmdStop
 } from "./lib/ship/phases.mjs";
 import { cmdBaseSync } from "./lib/ship/base-sync.mjs";
+import { cmdCleanup } from "./lib/ship/cleanup.mjs";
 import { reviewLoop } from "./lib/ship/review-loop.mjs";
 import { readState, runDirOf, ShipError } from "./lib/ship/state.mjs";
 import { cmdRecord } from "./lib/ship/steps.mjs";
@@ -56,6 +57,7 @@ import { cmdReviewGate } from "./lib/ship/review-gate.mjs";
 import { cmdTriage } from "./lib/ship/triage.mjs";
 import { cmdWorkspace, cmdWorktree } from "./lib/ship/workspace.mjs";
 import { now } from "./runs.mjs";
+import { cmdIntegrate, cmdTaskWorktree } from "./lib/ship/task-branches.mjs";
 
 export { ShipError };
 
@@ -107,13 +109,21 @@ Commands:
                        workspace that only reused it
   worktree             Create the task worktree on --branch <name> (from --from, default origin/<base>)
   base-sync            Before the pull request: fetch origin/<base> in the workspace and compare it
-                       with the base of the branch: { action: none|rebase|fix|gates|push, base,
-                       onto, behind } (fix, gates or push: a resume after an unfinished sync)
+                       with the base of the branch: { action: none|merge|rebase|fix|gates|push,
+                       base, onto, behind, reason } (merge: merge origin/<base>; rebase: only when
+                       the pull request lands by rebase; fix, gates or push: a resume after an
+                       unfinished sync, push with force: true after a rebase)
                        (an adopted pull request returns none with a reason). --record --result
-                       rebased|conflict|merged|pass|fail [--reason <text>] records the outcome in
-                       base_sync: rebased and merged update base_sha, the first conflict returns
+                       merged|rebased|conflict|pass|fail [--reason <text>] records the outcome in
+                       base_sync: merged and rebased update base_sha, the first conflict returns
                        fix (one builder merges the base) and the next stops awaiting-human, fail
                        halts gates-exhausted (a failed stop when the key is not in halt_on)
+  cleanup              After the merge: bring the checkout to the new base and remove the local
+                       branch, the task worktree and the task branches of the run:
+                       { status: done|partial|pending|failed, summary, steps }. Reads the live pull
+                       request, so it also works later (a merge by a person or a queue): pending
+                       changes nothing. Uncommitted changes and unmerged work stay (partial). Run it
+                       from the main checkout, never from the worktree it removes
   budget               Elapsed wall time vs the track's max_wall_minutes
   scope                Inline track: changed files since the base vs max_files_changed
                        (--estimate <n> checks a planned file count instead)
@@ -139,6 +149,14 @@ Commands:
                        [--failures <json>] (the verifier's failures, returned by next on the retry)
                        [--verifier-agent-id <id>] (records the verifier's usage from its transcript);
                        carries the failing-check discovered items of the build-<id> step
+    worktree <id>      The worktree of a task of a parallel batch, on its own branch from the HEAD
+                       of the run's branch, set up: { action: created|use, path, branch, base }.
+                       A recorded one is returned with its work. --discard drops it
+    integrate <id>     Land a verified task branch on the run's branch: landed (the milestone is
+                       done, its branch and worktree are gone), fix (a conflict: one builder runs
+                       command in cwd and resolves files, then integrate again) or verify (the
+                       conflict is resolved: verify commit from base, then finish). Takes the
+                       --verifier-agent-id of finish
     progress <id>      Record one progress line of the current attempt (--text <line>, at most 200
                        characters): what is done and what is next
     carry              Failing checks outside a milestone's scope: --command <cmd> --reason <text>
@@ -170,7 +188,7 @@ Options:
   --track <track>           init, triage: inline or orchestrated (init default: orchestrated)
   --request <text>          init, triage: the task, an issue reference or a file path
   --record                  triage: log the decisions and write triage.json; base-sync: record
-                            the --result of the rebase or of the gates after it
+                            the --result of the update or of the gates after it
   --plan-source <source>    init: reuse, import, generate or synthesize the plan (default: reuse
                             a plan in the run directory, else generate)
   --plan-mode <mode>        init, triage: auto, skip or always (default: ship.plan_mode)
@@ -212,6 +230,7 @@ const BOOLEAN_FLAGS = new Set([
   "parallel",
   "new-branch",
   "fixed",
+  "discard",
   "help"
 ]);
 
@@ -299,6 +318,10 @@ function runMilestone(sub, args, options, env) {
       return { output: cmdStart(args[0], options, env) };
     case "finish":
       return { output: cmdFinish(args[0], options, env) };
+    case "worktree":
+      return { output: cmdTaskWorktree(args[0], options, env) };
+    case "integrate":
+      return { output: cmdIntegrate(args[0], options, env) };
     case "models":
       return { output: cmdModels(args[0], options) };
     case "reuse":
@@ -354,6 +377,8 @@ export function run(argv, env = process.env) {
       return { output: cmdWorktree(options, env) };
     case "base-sync":
       return { output: cmdBaseSync(options, env) };
+    case "cleanup":
+      return { output: cmdCleanup(options, env) };
     case "budget":
       return { output: budgetCheck(readState(runDirOf(options)), now(env)) };
     case "scope":

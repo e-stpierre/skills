@@ -2,19 +2,19 @@
 
 The phases both tracks share once the work is committed: `pr`, `fix-review` and `merge`. Each fix round starts with a wait for the reviews and the CI checks of the head commit, run by this session as step `fix-review-wait` of the `fix-review` phase. `--no-pr` drops the tail, and `--no-merge` or `--merge-policy none` drops the merge. An adopted pull request (`--pr`) skips the `pr` phase and starts at the review wait.
 
-`base sync -> PR -> [wait (reviews + checks) <-> fix rounds] -> update description -> merge (esp-merge, or the human merge wait) -> [blocked: one more fix round, while attempts are left]`
+`base sync -> PR -> [wait (reviews + checks) <-> fix rounds] -> update description -> merge (esp-merge, or the human merge wait) -> [blocked: one more fix round, while attempts are left] -> cleanup`
 
 ## Base Sync
 
-Before the pull request opens, the branch is rebased onto `origin/<base>` when the base moved since the branch started (another pull request merged meanwhile), so the pull request and its checks see the code that will land. It runs in this session, at the start of the `pr` phase, in `cwd` from `next`:
+Before the pull request opens, `origin/<base>` is merged into the branch when it moved since the branch started (another pull request merged meanwhile), so the pull request and its checks see the code that will land. A merge keeps the pushed history, so nothing is force-pushed. Only a pull request that lands by rebase is rebased instead, since a merge commit would break it: `base-sync` decides it from `merge.method` and the repository settings, and says so in `reason`. It runs in this session, at the start of the `pr` phase, in `cwd` from `next`:
 
-1. Run `ship.mjs base-sync --run-dir <run-dir>`. It fetches `origin/<base>` in the workspace (the task worktree, else the project directory) and prints `{ action, base, onto, behind, branch_base }`: `onto` is the `origin/<base>` commit, `behind` the commits the branch lacks. With `action: none` (an up-to-date branch, or an adopted pull request, with a `reason`), go to Pull Request. A resumed `pr` phase whose base sync stopped midway gets `action: gates` (rebase recorded and gates not yet run, or post-rebase gates that failed): go to step 4; or `action: push` (gates passed): go to step 5. A base conflict whose builder was interrupted gets `action: fix`: go to Base Conflict.
-2. With `action: rebase`, run `git rebase origin/<base>`. On a conflict, run `git rebase --abort` (never resolve it here), then `ship.mjs base-sync --record --result conflict --reason "<conflicting files>"`, and act on `action`: `fix` goes to Base Conflict, `stop` ends the task.
-3. After a clean rebase, record it: `ship.mjs base-sync --record --result rebased`. It moves `base_sha` to the new merge-base, so `scope`, the review gate and the outcome count only the task's own changes.
+1. Run `ship.mjs base-sync --run-dir <run-dir>`. It fetches `origin/<base>` in the workspace (the task worktree, else the project directory) and prints `{ action, base, onto, behind, branch_base }`: `onto` is the `origin/<base>` commit, `behind` the commits the branch lacks. With `action: none` (an up-to-date branch, or an adopted pull request, with a `reason`), go to Pull Request. A resumed `pr` phase whose base sync stopped midway gets `action: gates` (the sync is recorded and its gates did not run, or failed): go to step 4; or `action: push` (gates passed): go to step 5. A base conflict whose builder was interrupted gets `action: fix`: go to Base Conflict.
+2. With `action: merge`, run `git merge --no-edit origin/<base>`. With `action: rebase`, run `git rebase origin/<base>`. On a conflict, abort it (`git merge --abort` or `git rebase --abort`, never resolve it here), then `ship.mjs base-sync --record --result conflict --reason "<conflicting files>"`, and act on `action`: `fix` goes to Base Conflict, `stop` ends the task.
+3. After a clean one, record it: `ship.mjs base-sync --record --result merged` (or `rebased`). It moves `base_sha` to the new merge-base, so `scope`, the review gate and the outcome count only the task's own changes.
 4. Run the full gates in `cwd` (the `commands` of `ship.mjs milestone gates --scope full --run-dir <run-dir> --project-dir <cwd>`, see gates.md), then record them: `--record --result pass`, or `--record --result fail --reason "<gate>: <first error>"`. A failure halts the task with `gates-exhausted` (a `failed` stop when `gates-exhausted` is not in `ship.halt_on`): read `action` (`recorded`, `stop` or `halt`) and end the task on `stop` or `halt`.
-5. After the gates pass, when the branch is already on `origin` (`git ls-remote --exit-code --heads origin <branch>` exits 0), run `git push --force-with-lease origin HEAD:<branch>` in `cwd`, so the Pull Request step finds the branch up to date and its plain push succeeds.
+5. After the gates pass, when the branch is already on `origin` (`git ls-remote --exit-code --heads origin <branch>` exits 0), push it in `cwd`: `git push origin HEAD:<branch>`, with `--force-with-lease` only when the output has `force: true` (a rebase). A branch not yet on `origin` is pushed by the Pull Request step.
 
-A branch not yet on `origin` needs no force-push: the Pull Request step pushes it. A branch already there (reused by `workspace`, named by `--branch`, or pushed by a resumed run) is force-pushed by step 5, with `--force-with-lease` and the task branch only.
+A base that moves again while the pull request is open is esp-merge's to handle: it brings the base in the same way, before the merge.
 
 ### Base Conflict
 
@@ -79,3 +79,16 @@ Only in `all` mode, before each fix round. This session shows the round and asks
    - **`merge`**: the merge subagent recorded nothing. Run the merge once more, then `ship.mjs stop --status failed` when it still records nothing
 
 A fix round started for failing checks counts as an attempt too, so the attempts cover the whole run, not only those after a blocked merge. `--resume` of a run stopped here gives it the same number of attempts again.
+
+## Cleanup
+
+Once the merge is recorded, `next` returns `action: cleanup`. Run `ship.mjs cleanup --run-dir <run-dir>` from the `cwd` it gives (the main repository), never from the task worktree: a directory in use cannot be removed on Windows. It is a command, not a phase, and this session runs it itself:
+
+- **What it does**: brings the checkout to the new base (`origin/<base>`), and deletes the local branch, the task worktree and the task branches a parallel batch left. It keeps the facts of the outcome first
+- **What it keeps**: uncommitted changes and the branch they are on, a branch with commits that are not in the pull request, a task branch whose milestone is not done, a checkout that moved on to other work (only its local base moves), and whatever `worktrees.cleanup: never` or `merge.delete_branch: false` protects
+- **A session worktree** (one the harness created, not under `worktrees.root`): it is detached at the new base, never removed
+- **With `--parent-run`**: only what this run created is removed. The main checkout belongs to the parent run
+
+Read its `status`, then run `next` again: `done`, `partial` (something was kept: name it in the report) and `failed` all go on to the outcome, since the merge itself is done. `pending` means that the pull request is not merged yet, or could not be read, and that nothing changed.
+
+It also works after the run ended with the pull request open (`--no-merge`, a merge queue, a person who merges later): run it again, or resume the run, once the pull request merged. It then records the merge, and the outcome becomes `merged`: write `summary.md` and the run status again (steps 8 and 9 of SKILL.md).

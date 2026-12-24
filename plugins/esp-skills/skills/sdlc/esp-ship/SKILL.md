@@ -10,19 +10,19 @@ argument-hint: "[-u|--resume] [-w|--worktree] [-b|--branch <name>] [-P|--no-pr] 
 
 Take any task (a one-line fix, a feature prompt, a GitHub issue, a plan from `esp-plan`) to a merged pull request. Triage picks the track: inline (this session, one commit) or orchestrated (a plan, then one verified commit per milestone and an internal review). Both tracks share the pull request tail. `scripts/ship.mjs` decides what runs next and keeps the state in the run directory, so an interrupted run resumes where it stopped.
 
-`preflight -> triage -> [plan] -> branch -> implement (inline) or build (milestones) -> [internal review <-> fix] -> base sync -> PR -> [wait (reviews + checks) <-> fix-review] -> update PR description -> merge -> summary`
+`preflight -> triage -> [plan] -> branch -> implement (inline) or build (milestones) -> [internal review <-> fix] -> base sync -> PR -> [wait (reviews + checks) <-> fix-review] -> update PR description -> merge -> cleanup -> summary`
 
 ## Arguments
 
 ### Definitions
 
-- **`[-u|--resume]`** (optional): Continue the run in `--run-dir` from `ship.json`, with the flags recorded at its start. Retries what blocked the run: it lifts any stop or halt (for the merge guard too) and restores the phases it skipped, gives one more try to what exhausted its tries (the milestone, the inline gates, the final-gates fixer rounds, the post-rebase gates), reviews the branch again after a `critical-security` halt, and restarts the wall-time budget. `init --resume` logs each change as an operator decision. Fix the cause before resuming: the retry reads the last failures. `--model`, `--parallel` and `--reviewers` given with it replace the recorded ones. Fails when the run has no `ship.json`.
+- **`[-u|--resume]`** (optional): Continue the run in `--run-dir` from `ship.json`, with the flags recorded at its start. Retries what blocked the run: it lifts any stop or halt (for the merge guard too) and restores the phases it skipped, gives one more try to what exhausted its tries (the milestone, the inline gates, the final-gates fixer rounds, the gates after a base sync), tries again a cleanup that left something, reviews the branch again after a `critical-security` halt, and restarts the wall-time budget. `init --resume` logs each change as an operator decision. Fix the cause before resuming: the retry reads the last failures. `--model`, `--parallel` and `--reviewers` given with it replace the recorded ones. Fails when the run has no `ship.json`.
 - **`[-w|--worktree]`** (optional): Work in a task worktree under `worktrees.root`, so the current checkout stays untouched. Defaults to `ship.worktree` (`false`). A dirty working tree also runs in a task worktree, per `ship.dirty_tree` (`worktree`).
 - **`[-b|--branch <name>]`** (optional): Work on this branch: checked out when it exists locally, tracked when it exists on `origin`, else created from `origin/<base>`. Defaults to the current branch when it is not the base or the default branch and the working tree is clean (after the open pull request check, see [workspace.md](references/workspace.md)). Otherwise a new branch named per `branch.pattern`, in a task worktree when the tree is dirty or with `--worktree`.
 - **`[-P|--no-pr]`** (optional): Stop after the last commit and the internal review: no push, no pull request.
 - **`[-M|--no-merge]`** (optional): Stop after the pull request review fixes, with the pull request left open.
 - **`[-D|--draft]`** (optional): Open the pull request as a draft. Defaults to `pr.draft` (`false`). The pull request stays as opened: esp-ship never marks it ready, so a draft ends the task before the merge (esp-merge never merges a draft), with `awaiting-human` and the pull request left open.
-- **`[-l|--parallel]`** (optional): Build milestones whose dependencies are done and whose files do not overlap at the same time, each in its own worktree, even when `ship.parallel` would not. Without the flag, `ship.parallel` decides (`auto`: on when the plan has a batch of two or more such milestones and `worktrees.root` is usable). Recorded in `ship.json`, so a resume keeps it. In a harness without parallel subagents, the milestones of a batch are built one after another in the main tree, with the same gates (see [milestones.md](references/milestones.md)).
+- **`[-l|--parallel]`** (optional): Build milestones whose dependencies are done and whose files do not overlap at the same time, each on its own branch and worktree, merged into the branch of the run once verified, even when `ship.parallel` would not. Without the flag, `ship.parallel` decides (`auto`: on when the plan has a batch of two or more such milestones and `worktrees.root` is usable). Recorded in `ship.json`, so a resume keeps it. In a harness without parallel subagents, the milestones of a batch are built one after another in the main tree, with the same gates (see [milestones.md](references/milestones.md)).
 - **`[-t|--track <track>]`** (optional): `inline` or `orchestrated`. Pins the track instead of letting triage pick it.
 - **`[-L|--plan-mode <mode>]`** (optional): `auto`, `skip` or `always`. `skip` uses no planning model: a plan file is reused, a task list imported, a small request runs inline, and a larger one gets a synthesized one-milestone plan. `always` generates a plan even for a small prompt. Defaults to `ship.plan_mode` (`auto`).
 - **`[-R|--review <mode>]`** (optional): `auto`, `internal`, `pr`, `both` or `none`. `internal` keeps only the internal review, `pr` only the bot review rounds, `none` drops both (the merge still needs green checks). `auto` keeps the bot review and decides the internal review after the build from the real diff (see review.md). Defaults to `ship.review_mode` (`auto`).
@@ -67,7 +67,7 @@ If the line above holds no arguments or an unreplaced placeholder, read them fro
 - Run every script with a shell. Paths are relative to this skill's directory (a reference file's paths are relative to that file). Resolve a path to an absolute one before running a command with it: commands run from the user's repository. A bare script name (`ship.mjs`) or `scripts/<name>` is the plugin's script, `../../../scripts/<name>` from this directory. The scripts take long option names only, and `--reviewers` as one comma-separated value
 - The inline track makes one implementation commit. The orchestrated track makes one verified commit per milestone. Review fixes are separate review-fix commits, titled per `commit.style` (`plain`: `Fix review findings: <summary>`, `conventional`: `fix(review): <summary>`)
 - A milestone is done only when an independent `esp-verifier` passes it: the builder's own report never counts
-- A halted task stays unmerged. Push only the task branch, force-push only after a rebase of the task branch, and respect branch protection
+- A halted task stays unmerged. Push only the task branch, force-push it only after a rebase (a repository that lands pull requests by rebase), and respect branch protection
 - Log each decision this session makes with `runs.mjs decision`, when it is made
 
 ## Skill-Specific Guidelines
@@ -99,7 +99,8 @@ If a command exits with code 1 (invalid config), report its error and stop. If i
 - **`budget`**, **`scope`**, **`gate-failure`**, **`switch-track`**: the inline limits and the move to the orchestrated track (see inline.md)
 - **`workspace`**, **`worktree`**: see workspace.md
 - **`final-gates`**: see gates.md
-- **`base-sync`**: the rebase onto a moved base before the pull request, see pr-tail.md
+- **`base-sync`**: brings a moved base into the branch before the pull request, see pr-tail.md
+- **`cleanup`**: tidies the local repository once the pull request merged, see pr-tail.md
 - **`review-gate`**: see review.md
 - **`milestone <cmd>`**: see milestones.md
 - **`record <step>`**: the phase skills and the builders record their own step under esp-ship
@@ -113,6 +114,7 @@ If a command exits with code 1 (invalid config), report its error and stop. If i
 - **`halt`**: run `ship.mjs halt` with its `key` and `reason`
 - **`pause`**: the session budget is reached (see Session Budget). Run `ship.mjs stop --status paused --reason <reason>`, then go to the outcome
 - **`stop`**: run `ship.mjs stop` with its `status` and `reason`
+- **`cleanup`**: the pull request merged, or may have since the run ended (a resume). Run `ship.mjs cleanup` from `cwd`, then `next` again (see Cleanup in pr-tail.md)
 - **`finish`**: every phase ended: go to the outcome
 
 ### Session Budget
@@ -204,6 +206,7 @@ A short report, then the reply of decision-policy.md (Replies), built from the o
 - **Internal review**: 2 rounds; 3 fixed, 1 rejected (D006); clean on round 2
 - **PR**: https://github.com/o/r/pull/42; claude reviewed it; 1 round, 2 fixed
 - **Merge**: squash (the only method the repository allows); remote branch deleted
+- **Cleanup**: on main at 9b8e7d6; local branch and task worktree removed
 - **Summary**: ~/.esp-skills/runs/2026-11-10-oauth-login/summary.md
 ```
 
@@ -222,7 +225,8 @@ Inline track:
 - **Commit**: 4f2a9c1 Add --json flag to the status command (gates: test pass, lint pass)
 - **PR**: https://github.com/o/r/pull/43; claude reviewed 4f2a9c1; 2 fixed, 1 rejected (D004)
 - **Merge**: squash; remote branch deleted
+- **Cleanup**: on main at 2c3d4e5; local branch removed
 - **Summary**: ~/.esp-skills/runs/2026-11-10-status-json/summary.md
 ```
 
-For a track switch, name the trigger and the reason. For a halt or `awaiting-human`, name the phase, the blocker, the pull request (left open), and what would unblock it: the next step is to fix the cause, then run the esp-ship skill with `--resume --run-dir <run-dir>`. For `paused`, name the session context and the phase or milestone the run stopped before, and give the same resume command for a fresh session; the reply status is `paused`.
+For a `partial` or `failed` cleanup, name what stayed and why (`outputs.cleanup.steps`). For a pull request left open for a person to merge, say that `ship.mjs cleanup --run-dir <run-dir>`, or the esp-ship skill with `--resume`, tidies the checkout after the merge. For a track switch, name the trigger and the reason. For a halt or `awaiting-human`, name the phase, the blocker, the pull request (left open), and what would unblock it: the next step is to fix the cause, then run the esp-ship skill with `--resume --run-dir <run-dir>`. For `paused`, name the session context and the phase or milestone the run stopped before, and give the same resume command for a fresh session; the reply status is `paused`.

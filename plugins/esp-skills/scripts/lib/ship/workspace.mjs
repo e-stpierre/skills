@@ -329,21 +329,18 @@ function clipError(text, max = 500) {
 }
 
 /**
- * Set up the task worktree (worktree-setup.mjs, with the frozen config of the
- * run) and record a small result in ship.json (`workspace.setup`). The branch
- * and the worktree are recorded before this runs, so a failure leaves them in
- * place and the next call runs the setup again, where it stopped. A failure
- * throws a ShipError with the error of the setup.
+ * Run worktree-setup.mjs on `worktree` with the frozen config of the run, and
+ * return a small result: `status` done or failed, with the error of a failure.
  */
-function setupTaskWorktree(dir, state, env) {
+export function runWorktreeSetup({ worktree, repoDir, dir, env }) {
   const res = spawnSync(
     process.execPath,
     [
       SETUP_SCRIPT,
       "--worktree",
-      state.worktree,
+      worktree,
       "--project-dir",
-      state.repo_dir,
+      repoDir,
       "--run-dir",
       dir
     ],
@@ -356,7 +353,7 @@ function setupTaskWorktree(dir, state, env) {
     // No JSON: a usage error or a crash; stderr tells.
   }
   const ok = res.status === 0 && out?.status === "done";
-  const record = ok
+  return ok
     ? {
         status: "done",
         copied: out.copied?.length ?? 0,
@@ -375,6 +372,21 @@ function setupTaskWorktree(dir, state, env) {
               `worktree-setup exited with ${res.status}`)
         )
       };
+}
+
+/**
+ * Set up the task worktree and record the result in ship.json
+ * (`workspace.setup`). The branch and the worktree are recorded before this
+ * runs, so a failure leaves them in place and the next call runs the setup
+ * again, where it stopped. A failure throws a ShipError with its error.
+ */
+function setupTaskWorktree(dir, state, env) {
+  const record = runWorktreeSetup({
+    worktree: state.worktree,
+    repoDir: state.repo_dir,
+    dir,
+    env
+  });
   updateState(
     dir,
     (s) => {
@@ -382,7 +394,7 @@ function setupTaskWorktree(dir, state, env) {
     },
     env
   );
-  if (!ok)
+  if (record.status !== "done")
     throw new ShipError(
       [
         `Worktree setup failed${record.step ? ` at ${record.step}` : ""}: ${record.error}`,

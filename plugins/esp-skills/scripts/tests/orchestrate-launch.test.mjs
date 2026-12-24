@@ -19,7 +19,7 @@ import {
   startArgs
 } from "../lib/orchestrate/claude-cli.mjs";
 import { cmdChild } from "../lib/orchestrate/launch-background.mjs";
-import { workerModel } from "../lib/orchestrate/launch-desktop.mjs";
+import { hasModel, workerModel } from "../lib/orchestrate/launch-desktop.mjs";
 import {
   cmdChild as launchChild,
   launcherOf
@@ -509,7 +509,7 @@ describe("desktop worker pool", () => {
   }
 
   /** A worker the owner's turn opened, in a worktree the app made. */
-  function openWorker(n) {
+  function openWorker(n, options = {}) {
     const wt = join(dir, "app worktrees", `w${n}`);
     git(repo, "worktree", "add", "--quiet", "-b", `claude/w${n}`, wt, "main");
     setSessions([
@@ -522,7 +522,11 @@ describe("desktop worker pool", () => {
         cwd: wt
       }
     ]);
-    launch("started", `W${n}`, { "session-id": `S${n}`, worktree: wt });
+    launch("started", `W${n}`, {
+      "session-id": `S${n}`,
+      worktree: wt,
+      ...options
+    });
     return wt;
   }
 
@@ -554,6 +558,26 @@ describe("desktop worker pool", () => {
           .map((l) => JSON.parse(l))
       : [];
 
+  test("a model change is skipped only when the worker surely has the model", () => {
+    assert.equal(hasModel("claude-opus-5-5", "claude-opus-5-5"), true);
+    assert.equal(hasModel("claude-opus-5-5", "opus"), true);
+    assert.equal(hasModel("opus", "claude-opus-5-5"), false);
+    assert.equal(hasModel("opus", "sonnet"), false);
+    assert.equal(hasModel(null, "opus"), false);
+  });
+
+  test("a worker opened on the model of the unit gets the brief alone", () => {
+    setupRun([noMerge("01")]);
+    openWorker(1, { model: "opus" });
+    const out = begin("01");
+    assert.deepEqual(
+      out.calls.map((c) => c.purpose),
+      ["message"]
+    );
+    assert.match(out.calls[0].note, /already runs opus/);
+    assert.equal(out.child.model, "opus");
+  });
+
   test("four units in sequence run on the same worker, with the model of each unit, and a clear between them", () => {
     const models = {
       "01": "sonnet",
@@ -573,7 +597,8 @@ describe("desktop worker pool", () => {
       assert.equal(out.worker, "W1");
       assert.deepEqual(
         out.calls.map((c) => c.purpose),
-        ["model", "message"]
+        // The worker is on an Opus model already when 04 asks for one.
+        id === "04" ? ["message"] : ["model", "message"]
       );
       assert.equal(desktop(out.calls), null);
       // Not cleared before the unit is recorded as finished.
@@ -584,11 +609,15 @@ describe("desktop worker pool", () => {
     }
     assert.deepEqual(
       desk.map((c) => c.purpose),
-      Array(4).fill(["model", "message", "clear"]).flat()
+      [
+        ...Array(3).fill(["model", "message", "clear"]).flat(),
+        "message",
+        "clear"
+      ]
     );
     assert.deepEqual(
       desk.filter((c) => c.purpose === "model").map((c) => c.input.model),
-      ["sonnet", "haiku", "claude-opus-5-5", "opus"]
+      ["sonnet", "haiku", "claude-opus-5-5"]
     );
     assert.equal(calls().filter((c) => c.argv.includes("--bg")).length, 0);
 
@@ -685,6 +714,26 @@ describe("desktop worker pool", () => {
     assert.equal(child("state", "01").state, "working");
     assert.equal(workerOf("W1").status, "lost");
     assert.equal(workerOf("W1").unit, null);
+  });
+
+  test("a refused merge keeps its worker: the owner may answer there", () => {
+    setupRun([noMerge("01")]);
+    openWorker(1);
+    desktop(begin("01").calls);
+    const attempt = readState(runDir).units["01"].attempts;
+    cmdReport({
+      "run-dir": runDir,
+      unit: "01",
+      attempt: String(attempt),
+      status: "awaiting-human",
+      summary: "Auto mode denied the merge of the menu"
+    });
+    const out = cmdRecord({ "run-dir": runDir, unit: "01" }, env);
+    assert.equal(out.case, "merge-denied");
+    assert.equal(out.response.owner.session.worker, "W1");
+    assert.match(out.response.owner.session.open, /--resume S1$/);
+    assert.throws(() => launch("release", "01"), /merge-denied/);
+    assert.equal(workerOf("W1").status, "assigned");
   });
 
   test("a paused unit keeps its worker, and resumes in it", () => {

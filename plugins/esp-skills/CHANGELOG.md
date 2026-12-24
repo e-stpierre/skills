@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.20.0
+
+- `esp-ship` tidies up after the merge: the new `ship.mjs cleanup` brings the checkout to the new base and deletes the local branch, the task worktree and leftover task branches. Uncommitted changes and unmerged work always stay. It also works later, after a merge by a person or a queue
+- Parallel milestones of a run are built on their own branches and merged into the branch of the run as soon as each one is verified (`ship.mjs milestone worktree` and `integrate`), instead of cherry-picked at the end of the batch. One builder resolves a conflict and a fresh verifier checks it, and an interrupted or failed milestone continues in its worktree instead of starting over
+- `esp-epic` looks for parallel work at two levels, the milestones of the epic and the tasks of each milestone, without forcing it, and shows both as generated Mermaid graphs: `### Milestone Map` in the index and `### Task Map` in each plan (new `orchestrate.mjs map` and `plan.mjs map`)
+- A moved base is merged into the branch, before the pull request opens and while it is open. Only a pull request that lands by rebase is still rebased and force-pushed
+- `housekeep.mjs` handles a dirty checkout (it keeps the changes and still removes the merged worktree and branch), a base checked out in another worktree, and a checkout on other work (`--keep-other`, used by `esp-orchestrate`)
+- `esp-orchestrate` checks at the start that auto mode lets its children merge, and warns with the exact setting to paste when no rule covers a repository (new `orchestrate.mjs merge-rule`). The README has the setup of a computer, with the CI to require on GitHub
+- A merge that auto mode refused is its own case (`merge-denied`): the owner answers in the session of the worker, merges on GitHub or adds the rule. An approval is never relayed, and the worker is kept until the pull request merged
+- `child start` changes the model of a worker only when it runs another one, since the app can stop to ask the owner. `child started` takes the `--model` the worker was opened with
+
 ## 0.19.0
 
 - An epic can span several repositories. The optional `## Repositories` section of its index lists the milestones of the other ones; each unit then gets its own checkout (`orchestrate.repos`, or a sibling folder), the Desktop workers open in each repository, and a milestone of another repository never ticks the index: a later one does

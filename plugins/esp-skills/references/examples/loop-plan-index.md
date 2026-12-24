@@ -28,6 +28,30 @@ Adds offline editing and server sync to the todo app. The phase ends when two de
 - [ ] 03 Conflict resolution: `03_conflict-resolution.md` (needs 02)
 - [ ] 04 Offline indicator: `04_offline-indicator.md` (needs 01)
 
+### Milestone Map
+
+Generated from the dependencies and files of the milestones: never edit it by hand. An arrow is a dependency, and a green item can run beside another one. A dotted line joins two independent items that never run together, with what they share.
+
+```mermaid
+graph LR
+  subgraph S1["Step 1"]
+    N01["01 Local store"]
+  end
+  subgraph S2["Step 2"]
+    N02["02 Sync protocol"]
+    N04["04 Offline indicator"]
+  end
+  subgraph S3["Step 3"]
+    N03["03 Conflict resolution"]
+  end
+  N01 --> N02
+  N02 --> N03
+  N01 --> N04
+  N02 -.-|"shares dev server, port 5173"| N04
+  classDef parallel fill:#d3f9d8,stroke:#2b8a3e,color:#1b1b1b
+  class N03,N04 parallel
+```
+
 ## Parallel Work
 
 **Mode**: `auto`

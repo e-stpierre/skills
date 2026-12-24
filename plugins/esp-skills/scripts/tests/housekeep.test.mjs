@@ -208,27 +208,114 @@ describe("usage", () => {
 });
 
 describe("dirty checkout", () => {
-  test("is reported and left unchanged", () => {
+  const merged = (branch) =>
+    setPr({
+      state: "MERGED",
+      headRefName: branch,
+      headRefOid: git("rev-parse", branch)
+    });
+
+  test("keeps its branch and its changes; the local base still moves", () => {
     taskBranch("feature/a", "a2.txt");
+    merged("feature/a");
+    const upstream = moveOriginMain();
+    git("switch", "-q", "feature/a");
+    writeFileSync(join(repo, "a.txt"), "edited\n");
+    writeFileSync(join(repo, "new.txt"), "untracked\n");
+    const out = runIn("--branch", "feature/a", "--pr", PR, "--rebase", "x");
+    assert.equal(out.status, "partial");
+    assert.equal(out.reason, "dirty");
+    assert.deepEqual(out.files.sort(), [" M a.txt", "?? new.txt"]);
+    assert.deepEqual(results(out), [
+      "base:fast-forwarded",
+      "branch:kept",
+      "rebase:skipped"
+    ]);
+    assert.equal(git("branch", "--show-current"), "feature/a");
+    assert.equal(git("rev-parse", "main"), upstream);
+    assert.equal(readFileSync(join(repo, "a.txt"), "utf8"), "edited\n");
+    assert.equal(readFileSync(join(repo, "new.txt"), "utf8"), "untracked\n");
+  });
+
+  test("still loses the merged worktree and branch", () => {
+    const path = join(root, "task");
+    git("worktree", "add", "-q", "-b", "feature/a", path, "main");
+    commitIn(path, "w.txt", "w\n", "work");
+    merged("feature/a");
+    const upstream = moveOriginMain();
+    writeFileSync(join(repo, "a.txt"), "edited\n");
+    const out = runIn("--worktree", path, "--branch", "feature/a", "--pr", PR);
+    assert.deepEqual(results(out), [
+      "base:fast-forwarded",
+      "worktree:removed",
+      "branch:deleted"
+    ]);
+    assert.equal(out.reason, "dirty");
+    assert.ok(!existsSync(path));
+    assert.deepEqual(branches(), ["main"]);
+    assert.equal(git("rev-parse", "HEAD"), upstream);
+    assert.equal(readFileSync(join(repo, "a.txt"), "utf8"), "edited\n");
+  });
+
+  test("keeps a change that the new base would overwrite", () => {
+    const before = git("rev-parse", "main");
+    moveOriginMain("a.txt", "upstream\n");
+    writeFileSync(join(repo, "a.txt"), "edited\n");
+    assert.deepEqual(results(runIn()), ["base:kept"]);
+    assert.equal(git("rev-parse", "main"), before);
+    assert.equal(readFileSync(join(repo, "a.txt"), "utf8"), "edited\n");
+  });
+});
+
+describe("--keep-other", () => {
+  test("a checkout on an unrelated branch stays on it", () => {
+    taskBranch("feature/a");
+    taskBranch("feature/mine");
+    git("switch", "-q", "feature/mine");
     setPr({
       state: "MERGED",
       headRefName: "feature/a",
       headRefOid: git("rev-parse", "feature/a")
     });
-    moveOriginMain();
+    const upstream = moveOriginMain();
+    const out = runIn("--keep-other", "--branch", "feature/a", "--pr", PR);
+    assert.deepEqual(results(out), ["base:fast-forwarded", "branch:deleted"]);
+    assert.equal(out.status, "done");
+    assert.equal(git("branch", "--show-current"), "feature/mine");
+    assert.equal(git("rev-parse", "main"), upstream);
+  });
+
+  test("a checkout on the task branch moves to the base", () => {
+    taskBranch("feature/a");
     git("switch", "-q", "feature/a");
-    writeFileSync(join(repo, "a.txt"), "edited\n");
-    writeFileSync(join(repo, "new.txt"), "untracked\n");
-    const before = snapshot();
-    const out = runIn("--branch", "feature/a", "--pr", PR, "--rebase", "x");
-    assert.equal(out.status, "skipped");
-    assert.equal(out.reason, "dirty");
-    assert.deepEqual(out.files.sort(), [" M a.txt", "?? new.txt"]);
-    assert.deepEqual(results(out), ["clean:skipped"]);
-    assert.deepEqual(snapshot(), before);
-    assert.equal(readFileSync(join(repo, "a.txt"), "utf8"), "edited\n");
-    assert.equal(readFileSync(join(repo, "new.txt"), "utf8"), "untracked\n");
-    assert.deepEqual(ghCalls(), []);
+    setPr({
+      state: "MERGED",
+      headRefName: "feature/a",
+      headRefOid: git("rev-parse", "feature/a")
+    });
+    const upstream = moveOriginMain();
+    const out = runIn("--keep-other", "--branch", "feature/a", "--pr", PR);
+    assert.deepEqual(results(out), ["base:fast-forwarded", "branch:deleted"]);
+    assert.equal(git("rev-parse", "HEAD"), upstream);
+    assert.equal(git("branch", "--show-current"), "main");
+  });
+});
+
+describe("linked worktree", () => {
+  test("is detached at the new base when the main one holds the base", () => {
+    const path = join(tmp, "harness-worktree");
+    git("worktree", "add", "-q", "-b", "feature/a", path, "main");
+    const head = commitIn(path, "w.txt", "w\n", "work");
+    setPr({ state: "MERGED", headRefName: "feature/a", headRefOid: head });
+    const upstream = moveOriginMain();
+    const r = housekeep(
+      ...["run", "--repo-dir", path, "--base", "main"],
+      ...["--branch", "feature/a", "--pr", PR]
+    );
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(results(r.json()), ["base:detached", "branch:deleted"]);
+    assert.equal(gitIn(path, "rev-parse", "HEAD"), upstream);
+    assert.deepEqual(branches(), ["main"]);
   });
 });
 

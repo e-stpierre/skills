@@ -16,7 +16,7 @@ A loop plan is an index, with its milestones either in the index or in one sub-p
 - **How the plan is organized**: what one milestone is (one unit, and in an epic one pull request), the ID scheme (`M<n>`, `T<n>`), and where IDs may appear (plans, commits, pull requests; never code)
 - **Working a milestone**: the numbered steps every iteration follows, from the branch to the merge, naming the delivery skill (esp-ship in an epic), the full gates and the review round
 - **Branches and pull requests** (when units are pull requests): one branch per milestone, the order rule (a milestone starts once every milestone it needs is merged; the previous one merged first only in a `sequential` index), and what never happens (a merge with a failing check)
-- **Milestones**: the tracker, a checklist in order with the dependencies of each item, linking each sub-plan
+- **Milestones**: the tracker, a checklist in order with the dependencies of each item, linking each sub-plan. An epic adds `### Milestone Map` after it (see Maps)
 - **Parallel Work** (optional): what is true of the work for the orchestrator (see below). Without it, milestones run in order only when the index says so
 - **Repositories** (optional): the milestones that change another repository (see below). Without it, every milestone belongs to the repository of the index
 - **Decisions**: the choices that bind every milestone, which agents never edit. In an epic with a design (see [requirement-docs.md](requirement-docs.md)), each one cites the `D<n>` or `P<n>` decision it comes from, and the design holds its rationale
@@ -36,6 +36,21 @@ The optional `## Parallel Work` section holds what is true of the work, never ho
 Without the section, the mode is `auto`, or `sequential` when the index states a strict order elsewhere (for example "no milestone starts before the previous one is merged"). An index that wants parallel work says so with `**Mode**: auto` and states no such strict order.
 
 Parallel work is allowed, never a goal. Two milestones overlap only when neither depends on the other, their `**Files**` lists are present and disjoint, they share no exclusive resource, and the mode is not `sequential`. A plan never invents independence to gain parallelism, and a sequential epic is as valid as a parallel one.
+
+The tasks of one milestone follow the same rule, from their `**Depends**` and `**Files**`: esp-ship builds the independent ones at the same time, each on its own branch, and merges each into the milestone branch.
+
+#### Maps
+
+An epic shows its dependencies and what can run in parallel as two Mermaid graphs, both generated:
+
+```bash
+node "../scripts/orchestrate.mjs" map --epic <index> --project-dir <repo-root> --write   # ### Milestone Map, in the index
+node "../scripts/plan.mjs" map <milestone file> --write                                  # ### Task Map, in one milestone document
+```
+
+- Each one goes after its checklist. `--write` replaces the map that is there, and `--verify` exits 1 when it is missing or no longer matches
+- Never edit a map by hand: change `(needs ...)`, `**Depends**`, `**Files**` or the exclusive resources, then write it again
+- A step holds what can start once the steps before it are done. A dotted line joins two independent items that never run together, with what they share. How many run at once is a setting (`orchestrate.max_parallel`, `ship.max_parallel`), not a property of the map
 
 #### Repositories
 
@@ -61,7 +76,7 @@ One section of the index, or one sub-plan document, with:
 - **Header**: the branch, in an epic
 - **Required reading**: what to read before changing code, in order
 - **Technical decisions**: the choices of this milestone only
-- **Tasks**: a checklist of `T<n>` packages, then one heading per package with `**Goal**`, `**Effort**` (`S`, `M`, `L`), `**Depends**`, `**Files**`, `**Requirements**`, `**Acceptance Criteria**` and `**Validation**` (a list of commands). esp-ship imports this list as its milestones, one verified commit per task
+- **Tasks**: a checklist of `T<n>` packages, with its `### Task Map` in an epic (see Maps), then one heading per package with `**Goal**`, `**Effort**` (`S`, `M`, `L`), `**Depends**`, `**Files**`, `**Requirements**`, `**Acceptance Criteria**` and `**Validation**` (a list of commands). esp-ship imports this list as its milestones, one verified commit per task
 
 See [loop-plan-milestone.md](examples/loop-plan-milestone.md).
 
@@ -75,7 +90,8 @@ Run each check on the source and every sub-plan it links. Each one passes, or na
 4. **Acceptance**: every task has at least one checkable criterion and a validation command scoped to its tests
 5. **Rules for agents**: the index has Decisions and Build rules, with the test scope and the bar for asking. Without them, every iteration decides alone and differently
 6. **Required reading**: each milestone names what to read first
-7. **Open questions**: a question the plan leaves open, that a unit depends on, is asked of the user before the loop starts, not left to an iteration
+7. **Maps** (an epic): both map commands exit 0 with `--verify`, on the index and on every milestone document not done
+8. **Open questions**: a question the plan leaves open, that a unit depends on, is asked of the user before the loop starts, not left to an iteration
 
 ## Adapting
 

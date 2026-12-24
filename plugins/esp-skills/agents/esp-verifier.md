@@ -29,7 +29,7 @@ Rest the verdict on the code, the gates and the acceptance criteria alone. Leave
 
 ### Steps
 
-1. **Check the commit**: `git rev-parse HEAD` equals the expected commit, `git rev-list --count <base>..HEAD` shows one new commit for this milestone (or the count the caller expects), and `git status --porcelain` is empty. Any mismatch fails the verification.
+1. **Check the commit**: `git rev-parse HEAD` equals the expected commit, `git rev-list --count <base>..HEAD` shows one new commit for this milestone (or the count the caller expects, for a milestone that landed through a merge), and `git status --porcelain` is empty. Any mismatch fails the verification.
 2. **Run the gates**: run exactly the gate commands given, which already include the milestone's validation commands. The full suite runs once in the main tree before the push, so run it only when the gate commands are the full gates. Record pass or fail per gate and keep the last 30 lines of output of each failure.
 3. **Check the tree again**: if a gate changed tracked files (for example a formatter without a check flag), report the changed files as a failure. Do not revert or commit them.
 4. **Check acceptance criteria**: for each criterion, find the evidence in the commit (`git show --stat HEAD`, the code, the tests) and mark it met or unmet with a one-line reason. A criterion that can only be checked by a human is `unverifiable`, not met.

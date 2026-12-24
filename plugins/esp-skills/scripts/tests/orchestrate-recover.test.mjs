@@ -268,6 +268,16 @@ describe("each row of the recovery table", () => {
       null,
       ["critical", "critical-stop", "awaiting-human", 0]
     ]),
+    ...[
+      "Auto mode denied the merge of #7",
+      `The auto mode permission check denied the merge of ${PR}; the owner has to approve it`,
+      "PR 7 is ready, but auto mode blocked the merge"
+    ].map((summary) => [
+      `refused merge: ${summary}`,
+      () => report("01", { status: "awaiting-human", summary, pr: PR }),
+      null,
+      ["merge-denied", "ask-owner", "awaiting-human", 0]
+    ]),
     [
       "CI held for an approval",
       () =>
@@ -297,6 +307,22 @@ describe("each row of the recovery table", () => {
       // The unit itself runs again only when nothing has to happen first.
       assert.equal(starts().includes("01"), action === "resume");
     });
+
+  test("a refused merge names the ways of the owner, then lands once merged", () => {
+    report("01", {
+      status: "awaiting-human",
+      summary: "Auto mode denied the merge",
+      pr: PR
+    });
+    const { owner } = record("01").response;
+    assert.equal(owner.pr, PR);
+    assert.equal(owner.session.type, `Merge ${PR} now, without a human review`);
+    assert.match(owner.rule, /unit retry 01/);
+    const text = cli("brief");
+    assert.match(text, /in the session of child open 01 or on GitHub/);
+    github("MERGED");
+    assert.equal(record("01").status, "merged");
+  });
 
   test("any other failure is investigated", () => {
     report("01", { status: "failed", summary: "The dough never rose" });
@@ -648,12 +674,13 @@ describe("housekeeping after a merge", () => {
     assert.equal(entry("01").housekeeping.status, "done");
   });
 
-  test("a dirty checkout is left alone and named in the outcome", () => {
+  test("a dirty checkout keeps its changes and is named in the outcome", () => {
     merged();
     write(join(repo, "a.txt"), "changed\n");
     const out = record("01");
-    assert.equal(out.housekeeping.status, "skipped");
-    assert.ok(branches().includes("bake/01"));
+    assert.equal(out.housekeeping.status, "partial");
+    assert.ok(!branches().includes("bake/01"));
+    assert.equal(readFileSync(join(repo, "a.txt"), "utf8"), "changed\n");
     assert.deepEqual(
       cli("outcome").dirty.map((d) => [d.unit, d.repo_dir]),
       [["01", repo]]

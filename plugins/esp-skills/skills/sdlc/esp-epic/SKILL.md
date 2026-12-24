@@ -44,7 +44,7 @@ If the line above holds no arguments or an unreplaced placeholder, read them fro
 
 - This session orchestrates and writes: explorers and the reviewer return reports, and only this session edits the epic documents
 - The epic is for the orchestrator first: an index its reader refuses is never delivered. It holds what is true of the work (dependencies, files, exclusive resources, owner gates); the autonomy and the number of children of a run stay in the configuration
-- Parallel work is allowed, never a goal: never split a milestone or drop a dependency to gain it
+- Parallel work is found, never forced, at two levels: the milestones of the epic (esp-orchestrate ships several at once) and the tasks of one milestone (esp-ship builds several at once). Never split work or drop a dependency to gain it, and keep the sequence when it is the simpler plan (see Parallel Analysis)
 - The design holds the technical calls; the index holds the order and the rules of the milestones. A decision lives in one document (see Decisions in requirement-docs.md), and the index and the plans cite it by ID
 - A PRD's product decisions are settled: build on them, and ask again only when the code contradicts one or makes it far more costly (see Conflicts in Question Rounds)
 - Every milestone plan is self-contained: an agent that reads only the index and that plan, with the files it cites, can ship it. Each task carries its evidence (paths, findings, decisions) and its acceptance criteria
@@ -108,6 +108,16 @@ node <orchestrate.mjs of the brief> queue add --run-dir <run> --unit <unit> --ki
 
 Leave out `--blocks`: the work continues on the default, and the documents record it as an `assumed` decision (see Recording in question-rounds.md). Only a question with no safe default takes `--blocks <unit>`, and ends the work as the brief says.
 
+### Parallel Analysis
+
+Look at both levels while splitting the work, with the same test: two items can run together when neither needs the other's code, their files are disjoint, and they share no exclusive resource.
+
+- **Milestones**: what each one needs to be merged first, and the resources it uses. The orchestrator ships up to `orchestrate.max_parallel` (default `3`) at once, each in its own worktree and pull request
+- **Tasks of a milestone**: what each `T<n>` needs from another one. esp-ship builds up to `ship.max_parallel` (default `3`) at once, each on its own branch and worktree, and merges each into the milestone branch once it is verified
+- **Keep the sequence** when running together would cost more than it saves: a shared file to split only for that, an interface to freeze before either side is written, tasks so small that a worktree takes longer than the work, or a merge where two changes meet in the same logic. State it as a `**Depends**` or `(needs ...)` with its reason
+- **Shared groundwork first**: a type, a schema or a registry line that several items need goes in one early item when it is real work of its own, and the others depend on it
+- **Two maps show the result**: `### Milestone Map` in the index and `### Task Map` in each plan, generated from `(needs ...)`, `**Depends**`, `**Files**` and the exclusive resources. A wrong map means a wrong field: fix the field, never the map
+
 ### Several Repositories
 
 An epic can ship milestones in more than one repository. This one is its home: it holds the index and every plan, and the `## Repositories` section of the index lists the milestones of the others (see [loop-plan.md](../../../references/loop-plan.md)).
@@ -160,19 +170,27 @@ Update the loop prompt when a setting changed, and its `max_iterations` for the 
    - Done when every focus has reported, and each fact the plans need has a path or a source.
 5. **Align with the user**: run question rounds (see Question Rounds). With a design given as `[context]`, its decisions are settled like a PRD's. Done when no open point would change the design or a plan, or every one is in the questions document, or recorded as assumed in a non-interactive session.
 6. **Write the design**: read [design-template.md](references/design-template.md) and write `design-<slug>.md`, or update the design given as `[context]` or found in the folder. Remove every question the rounds answered from `questions-<slug>.md`, and add the ones left open (create the document when the folder has none). Done when every technical answer of the question rounds is in the design, every PRD requirement is covered, deferred or decided against in its Requirement Coverage, and every open point is in the questions document. With `--design-only`, validate the design as step 10 does for the design, review it (step 11, design only), and report (step 12).
-7. **Outline**: split the work into milestones: one pull request each, in one area of the code, with at most `max_milestones` tasks (about eight is the target), ordered so each one leaves the project working, with real dependencies only. Put shared groundwork in an early milestone, and a milestone that waits on an open question last or behind its spike.
+7. **Outline**: split the work into milestones: one pull request each, in one area of the code, with at most `max_milestones` tasks (about eight is the target), ordered so each one leaves the project working, with real dependencies only. Put shared groundwork in an early milestone, and a milestone that waits on an open question last or behind its spike. Find what can run together at both levels (see Parallel Analysis).
    - **Size**: each task becomes one milestone of the esp-ship run and one builder, so apply Milestone Size of [plan-format.md](../../../references/plan-format.md) to the tasks and to the split of the epic: rules and content before the wiring, a search on its own for one item or one set with its most tries and its fallback, and no reviewer score as an acceptance criterion.
    - **Worktree setup**: when the repository has none and the answers show the work needs one (see Ignored files), the first milestone adds it (`.worktreeinclude` and `worktrees.setup`, see [Worktree Setup](../../../README.md#worktree-setup)) and every later one needs it: the orchestrator reads the setup from the base branch for each new worktree. A repository that has a setup, or needs none, gets no such milestone.
    - **Owner gates**: a gate holds every milestone below it in the checklist, so place it as low as its dependents allow.
-   - Present the outline (number, title, branch, dependencies, exclusive resources, task count, the requirements each covers, the gates) and ask the user to approve or adjust it, unless the request already fixed the split. Done when the outline is approved or fixed by the request.
-8. **Write the index and the plans**: read [loop-plan.md](../../../references/loop-plan.md) and its two examples, and the earlier epics of the repository when the conventions explorer found any. Write the index (goal and sources with links to the PRD and the design, how the folder is organized, working a milestone with the loop settings, branches and pull requests, the milestones checklist with the order rules and a dependency graph when it branches, the parallel work, the decisions that bind every milestone each citing its `D<n>` or `P<n>`, deferred items, verified facts with their date, open questions as a link to the questions document, references), then one plan per milestone (branch, end state, required reading with the design, technical decisions citing their `D<n>`, the task checklist, one section per task with every field loop-plan.md lists, and the `R<n>` each task delivers). Each `**Validation**` line follows the test scope.
+   - Present the outline (number, title, branch, dependencies, exclusive resources, task count, the requirements each covers, the gates), then what can run together at each level, the milestones and the tasks inside each one, and what stays in sequence by choice with its reason, and ask the user to approve or adjust it, unless the request already fixed the split. Done when the outline is approved or fixed by the request.
+8. **Write the index and the plans**: read [loop-plan.md](../../../references/loop-plan.md) and its two examples, and the earlier epics of the repository when the conventions explorer found any. Write the index (goal and sources with links to the PRD and the design, how the folder is organized, working a milestone with the loop settings, branches and pull requests, the milestones checklist with the order rules and the Milestone Map, the parallel work, the decisions that bind every milestone each citing its `D<n>` or `P<n>`, deferred items, verified facts with their date, open questions as a link to the questions document, references), then one plan per milestone (branch, end state, required reading with the design, technical decisions citing their `D<n>`, the task checklist with the Task Map, one section per task with every field loop-plan.md lists, and the `R<n>` each task delivers). Each `**Validation**` line follows the test scope.
    - **`## Parallel Work`**: always write it, from the answers: the `**Mode**` line, then the exclusive resources by milestone. With `auto`, no other line of the index states a strict order. A pair of independent milestones that shares files has its reason here, in a sentence.
    - **`## Repositories`**: only when a milestone changes another repository, one list item per other repository (see Several Repositories).
-   - **Task files**: `**Files**` on every task, with the files or folders it changes: a missing list keeps its milestone from running beside any other.
+   - **Task files and dependencies**: `**Files**` on every task, with the files or folders it changes: a missing list keeps its milestone from running beside any other, and the task from running beside another task. `**Depends**` names each task whose code it needs, and nothing else.
+   - **Maps**: generate them once the documents are written, never by hand. The first command writes `### Milestone Map` after the milestones checklist, the second `### Task Map` after the task checklist of each plan not done:
+
+     ```bash
+     node "../../../scripts/orchestrate.mjs" map --epic <index> --project-dir <repo-root> --write
+     node "../../../scripts/plan.mjs" map <milestone file> --write
+     ```
+
    - **Owner gate rows**: `- [ ] **<what the owner does>** (needs <numbers>)`, with no link. Without `(needs ...)`, the gate waits on every row above it.
-   - Done when every milestone of the outline has its plan or its gate row, the index has its `## Parallel Work`, and every requirement of the PRD and every finding of the sources is covered by a task, deferred in the index, or decided against.
+   - Done when every milestone of the outline has its plan or its gate row, the index has its `## Parallel Work`, every map is written, and every requirement of the PRD and every finding of the sources is covered by a task, deferred in the index, or decided against.
+
 9. **Write the loop prompt**, the fallback runner, unless the epic spans several repositories: read [loop-prompt.md](references/loop-prompt.md) and fill its template into `prompt-<slug>-loop.md`. Done when it holds no `{{` and every slot has content.
-10. **Validate**: run the Checks of loop-plan.md on the index and every plan not done, and fix each plan until its import (check 3) prints `valid: true` with at most `max_milestones` milestones. Check the design and the questions document: every decision has its ID and date, every ID a plan or the index cites exists, the questions document holds only open questions and its `**Next ID**` is above every ID used. Check that every relative link resolves. Then read the epic as the orchestrator does (both commands write nothing; not with `--design-only`):
+10. **Validate**: run the Checks of loop-plan.md on the index and every plan not done, and fix each plan until its import (check 3) prints `valid: true` with at most `max_milestones` milestones. Check the design and the questions document: every decision has its ID and date, every ID a plan or the index cites exists, the questions document holds only open questions and its `**Next ID**` is above every ID used. Check that every relative link resolves. Write the maps again when a dependency, a file list or a title changed since, then run both map commands of step 8 with `--verify` in place of `--write`: each exits 0. Then read the epic as the orchestrator does (both commands write nothing; not with `--design-only`):
 
     ```bash
     node "../../../scripts/orchestrate.mjs" intake --epic <index> --project-dir <repo-root>
@@ -191,7 +209,7 @@ Update the loop prompt when a setting changed, and its `max_iterations` for the 
 
 ## Output Guidance
 
-A short report: the folder, the design, the milestones, the decisions, the parallel work (from step 10, with the dependencies from `depends_on`), what is left open, and how to start the epic: the orchestrator first, the loop as the fallback.
+A short report: the folder, the design, the milestones, the decisions, the parallel work (from step 10, with the dependencies from `depends_on` and the tasks that run together from the Task Maps), what is left open, and how to start the epic: the orchestrator first, the loop as the fallback.
 
 ```markdown
 ### Epic: Post follow-up (8 milestones)
@@ -208,6 +226,7 @@ A short report: the folder, the design, the milestones, the decisions, the paral
 
 - 02 and 03: both change `src/api/routes.ts`
 - 04 and 05: both use port 5173
+- Tasks: 03 (T2, T3) and 06 (T1, T2, T4) build some at the same time, the other milestones build theirs in order
 - Dependencies: 01 comes before every other milestone, 05 needs 02, 06 needs 04, 07 needs 03 and 05, 08 needs 07
 
 **Questions**: 3 rounds, 14 answered (2 questions for engineering from the PRD). **Review**: 9 findings, 6 fixed, 2 answered, 1 rejected (already covered by 03 T4)

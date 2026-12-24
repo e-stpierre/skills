@@ -493,8 +493,8 @@ function readShip(path) {
  * The housekeep.mjs options of a merged unit, or a skipped result when its
  * base is unknown. The worktrees removed are the run's own: the one of its
  * background child and the one of its esp-ship run, never a Desktop worker's,
- * which the pool reuses. A Desktop worker keeps the branch of its last unit
- * checked out until its next unit, so that branch is left in place.
+ * which the pool reuses. A Desktop worker may still have the branch of its last
+ * unit checked out (its esp-ship run tidies it), so that branch is left alone.
  */
 export function housekeepOptions(dir, unit, entry, pull) {
   const ship = readShip(
@@ -528,7 +528,8 @@ export function housekeepOptions(dir, unit, entry, pull) {
           [background ? child.worktree : null, ship?.worktree].filter(Boolean)
         )
       ],
-      rebases: []
+      rebases: [],
+      keepOther: true
     }
   };
 }
@@ -593,7 +594,7 @@ export function housekeepingIssues(state, graph) {
   for (const unit of graph.units) {
     const h = state.units[unit.id]?.housekeeping;
     if (!h) continue;
-    if (h.status === "skipped" && h.reason === "dirty")
+    if (h.reason === "dirty")
       dirty.push({ unit: unit.id, repo_dir: unit.repo_dir, files: h.files });
     else if (["partial", "failed"].includes(h.status))
       issues.push({

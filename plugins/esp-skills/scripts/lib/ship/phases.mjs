@@ -23,6 +23,7 @@ import {
   reviewPlan,
   reviewSkipReason
 } from "./review-gate.mjs";
+import { needsCleanup } from "./cleanup.mjs";
 import { reviewLoop } from "./review-loop.mjs";
 import { prOptions } from "./tail.mjs";
 import {
@@ -590,6 +591,10 @@ export function resumeRun(dir, env = process.env, options = {}) {
       if (s.halt?.key === "critical-security") s.review_rerun_at = at;
       s.stop = null;
       s.halt = null;
+      // A cleanup that left something gets another try.
+      if (s.cleanup && s.cleanup.status !== "done") delete s.cleanup;
+      // Its pull request may have merged since the run ended.
+      if (s.pr && s.branch && !s.cleanup) s.cleanup_due = true;
       gateRetries = grantGateRetries(s);
       // A pause did not use up the attempts: it goes on with those left.
       if (lifted.some((l) => l.status !== "paused") && grantCiAttempts(s))
@@ -739,6 +744,12 @@ export function dispatch(dir, state, at, config) {
   // example a pull request merged after a long human merge wait) keeps its
   // outcome instead of halting on the wall time it no longer spends.
   const phase = nextPhase(state);
+  if (!phase && needsCleanup(state))
+    return {
+      action: "cleanup",
+      cwd: state.repo_dir ?? state.project_dir,
+      reason: `tidy the local branch and worktrees once ${state.pr} is merged`
+    };
   if (!phase)
     return { action: "finish", reason: "every phase is done or skipped" };
   const budget = budgetCheck(state, at);

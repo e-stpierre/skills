@@ -31,7 +31,7 @@ Applied meanwhile: a. Depends on it: 04, and 05 which reads its config.
 
 Send a push with `PushNotification` only for the kinds in `orchestrate.notify` (default `question`, `critical`, `finished`):
 
-- **`question`**: a question the owner has to answer. One push per batch of questions. A child that waits on a permission prompt counts as one: `Action needed: unit 04 waits on a permission prompt (git push). Open it on the PC - bakery-storefront`
+- **`question`**: a question the owner has to answer. One push per batch of questions. A child that waits on a permission prompt counts as one: `Action needed: unit 04 waits on a permission prompt (git push). Open it on the PC - bakery-storefront`. So does a refused merge: `Action needed: auto mode refused to merge PR 27. Merge it on GitHub, or answer in worker W1 - bakery-storefront`
 - **`critical`**: a critical stop (`critical add` prints the push text to use)
 - **`finished`**: the end of the run (step 9 of the skill)
 
@@ -57,6 +57,8 @@ A message of the owner is handled at step 2 of the turn it starts, after `brief`
 | `resume`, `go`                                      | Log a decision, then step 3 of the loop: the `start` actions of the brief                                                                                                                                                                                                                                                                                                                                                                          | The units held by the pause                                                                                                  |
 | `stop`                                              | Log a decision and write it into the notes (`runs.mjs notes --append "stopped by the owner: start nothing, end the run with the status canceled once no child runs" --from operator`). Start nothing new; let the running children finish, then step 9 of the skill with the run status `canceled` once `brief` shows no running child (`outcome` stays `running` while units are pending). `child stop <unit>` only when asked to stop a unit now | Running children finish; no unit starts, no retry, no recovery                                                               |
 | A new task: `also fix the date format`              | `unit add <id> --kind fix\|investigate --brief <text>`, or `queue add --unit orchestrator --kind idea --title <text>` when it is not for this run                                                                                                                                                                                                                                                                                                  | The new unit; it blocks nothing unless `--blocks` names a unit                                                               |
+
+An approval of a refused merge (`merge-denied`) written here is none of these: it cannot reach the child. Give the ways of [recovery.md](recovery.md) again.
 
 A message that fits none of these is a question from the owner: answer it from `brief`, `show` or `outcome`, and change nothing.
 

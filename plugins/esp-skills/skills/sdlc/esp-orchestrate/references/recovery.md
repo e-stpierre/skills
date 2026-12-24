@@ -49,8 +49,8 @@ A pull request the owner merged by hand lands with `record --unit <unit>` whatev
 ### `conflict`: A Rebase or Merge Conflict
 
 - **Facts**: the branch of the unit, its pull request, the files in conflict (from the report or the esp-ship blockers), and whether another unit merged the other side
-- **First response**: `unit add <fix-id> --kind fix --branch <unit-branch> --blocks <unit> --title "Resolve the conflict of <unit>" --brief "<files> conflict with <what merged>: rebase on the latest base, resolve, run the gates, push"`. Rate its difficulty (see Difficulty and Models), then the unit resumes after it. Never resolve a conflict in this session
-- **Next child**: the fix gets the files and the merged pull request that caused it. The resumed unit gets a note that its branch was rebased by the fix
+- **First response**: `unit add <fix-id> --kind fix --branch <unit-branch> --blocks <unit> --title "Resolve the conflict of <unit>" --brief "<files> conflict with <what merged>: merge the latest base into the branch, resolve so that both changes keep working, run the gates, push"` (a rebase instead when the repository lands pull requests by rebase). Rate its difficulty (see Difficulty and Models), then the unit resumes after it. Never resolve a conflict in this session
+- **Next child**: the fix gets the files and the merged pull request that caused it. The resumed unit gets a note that the fix brought the base into its branch
 - **Stop trying**: at `max_recoveries`. A conflict that comes back on the same files after a fix means two units should not overlap: hold the next one with a note, and run them in sequence
 
 ### `verification`: Verification or Gate Attempts Used Up
@@ -64,7 +64,7 @@ A pull request the owner merged by hand lands with `record --unit <unit>` whatev
 
 - **Facts**: the failing check and test, whether the branch touches its files, and whether the same check fails on the base branch (the investigation answers this)
 - **First response**: `unit add <inv-id> --kind investigate --blocks <unit> --brief "CI fails on <test>, which <unit> did not touch: is the base branch broken? Evidence: <check URL>"`. When the result says the base branch is broken: one `fix` unit with no `--branch` (it ships its own pull request through esp-ship), `--blocks` every unit the failure stops. Reuse an open fix from `response.open_units` before adding another
-- **Next child**: each blocked unit gets a note naming the fix pull request, so it rebases after the merge instead of fixing the test itself
+- **Next child**: each blocked unit gets a note naming the fix pull request, so it brings the base in after the merge instead of fixing the test itself
 - **Stop trying**: at `max_recoveries` for the unit. A base fix that fails is recovered as its own unit; never add a second fix for the same broken test
 
 ### `pr-blocked`: The Pull Request Cannot Merge Yet
@@ -101,6 +101,18 @@ A pull request the owner merged by hand lands with `record --unit <unit>` whatev
 - **First response**: ask the owner to answer the prompt in that session, with the command of `child open <unit>`. Record nothing until it moves. Never stop it to start a child with wider permissions. Does not count
 - **Next child**: none; the same child continues
 - **Stop trying**: never on a default: the prompt waits for the owner, and the outcome lists it while it does
+
+### `merge-denied`: Auto Mode Refused the Merge
+
+- **Facts**: the report says that auto mode, or the permission check, denied the merge. The pull request is ready, and nothing failed. Auto mode takes consent only from the owner's own words in the session that merges, or from a rule in the owner's settings
+- **First response**: tell the owner, with a push when `question` is in `orchestrate.notify`, and give the three ways of `response.owner`, the first two for now and the third for good:
+  1. **In the session of the child**: open it with `session.open`, and type `session.type` there. The words name the pull request and the missing review, which auto mode asks for
+  2. **On GitHub**: merge the pull request
+  3. **The merge rule**: run `merge-rule` and give its `paste`. Once the owner added it, `unit retry <unit>`: the child resumes and merges. When it is refused again, its session may have read the settings before the change: use one of the first two ways
+- **What never works**: an approval the owner gives in this session. When they answer here, say so and give the ways again. Do not note it, message it to the child, raise a queue item for it or retry the unit on it. Never merge it from this session either
+- **After the merge**: the `pr-merged` event comes by itself. `record --unit <unit>` lands the unit, then release its worker. Does not count
+- **Next child**: nothing new
+- **Stop trying**: never on a default. The outcome lists the pull request while it waits
 
 ### `usage-limit`: The Account Reached Its Usage Limit
 
@@ -153,17 +165,18 @@ A `release` unit has no child, so `record` never reads it: `wait record` stops i
 
 The stops that end an unattended loop, and the one response each gets here:
 
-| Cause                                                          | Case           | Response                                                                                            |
-| -------------------------------------------------------------- | -------------- | --------------------------------------------------------------------------------------------------- |
-| Rebase conflict, in a tracked log file or a content file       | `conflict`     | `fix` unit on the branch: resolve, gates, push; then the unit resumes                               |
-| Time budget reached with the work nearly done                  | `time-budget`  | `resume` (tasks were finished since the last start)                                                 |
-| Verification attempts used up, with the fix already committed  | `verification` | `investigate` (`low`) to confirm, its result as a note, then resume                                 |
-| Failing checks, open threads or requested changes              | `pr-blocked`   | `resume` once with a fresh worker, then the owner                                                   |
-| A failing test that came from the base branch                  | `ci`           | `investigate`, then one `fix` pull request on the base that blocks every affected unit, then resume |
-| An acceptance criterion that cannot be met, or a design choice | `decision`     | Queue item and `decide`: at `ask-important`, ask the owner and continue on the default              |
-| GitHub billing, or a missing production secret                 | `critical`     | `critical add` with a check, push; the units resume on `critical-cleared`                           |
+| Cause                                                           | Case           | Response                                                                                            |
+| --------------------------------------------------------------- | -------------- | --------------------------------------------------------------------------------------------------- |
+| Conflict with the base, in a tracked log file or a content file | `conflict`     | `fix` unit on the branch: resolve, gates, push; then the unit resumes                               |
+| Time budget reached with the work nearly done                   | `time-budget`  | `resume` (tasks were finished since the last start)                                                 |
+| Verification attempts used up, with the fix already committed   | `verification` | `investigate` (`low`) to confirm, its result as a note, then resume                                 |
+| Failing checks, open threads or requested changes               | `pr-blocked`   | `resume` once with a fresh worker, then the owner                                                   |
+| A failing test that came from the base branch                   | `ci`           | `investigate`, then one `fix` pull request on the base that blocks every affected unit, then resume |
+| An acceptance criterion that cannot be met, or a design choice  | `decision`     | Queue item and `decide`: at `ask-important`, ask the owner and continue on the default              |
+| Auto mode refused the merge of a ready pull request             | `merge-denied` | The owner answers in the session of the child, merges on GitHub, or adds the merge rule             |
+| GitHub billing, or a missing production secret                  | `critical`     | `critical add` with a check, push; the units resume on `critical-cleared`                           |
 
-Only the last two need the owner, and only the last one stops work while it waits.
+Only the last three need the owner. A refused merge and a critical stop hold their unit while they wait.
 
 ## Difficulty and Models
 

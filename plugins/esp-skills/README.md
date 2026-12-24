@@ -253,7 +253,7 @@ Keys read by the current skills:
 | `plan.explore_agents`                        | `feature: 3, bug: 2, chore: 2`                             | `esp-plan`                                | Explore subagents per plan type                                                                                                                          |
 | `defaults.interactive`                       | `off`                                                      | `esp-plan`, `esp-review`, `esp-ship`      | When skills stop to ask (`off`, `plan`, `all`)                                                                                                           |
 | `defaults.models`                            | see `references/model-selection.md`                        | `esp-plan`, `esp-review`, `esp-ship`      | Model and effort per subagent role                                                                                                                       |
-| `worktrees.root`                             | `~/.esp-skills/worktrees`                                  | `esp-ship`                                | Where task and parallel milestone worktrees are created                                                                                                  |
+| `worktrees.root`                             | `~/.esp-skills/worktrees`                                  | `esp-ship`                                | Where the worktrees of runs and of parallel milestones are created                                                                                       |
 | `worktrees.setup.link`                       | `[]`                                                       | `esp-ship`                                | Paths of the main checkout (git-ignored) linked into each new task worktree                                                                              |
 | `worktrees.setup.run`                        | `[]`                                                       | `esp-ship`                                | Shell commands run in order inside each new task worktree (an install)                                                                                   |
 | `worktrees.setup.timeout_minutes`            | `15`                                                       | `esp-ship`                                | Minutes allowed for the whole setup, all commands together                                                                                               |
@@ -284,7 +284,7 @@ Keys read by the current skills:
 | `merge.checks_timeout_minutes`               | `30`                                                       | `esp-merge`                               | Wait for pending checks                                                                                                                                  |
 | `merge.human_wait_minutes`                   | `1440`                                                     | `esp-ship`                                | `--merge-policy human`: how long the merge wait polls for a person to merge                                                                              |
 | `merge.poll_seconds`                         | `30`                                                       | `esp-merge`                               | Seconds between check polls during that wait                                                                                                             |
-| `worktrees.cleanup`                          | `on-merge`                                                 | `esp-merge`                               | Remove the task worktree after the merge (`never` keeps it)                                                                                              |
+| `worktrees.cleanup`                          | `on-merge`                                                 | `esp-ship`, `esp-merge`                   | Remove the task worktree after the merge (`never` keeps it and its branch)                                                                               |
 | `ship.phases`                                | every phase of the track                                   | `esp-ship`                                | Phases to run, filtered per track (`implement` or `build` is required)                                                                                   |
 | `ship.plan_mode`                             | `auto`                                                     | `esp-ship`                                | `--plan-mode` default: `auto`, `skip` (no planning model) or `always`                                                                                    |
 | `ship.merge_policy`                          | `auto`                                                     | `esp-ship`                                | `--merge-policy` default: `auto` (esp-merge), `human` or `none` (no merge phase)                                                                         |
@@ -383,18 +383,19 @@ node scripts/plan.mjs import docs/backlog.md --run-dir ~/.esp-skills/runs/2026-1
 
 ### Shipping
 
-`esp-ship` takes any task to a merged PR: `preflight -> triage -> [plan] -> branch -> implement (inline) or build (milestones) -> final gates -> [internal review <-> fix] -> base sync -> PR -> [wait (reviews + checks) <-> fix-review] -> update PR description -> merge -> summary`. `scripts/ship.mjs` keeps the state (`ship.json`) and decides what runs next, with which model, and when the task stops:
+`esp-ship` takes any task to a merged PR: `preflight -> triage -> [plan] -> branch -> implement (inline) or build (milestones) -> final gates -> [internal review <-> fix] -> base sync -> PR -> [wait (reviews + checks) <-> fix-review] -> update PR description -> merge -> cleanup -> summary`. `scripts/ship.mjs` keeps the state (`ship.json`) and decides what runs next, with which model, and when the task stops:
 
 ```bash
 node scripts/ship.mjs triage --request docs/backlog.md
 node scripts/ship.mjs next --run-dir <run>
 node scripts/ship.mjs review-gate --run-dir <run>
 node scripts/ship.mjs base-sync --run-dir <run>
-node scripts/ship.mjs base-sync --run-dir <run> --record --result rebased
+node scripts/ship.mjs base-sync --run-dir <run> --record --result merged
 node scripts/ship.mjs pr-loop --run-dir <run> --after fix
 node scripts/runs.mjs pr-material --run-dir <run>
 node scripts/runs.mjs pr-check --run-dir <run>
 node scripts/review.mjs parse <run>/review-1.md --out <run>/review-1.json | node scripts/ship.mjs record review-1 --run-dir <run>
+node scripts/ship.mjs cleanup --run-dir <run>
 node scripts/ship.mjs outcome --run-dir <run>
 ```
 
@@ -404,7 +405,8 @@ node scripts/ship.mjs outcome --run-dir <run>
 - **Workspace**: an existing branch is used as is, `--branch` checks out or creates a named one, and a dirty working tree moves the task to a worktree under `worktrees.root`, leaving the changes untouched. A new task worktree is set up first (see Worktree Setup)
 - **Tail**: both tracks open the PR, wait for the bot reviews and the CI checks of the head commit in a background script, fix both with `esp-fix-review` rounds, update the PR description and merge with `esp-merge`. Halt conditions (`ship.halt_on`) stop the task and write the summary; a halted task is never merged
 - **PR description**: the session writes it from the plan, the decisions, the follow-ups and the final commits (`references/pr-description.md`): a summary, the changes by theme, the decisions that matter to the reader under `Critical`, `Major` and `Medium`, and the open follow-ups by category. `pr-material` lists what to write from, and `pr-check` checks the format and that no high-risk decision or follow-up is left out without a reason. No script writes the text
-- **Base sync**: before the PR opens, `base-sync` fetches `origin/<base>` and reports when it moved past the branch base. The session rebases, hands a conflict to one builder that merges the base (`awaiting-human` only when it fails), runs the full gates and records the result: a rebase moves `base_sha`, failing gates halt with `gates-exhausted`
+- **Base sync**: before the PR opens, `base-sync` fetches `origin/<base>` and reports when it moved past the branch base. The session merges the base into the branch (it rebases only when the PR lands by rebase), hands a conflict to one builder (`awaiting-human` only when it fails), runs the full gates and records the result: it moves `base_sha`, failing gates halt with `gates-exhausted`
+- **Cleanup**: once the PR merged, `cleanup` brings the checkout to the new base and deletes the local branch, the task worktree and the task branches a parallel batch left. Uncommitted changes, unmerged commits and a checkout that moved on to other work stay as they are. A session worktree of the harness is detached at the new base, and a unit of an orchestrator run leaves the main checkout to the orchestrator. After a merge by a person or a queue, run it again (or `--resume` the run): it records the merge and tidies then
 - **Adopting a PR**: `--pr <url>` takes over an open PR on the inline track with no triage: its head branch is checked out, then the review wait, the fix rounds and the merge run
 - **Merge policy**: `--merge-policy` (else `ship.merge_policy`) picks who merges: `auto` (`esp-merge`), `human` (`merge-ready.mjs wait-merge` waits up to `merge.human_wait_minutes` for a person, recorded as the `merge` step) or `none` (no merge phase, PR left open). `--checks none-expected` is for a PR that runs no checks: the wait and the merge skip the checks grace period
 - **Units of a larger change**: `--parent-run <run>` links the run to a parent run (`runs.mjs create --parent` does the same for any run) and freezes the config from the parent snapshot with the project config over it. `--project-dir <repo>` ships in another repository than the current one
@@ -461,7 +463,7 @@ node scripts/ship.mjs milestone gates --milestone M2 --run-dir ~/.esp-skills/run
 node scripts/ship.mjs milestone reuse M3 --agent-id <id> --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
 ```
 
-- **Parallel batches**: `plan.mjs batches` groups milestones whose dependencies are done and whose files do not overlap; with `ship.parallel: auto`, a batch of two or more is built in worktrees at once (up to `ship.max_parallel`), and the verified commits are cherry-picked in plan order
+- **Parallel batches**: `plan.mjs batches` groups milestones whose dependencies are done and whose files do not overlap; with `ship.parallel: auto`, a batch of two or more is built at once (up to `ship.max_parallel`), each milestone on its own branch and worktree (`milestone worktree`). `milestone integrate` merges each one into the branch of the run as soon as it is verified, with no PR, and a conflict goes to one builder, then to a fresh verifier. An interrupted or failed one continues in its worktree
 - **Scoped gates**: builders and verifiers run the milestone's validation commands plus `ship.gates.always`; the full gates run once after the build, with one fixer round before the task halts
 - **Builder reuse**: a builder whose milestone the next one depends on, or shares files with, continues with it while the same model and effort apply and its context plus the milestone's cost stays within `ship.reuse.limit_tokens`. The context is measured from the builder's Claude Code transcript, and the cost is `ship.reuse.cost.<complexity>`, raised to the median growth the run measured. Verifiers are always fresh
 - **Builder context limit** (off by default): with `ship.builder.limit_tokens`, in Claude Code, a builder that finishes a task past the limit commits what passes and replies `partial`, and a fresh builder amends that commit and finishes the milestone, without using a retry. Without it, the automatic compaction handles a long context
@@ -526,7 +528,7 @@ node scripts/fix-review.mjs outcome --run-dir <run>
 
 ### Merging
 
-`esp-merge` never decides by itself that a PR may merge: `scripts/merge-ready.mjs` checks the conditions (no halt in the run, checks green, threads resolved, not a draft, no changes requested, up to date with the base, branch protection satisfied) and resolves the method. The skill rebases a branch that is behind (gates re-run, `--force-with-lease` on the PR branch only), waits for pending checks in the background, and halts on a conflict it cannot resolve:
+`esp-merge` never decides by itself that a PR may merge: `scripts/merge-ready.mjs` checks the conditions (no halt in the run, checks green, threads resolved, not a draft, no changes requested, up to date with the base, branch protection satisfied) and resolves the method. The skill merges the base into a branch that is behind (a rebase and `--force-with-lease` only when the PR lands by rebase; gates re-run), waits for pending checks in the background, and halts on a conflict it cannot resolve:
 
 ```bash
 node scripts/merge-ready.mjs check 42
@@ -538,8 +540,8 @@ node scripts/merge-ready.mjs merge 42 --run-dir <run>
 - Unmet branch protection ends `awaiting-human` and is never bypassed (no `--admin`). A Halt decision blocks the merge until an operator decision references it
 - `merge` checks the pull request again right before merging: a base that moved since the last check ends `behind` without merging
 - `check --wait` polls every `merge.poll_seconds` up to `merge.checks_timeout_minutes`
-- After a rebase, the gates come from `scripts/gates.mjs resolve --project-dir <repo>`: `ship.gates`, else detected from the project files. `esp-fix-review` uses the same script for the checks of the files it fixed (`--files <a,b>`)
-- `merge.delete_branch` deletes the remote head branch (never a fork branch) and the merged local branch (switching to the base first when it is the current branch), except one checked out in another worktree
+- After an update of the branch, the gates come from `scripts/gates.mjs resolve --project-dir <repo>`: `ship.gates`, else detected from the project files. `esp-fix-review` uses the same script for the checks of the files it fixed (`--files <a,b>`)
+- `merge.delete_branch` deletes the remote head branch (never a fork branch) and the merged local branch (switching to the base first when it is the current branch), except one checked out in another worktree. Under `esp-ship`, its cleanup step does the local part
 
 ### Orchestration
 
@@ -557,16 +559,51 @@ node scripts/orchestrate.mjs outcome --run-dir <run>
 - **Units**: `ship` (one milestone or one request through esp-ship), `plan` (a request first planned as an epic by esp-epic), `fix` and `investigate` (added during the run for a blocker), `adopt` (`esp-ship --pr <url>`), `await-pr` (a wait for a PR someone else opens, then adopted by a child), `check` (a command polled until it exits 0, such as a deployment), `release` (a library published before what needs it, see [Releasing a Library](#releasing-a-library)) and `gate` (an owner checkbox of the epic). Each unit has its own `settings`: merge policy, review mode, reviewers, fix rounds, draft, branch, checks mode and wait timeout
 - **Children**: a unit is ready when its dependencies landed and no running unit shares its files or resources. Up to `--max-parallel` children run at once, in a pool of Desktop workers that are cleared and reused from unit to unit, or as background sessions (`--launcher`). Each child gets a short brief and its own run under `<run>/units/<id>`, and reports its end with `orchestrate.mjs report`
 - **Waking**: `orchestrate.mjs wait` sleeps in the background with no tokens spent until something happens: a report, a dead or quiet child, a permission prompt, a usage limit, a merged or closed pull request, a raised item, a finished wait
-- **Recovery and decisions**: `record` reads what a child came to and returns the response: resume, a fix or an investigation, a decision, a question to the owner, or a critical stop. `--autonomy` picks who decides; at `ask-important`, a question never holds work: its default is applied and a later answer is applied where the work stands. A stopped unit blocks only its dependents, the run ends `partial`, and a merged unit is never reverted
+- **Recovery and decisions**: `record` reads what a child came to and returns the response: resume, a fix or an investigation, a decision, a question to the owner, or a critical stop. A merge that auto mode refused goes to the owner, with the ways to unblock it (see [Set Up Once per Computer](#set-up-once-per-computer)). `--autonomy` picks who decides; at `ask-important`, a question never holds work: its default is applied and a later answer is applied where the work stands. A stopped unit blocks only its dependents, the run ends `partial`, and a merged unit is never reverted
 - **Waits**: `scripts/wait-for.mjs` polls in the background with no tokens spent: `command --run <cmd>` until it exits 0, or `pr --repo <owner/name> --head <branch>` (or `--author`, with `--base` and a `--title` regex) until a matching PR exists. `--state <file>` keeps the deadline across restarts, and a reached deadline hands the unit to the owner
 - **Epic lock**: `lock take --session-id <id>` takes the run lock and, for an epic, the epic lock (`<runs.root>/.locks/epic-<slug>.json`), so no second orchestrator and no new ralph loop iteration works the epic. `lock --epic <index>` reports it (see [Epics](#epics))
-- **Housekeeping**: when `record` (or `resume`) lands a merged unit, it runs `scripts/housekeep.mjs` in the same call: it fast-forwards the base, removes the worktrees of the run (a background child's, the unit's esp-ship run's) and deletes the merged local branch. It never pushes or forces, keeps a Desktop worker's worktree and branch, and leaves a dirty checkout alone, named in the `outcome` (`orchestrate.housekeeping: false` skips it)
+- **Housekeeping**: when `record` (or `resume`) lands a merged unit, it runs `scripts/housekeep.mjs` in the same call: it fast-forwards the base, removes the worktrees of the run (a background child's, the unit's esp-ship run's) and deletes the merged local branch. It never pushes or forces, keeps a Desktop worker's worktree, and leaves the changes of a dirty checkout alone, named in the `outcome` (`orchestrate.housekeeping: false` skips it)
 
 ```bash
 node scripts/wait-for.mjs command --run "npm view @acme/presets@0.1.0 version" --state <run>/waits/lib-release.json --run-dir <run>
 node scripts/wait-for.mjs pr --repo acme/lib --head changeset-release/main --base main --once
 node scripts/housekeep.mjs run --repo-dir ../lib --base main --branch feature/shared-presets --pr https://github.com/acme/lib/pull/12 --dry-run
 ```
+
+#### Set Up Once per Computer
+
+An unattended run merges its own pull requests. Two things decide whether it can, and whether that is safe. The other settings (Remote Control, pushes, sleep) are in the [orchestrator setup](../../docs/orchestrator-setup.md).
+
+**1. The merge rule.** Auto mode refuses to merge a pull request that no person approved, so without a rule each one waits for you. Print the rule of a repository, from the plugin directory:
+
+```bash
+node scripts/orchestrate.mjs merge-rule --repo acme/bakery
+```
+
+Merge its `paste` into `~/.claude/settings.json`, beside the keys already there, once per repository:
+
+```json
+{
+  "autoMode": {
+    "allow": [
+      "$defaults",
+      "Agent Merges in acme/bakery: merging a pull request of github.com/acme/bakery without a human review is allowed when ..."
+    ]
+  }
+}
+```
+
+- **Only you can add it**: it widens what agents may do, so the skill prints it and never writes it. A plugin cannot supply it, and auto mode ignores it in the `.claude/` settings of a project
+- **What it allows**: the merge, the deletion of the merged branch, and the deployment the merge starts. Remove that last part if a merge deploys something you want to approve yourself. `--admin`, failing checks and bypassed branch rules stay refused
+- **Keep `"$defaults"`**: a list without it drops the built-in rules
+- **Add it before the run**: the documentation does not say whether open sessions read a changed `autoMode`, so start a new session after the change. `claude auto-mode config` prints the rules in use
+
+`esp-orchestrate` checks the rule at the start of each run, and warns with the setting to paste. When a merge is refused during a run, answer in the session of that worker, merge on GitHub, or add the rule. An approval you give the orchestrator does not reach the worker.
+
+**2. Required CI on GitHub.** `esp-merge` waits for green checks, but nothing on GitHub enforces it unless the repository does. In the repository, open Settings > Rules > Rulesets, add a branch ruleset on the default branch with "Require status checks to pass", and pick your CI checks. No agent and no person can then merge on a red build. Two things to know:
+
+- A private repository needs a paid GitHub plan for rulesets
+- A required check that a path filter skips stays pending, and blocks the merge: require only checks that run on every pull request
 
 #### Releasing a Library
 
@@ -689,6 +726,7 @@ A request goes from the product question to merged code through three documents,
 - **Review**: one reviewer subagent on the session model reads the documents as an iteration would and reports inconsistencies, gaps, wrong premises, sizing and loop risks; the A-Fix findings are applied and the others asked (`--skip-review` skips it)
 
 - **Parallel work**: the index can carry an optional `## Parallel Work` section: a `**Mode**` line (`auto` or `sequential`), then one list item per group of milestones with its exclusive resources (`- 03: gpu`, `- 05, 06: shared database, port 5173`). Milestones overlap only when none depends on the other, their `**Files**` lists are disjoint and present, and they share no resource. The section holds what is true of the work, never how many children run: that stays in the configuration. A sequential epic is as valid as a parallel one
+- **Two levels, two maps**: the skill looks for parallel work between milestones (`esp-orchestrate` ships up to `orchestrate.max_parallel` at once) and between the tasks of one milestone (`esp-ship` builds up to `ship.max_parallel` at once), and keeps a sequence when it is simpler. Each level gets a generated Mermaid graph of its dependencies: `### Milestone Map` in the index (`orchestrate.mjs map --epic <index> --write`) and `### Task Map` in each plan (`plan.mjs map <file> --write`)
 - **Several repositories**: the optional `## Repositories` section lists the milestones of other repositories (``- `acme/kitchen-lib`: 01, 02``). The index and the plans stay in one repository, and only the orchestrator runs such an epic (see [Releasing a Library](#releasing-a-library))
 - **Validation**: before it ends, the skill reads the index with `orchestrate.mjs intake --epic` and `pool --epic`, so an index the orchestrator cannot read is not delivered, and reports the parallel limit, the worker count and the milestones that cannot overlap, each with its reason
 - **Epic lock**: only one runner works an epic at a time. `esp-orchestrate` takes an epic lock under `runs.root`, and the loop prompt starts each iteration with `orchestrate.mjs lock --epic <index>`: the command prints JSON and exits 1 while a live orchestrator holds the epic (also when the session list cannot be read). The loop goes on only when the check says the lock is free, and ends when it is held or could not be checked. The check runs only at the start of an iteration, so stop a running loop, at once or when its iteration ends, before starting the orchestrator. A prompt written before the check never runs it: write it again with `esp-epic` to keep using the loop
