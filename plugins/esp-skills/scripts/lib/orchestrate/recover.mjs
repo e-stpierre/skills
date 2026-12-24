@@ -18,7 +18,7 @@
 
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { appendDecision, now } from "../../runs.mjs";
+import { appendDecision, markRunMerged, now } from "../../runs.mjs";
 import {
   configOf,
   FINISHED,
@@ -449,6 +449,10 @@ function land({ dir, graph, unit }, { pull, pr, result }, env) {
     },
     env
   );
+  if (pull) {
+    const entry = readState(dir).units[unit.id];
+    markRunMerged(shipDirOf(dir, unit, entry), { pr: pull.url }, env);
+  }
   const housekeeping = pull ? housekeepUnit(dir, unit.id, { pull }, env) : null;
   return {
     unit: unit.id,
@@ -613,6 +617,18 @@ function recordUnit(options, env) {
     given === "usage-limit" &&
     entry.status === "pending" &&
     entry.recovery?.case === "usage-limit";
+  // Its child was still at work when the unit landed: tidy up now.
+  if (entry.housekeeping?.status === "deferred" && !given) {
+    const housekeeping = housekeepUnit(dir, id, {}, env);
+    return {
+      unit: id,
+      case: null,
+      status: entry.status,
+      pr: entry.pr,
+      housekeeping,
+      response: { action: "none", note: "The unit landed" }
+    };
+  }
   if (entry.status !== "running" && !again) {
     const landed = given
       ? null

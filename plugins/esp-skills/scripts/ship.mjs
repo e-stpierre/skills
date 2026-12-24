@@ -51,7 +51,12 @@ import { cmdCleanup } from "./lib/ship/cleanup.mjs";
 import { reviewLoop } from "./lib/ship/review-loop.mjs";
 import { readState, runDirOf, ShipError } from "./lib/ship/state.mjs";
 import { cmdRecord } from "./lib/ship/steps.mjs";
-import { cmdHalt, cmdOutcome, cmdPrLoop } from "./lib/ship/tail.mjs";
+import {
+  cmdHalt,
+  cmdOpenFailures,
+  cmdOutcome,
+  cmdPrLoop
+} from "./lib/ship/tail.mjs";
 import { cmdFinalGates } from "./lib/ship/gates.mjs";
 import { cmdReviewGate } from "./lib/ship/review-gate.mjs";
 import { cmdTriage } from "./lib/ship/triage.mjs";
@@ -100,6 +105,8 @@ Commands:
   review-loop          Internal review loop state: review, fix, done, stop or halt
   pr-loop              Pull request rounds after a step (--after wait|fix|merge): wait, fix, merge,
                        repair (a blocked merge: the fix rounds are open again), done or stop
+  open-failures        The checks earlier runs of the repository left failing; --clear <command>
+                       removes one that passes. milestone init imports them, outcome adds to them
   workspace            Branch phase: pick the workspace (checkout, existing-branch, worktree) from
                        --branch <name>, the current branch, the dirty files and ship.dirty_tree,
                        and apply it; without a branch name it may return action name-branch.
@@ -387,7 +394,9 @@ export function run(argv, env = process.env) {
     case "halt":
       return { output: cmdHalt(options, env) };
     case "outcome":
-      return { output: cmdOutcome(options) };
+      return { output: cmdOutcome(options, env) };
+    case "open-failures":
+      return { output: cmdOpenFailures(options, env) };
     case "milestone":
       return runMilestone(args[0], args.slice(1), options, env);
     default:

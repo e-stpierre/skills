@@ -20,6 +20,7 @@ import { expandHome } from "../../config.mjs";
 import { housekeep } from "../../housekeep.mjs";
 import { appendDecision, now } from "../../runs.mjs";
 import { readJson, runDirOf, stringOption, writeJson } from "../ship/state.mjs";
+import { findSession, listSessions, mapState } from "./claude-cli.mjs";
 import { isAway, topoOrder } from "./graph.mjs";
 import {
   OrchestrateError,
@@ -480,7 +481,7 @@ export function cmdWait(args, options, env = process.env) {
 // Housekeeping
 // ---------------------------------------------------------------------------
 
-function readShip(path) {
+function readJsonOrNull(path) {
   if (!existsSync(path)) return null;
   try {
     return readJson(path);
@@ -497,7 +498,7 @@ function readShip(path) {
  * unit checked out (its esp-ship run tidies it), so that branch is left alone.
  */
 export function housekeepOptions(dir, unit, entry, pull) {
-  const ship = readShip(
+  const ship = readJsonOrNull(
     join(
       entry?.run_dir ?? unit.run_dir ?? unitRunDir(dir, unit.id),
       "ship.json"
@@ -534,6 +535,39 @@ export function housekeepOptions(dir, unit, entry, pull) {
   };
 }
 
+/** The units whose housekeeping waits for the end of their child. */
+export const deferredUnits = (state) =>
+  Object.entries(state.units)
+    .filter(([, e]) => e.housekeeping?.status === "deferred")
+    .map(([id]) => id);
+
+/** Whether the session of a child works, or waits on a permission prompt. */
+export function isAtWork(child, list) {
+  const session = findSession(list, {
+    id: child.id,
+    sessionId: child.session_id
+  });
+  return ["working", "needs-permission"].includes(mapState(session));
+}
+
+/**
+ * Whether the background child of a unit still works in its worktree, which
+ * housekeeping would remove: it has not reported, and its session is busy. A
+ * pull request merges before the child is done with it.
+ */
+function childAtWork(dir, id, entry, env) {
+  const child = entry.child;
+  if (child?.launcher !== "background") return false;
+  const report = readJsonOrNull(join(dir, "reports", `${id}.json`));
+  if (report && !(report.attempt < child.attempt)) return false;
+  try {
+    return isAtWork(child, listSessions(env));
+  } catch {
+    // The sessions cannot be listed: nothing says that it works.
+    return false;
+  }
+}
+
 /**
  * Tidy the checkout of a merged unit and record the result on it. Runs only
  * when the run keeps housekeeping on and the unit has a checkout. Never
@@ -552,6 +586,19 @@ export function housekeepUnit(dir, unitId, { pull = null } = {}, env) {
     entry.housekept
   )
     return null;
+  const at = now(env).toISOString();
+  if (childAtWork(dir, unitId, entry, env)) {
+    const summary =
+      "Its child still works in its worktree: tidied once the child ended";
+    updateState(
+      dir,
+      (s) => {
+        s.units[unitId].housekeeping = { status: "deferred", summary, at };
+      },
+      env
+    );
+    return { status: "deferred", summary, path: null };
+  }
   const { skip, options } = housekeepOptions(dir, unit, entry, pull);
   let result = skip;
   if (!result)
@@ -563,7 +610,6 @@ export function housekeepUnit(dir, unitId, { pull = null } = {}, env) {
   const path = housekeepPath(dir, unitId);
   mkdirSync(dirname(path), { recursive: true });
   writeJson(path, result);
-  const at = now(env).toISOString();
   updateState(
     dir,
     (s) => {

@@ -35,6 +35,7 @@ import {
   updateState
 } from "./state.mjs";
 import {
+  deferredUnits,
   effectiveStatuses,
   housekeepingIssues,
   LANDED,
@@ -238,6 +239,12 @@ export function briefOf(dir, state, graph, env = process.env) {
       note: `usage limit${limit.until ? ` until ${limit.until}` : ""}`
     });
   const scope = scopeOf(graph, state.settings.only);
+  const deferred = deferredUnits(state);
+  if (next.length === 0 && deferred.length > 0)
+    next.push({
+      action: "wait",
+      note: `the child of ${deferred.join(", ")} still ends its work after the merge`
+    });
   if (
     next.length === 0 &&
     graph.units

@@ -24,6 +24,7 @@ import {
   statSync,
   writeFileSync
 } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expandHome, loadConfig } from "./config.mjs";
@@ -32,6 +33,7 @@ import { parseFrontmatter } from "./lib/frontmatter.mjs";
 import { withLock } from "./lib/lock.mjs";
 import { RISK_ORDER, maxRisk } from "./lib/risk.mjs";
 import {
+  originRepo,
   readRunsRoots,
   realPath,
   resolveRoot,
@@ -305,6 +307,18 @@ export function linkParent(childDir, parentDir, env = process.env) {
   return { id: parentId, path: parent.dir };
 }
 
+/**
+ * The repository a new run records. The origin of its checkout wins over a
+ * given name when the caller names the checkout or the run directory: a
+ * session guesses the name wrong, or gives none.
+ */
+function repoOf(options) {
+  const given = options.repo ?? null;
+  const dir = options["project-dir"];
+  if (given && !dir && !options["run-dir"]) return given;
+  return originRepo(dir) ?? given;
+}
+
 export function cmdCreate(slugArg, options, env = process.env) {
   const at = now(env);
   let dir;
@@ -338,6 +352,7 @@ export function cmdCreate(slugArg, options, env = process.env) {
   };
   for (const field of RUN_LAYOUT)
     run[field] = field === "parent" ? null : (options[field] ?? null);
+  run.repo = repoOf(options);
   Object.assign(run, {
     status: "running",
     max_risk: null,
@@ -427,6 +442,63 @@ export function cmdUpdate(options, env = process.env) {
     writeJsonAtomic(path, next);
     return next;
   });
+}
+
+/**
+ * Mark a run merged whose pull request was merged after it ended. It keeps the
+ * time it ended. Returns false when there is no run, or it says so already.
+ */
+export function markRunMerged(dir, { pr } = {}, env = process.env) {
+  const path = join(dir, "run.json");
+  if (!existsSync(path)) return false;
+  return withLock(path, () => {
+    const run = readJsonFile(path);
+    if (run.status === "merged") return false;
+    const at = now(env).toISOString();
+    run.status = "merged";
+    run.pr = run.pr ?? pr ?? null;
+    run.ended_at = run.ended_at ?? at;
+    run.updated_at = at;
+    assertValid("run", run, path);
+    writeJsonAtomic(path, run);
+    return true;
+  });
+}
+
+/** The statuses a run keeps when a person merges its pull request later. */
+const LEFT_OPEN = ["awaiting-human", "halted", "failed"];
+/** The pull requests `index` looks up at most, the newest runs first. */
+const MAX_LOOKUPS = 20;
+
+/** Mark the runs left open whose pull request was merged since. */
+function refreshMerged(roots, filters, env) {
+  const asked = splitList(filters.status);
+  if (
+    asked.length > 0 &&
+    ![...LEFT_OPEN, "merged"].some((s) => asked.includes(s))
+  )
+    return;
+  const left = indexRuns(roots, {
+    ...filters,
+    status: LEFT_OPEN.join(","),
+    limit: undefined
+  }).runs.filter((r) => /^https?:\/\/\S+\/pull\/\d+/.test(r.pr ?? ""));
+  const [cmd, ...prefix] = env.ESP_GH_CMD ? JSON.parse(env.ESP_GH_CMD) : ["gh"];
+  for (const run of left.slice(-MAX_LOOKUPS)) {
+    const res = spawnSync(
+      cmd,
+      [...prefix, "pr", "view", run.pr, "--json", "state"],
+      { encoding: "utf8", timeout: 10_000, windowsHide: true }
+    );
+    // No gh, or no network: the index still lists what the files say.
+    if (res.error || res.status !== 0) return;
+    try {
+      if (JSON.parse(res.stdout).state === "MERGED")
+        markRunMerged(run.path, {}, env);
+    } catch {
+      return;
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -732,6 +804,7 @@ export function cmdIndex(options, env = process.env) {
     limit: options.limit
   };
   if (options.last) filters.since = sinceFromLast(options.last, now(env));
+  refreshMerged(resolved, filters, env);
   return { roots: resolved, ...indexRuns(resolved, filters) };
 }
 

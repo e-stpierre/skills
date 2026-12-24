@@ -22,6 +22,7 @@ import {
 } from "../lib/orchestrate/state.mjs";
 import { run } from "../orchestrate.mjs";
 
+const FAKE_CLAUDE = join(import.meta.dirname, "helpers", "fake-claude.mjs");
 const START = "2026-03-02T08:00:00.000Z";
 const BEFORE = "2026-03-02T07:00:00.000Z";
 const AT = "2026-03-02T09:00:00.000Z";
@@ -672,6 +673,55 @@ describe("housekeeping after a merge", () => {
     assert.equal(saved.status, "done");
     assert.equal(entry("01").housekept, true);
     assert.equal(entry("01").housekeeping.status, "done");
+  });
+
+  test("the run of the unit becomes merged", () => {
+    merged();
+    const path = join(dir, "units", "01", "run.json");
+    write(path, {
+      id: "01",
+      type: "skill",
+      status: "awaiting-human",
+      started_at: START
+    });
+    record("01");
+    const saved = JSON.parse(readFileSync(path, "utf8"));
+    assert.equal(saved.status, "merged");
+    assert.equal(saved.pr, PR);
+  });
+
+  test("the worktree waits for a child that still works", () => {
+    merged();
+    const claude = (status) => {
+      write(join(dir, "sessions.json"), [
+        { id: "bg1", sessionId: "s-1", status }
+      ]);
+      write(join(dir, "scenario.json"), {
+        sessions: join(dir, "sessions.json")
+      });
+    };
+    env.ESP_CLAUDE_CMD = JSON.stringify([process.execPath, FAKE_CLAUDE]);
+    env.ESP_FAKE_CLAUDE = join(dir, "scenario.json");
+    updateState(dir, (s) => {
+      s.units["01"].child = {
+        launcher: "background",
+        id: "bg1",
+        session_id: "s-1",
+        attempt: 1
+      };
+    });
+    rmSync(join(dir, "reports", "01.json"));
+    claude("working");
+    const out = record("01", "--case", "died");
+    assert.equal(out.status, "merged");
+    assert.equal(out.housekeeping.status, "deferred");
+    assert.ok(branches().includes("bake/01"));
+    assert.equal(entry("01").housekept, false);
+    // Its report ends the wait, whatever the session still shows.
+    report("01", { status: "merged", pr: PR, attempt: 1 });
+    assert.equal(record("01").housekeeping.status, "done");
+    assert.deepEqual(branches(), ["main"]);
+    assert.equal(entry("01").housekept, true);
   });
 
   test("a dirty checkout keeps its changes and is named in the outcome", () => {

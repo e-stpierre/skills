@@ -3548,6 +3548,39 @@ describe("budgets, progress, carried failures and probes", () => {
     assert.equal(ship("milestone", "next").json().carried_failures, undefined);
   });
 
+  test("a failure still open at the end reaches the next run of the repository", () => {
+    const open = () =>
+      ship("open-failures", "--project-dir", repo).json().failures;
+    setup(milestone("M1"));
+    ship(
+      "milestone",
+      "carry",
+      "--command",
+      "pnpm test sim",
+      "--reason",
+      "sim trial fails"
+    );
+    const left = ship("outcome").json().outputs.open_failures;
+    assert.deepEqual(
+      left.map((f) => [f.command, f.reason, f.runs]),
+      [["pnpm test sim", "sim trial fails", 1]]
+    );
+    ship("outcome");
+    assert.equal(open()[0].runs, 1, "one run counts once");
+
+    // The next run: a fresh state of the same repository.
+    rmSync(join(runDir, "state.json"));
+    const init = ship("milestone", "init").json();
+    assert.equal(init.imported_failures[0].command, "pnpm test sim");
+    assert.match(init.imported_failures[0].from, /^run /);
+    const id = init.imported_failures[0].id;
+    assert.equal(
+      ship("milestone", "carry", "--clear", id).json().open.length,
+      0
+    );
+    assert.deepEqual(open(), []);
+  });
+
   test("start removes untracked zz- probes and lists other untracked files", () => {
     setup(milestone("M1"));
     mkdirSync(join(repo, "e2e"), { recursive: true });

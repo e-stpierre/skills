@@ -167,6 +167,12 @@ export function runSnapshot(runDir) {
   return existsSync(frozen) ? frozen : null;
 }
 
+/** The esp-skills directory of the user. */
+export const espHome = (env = process.env) =>
+  env.ESP_SKILLS_HOME
+    ? resolve(env.ESP_SKILLS_HOME)
+    : join(homedir(), ".esp-skills");
+
 /** Resolve the file locations of every layer. */
 export function layerPaths({
   projectDir,
@@ -175,15 +181,12 @@ export function layerPaths({
   runDir,
   env = process.env
 } = {}) {
-  const espHome = env.ESP_SKILLS_HOME
-    ? resolve(env.ESP_SKILLS_HOME)
-    : join(homedir(), ".esp-skills");
   const project = projectDir
     ? resolve(projectDir)
     : (findRepoRoot() ?? process.cwd());
   return {
     defaults: DEFAULTS_PATH,
-    user: join(espHome, "config.json"),
+    user: join(espHome(env), "config.json"),
     project: join(project, ".esp-skills", "config.json"),
     snapshot: snapshot ? resolve(snapshot) : runSnapshot(runDir),
     base: base ? resolve(expandHome(String(base))) : null

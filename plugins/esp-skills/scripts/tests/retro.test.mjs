@@ -332,6 +332,52 @@ describe("collect", () => {
     ]);
   });
 
+  test("a run keeps the sessions that worked on it, and lists the others apart", () => {
+    const prompt = (id, minute, text, content) =>
+      jsonl(join(sessions, `${id}.jsonl`), [
+        user(`2026-11-02T10:0${minute}:00Z`, text),
+        assistant(
+          `2026-11-02T10:0${minute}:30Z`,
+          `${id}-m`,
+          usage(1, 1, 1),
+          content
+        )
+      ]);
+    const dir = join(tmp, "runs", "2026-11-02-tea");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "run.json"),
+      JSON.stringify({
+        id: "2026-11-02-tea",
+        type: "skill",
+        status: "done",
+        started_at: "2026-11-02T10:00:00Z",
+        ended_at: "2026-11-02T10:20:00Z"
+      })
+    );
+    prompt("t1", 1, "ship the tea", [
+      {
+        type: "tool_use",
+        id: "x",
+        name: "Bash",
+        input: { command: `node ship.mjs next --run-dir "${dir}"` }
+      }
+    ]);
+    prompt("t2", 2, "a question about something else");
+    prompt("t3", 3, `look at ${dir}-2`);
+    const out = collect("--run-dir", dir);
+    assert.deepEqual(
+      out.sessions.map((s) => s.session_id),
+      ["t1"]
+    );
+    assert.deepEqual(out.other_sessions.map((s) => s.session_id).sort(), [
+      "t2",
+      "t3"
+    ]);
+    assert.equal(out.runs[0].sessions_by, "run");
+    for (const id of ["t1", "t2", "t3"]) rmSync(join(sessions, `${id}.jsonl`));
+  });
+
   test("--since and --until narrow the window of a run", () => {
     const after = collect("--run-dir", runDir, "--since", "2026-11-02");
     assert.deepEqual(after.sessions, []);
@@ -518,10 +564,13 @@ describe("collect", () => {
     );
     assert.deepEqual(roles, {
       "orch-1": "orchestrator",
-      "other-1": null,
       "child-1": "child",
       "worker-1": "child"
     });
+    assert.deepEqual(
+      out.other_sessions.map((s) => s.session_id),
+      ["other-1"]
+    );
     const [run] = out.runs;
     const o = run.orchestrate;
     assert.equal(run.project, repo);

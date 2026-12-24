@@ -14,6 +14,7 @@ import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { expandHome } from "../../config.mjs";
 import { withLock } from "../lock.mjs";
+import { readOpenFailures, syncOpenFailures } from "../open-failures.mjs";
 import { worktreesRootOf } from "../roots.mjs";
 import { filesOverlap, planBatches, readPlan, wholeRepo } from "../../plan.mjs";
 import { appendDecision, latestPlan, now } from "../../runs.mjs";
@@ -207,6 +208,21 @@ export function cmdMilestoneInit(options, env = process.env) {
         changes.kept.push(m.id);
       }
     }
+    // What earlier runs of the repository left failing.
+    const repoDir = failuresDirOf(dir, options);
+    const imported = readOpenFailures(repoDir, env)
+      .filter(
+        (f) =>
+          !(state.carried_failures ?? []).some((c) => c.command === f.command)
+      )
+      .map((f) =>
+        addCarried(state, {
+          command: f.command,
+          reason: f.reason ?? "failing check",
+          from: `run ${f.run}`,
+          at
+        })
+      );
     const batches = planBatches(plan, {
       maxParallel: settings.max_parallel,
       done: Object.keys(state.milestones).filter(
@@ -244,6 +260,7 @@ export function cmdMilestoneInit(options, env = process.env) {
       created: !current,
       plan_version: plan.version,
       ...changes,
+      ...(imported.length > 0 ? { imported_failures: imported } : {}),
       config_snapshot: snapshot,
       parallel: {
         mode: settings.parallel,
@@ -447,6 +464,13 @@ const taskWorktreeOf = (state, id) =>
   (state.task_worktrees ?? []).find(
     (e) => e.milestone === id && e.stage !== "landed"
   ) ?? null;
+
+/** The checkout whose repository keeps the open failures of a run. */
+const failuresDirOf = (dir, options) =>
+  shipJson(dir)?.repo_dir ??
+  shipJson(dir)?.project_dir ??
+  stringOption(options["project-dir"]) ??
+  process.cwd();
 
 const openCarried = (state) =>
   (state.carried_failures ?? []).filter((c) => c.status === "open");
@@ -773,7 +797,7 @@ export function cmdCarry(options, env = process.env) {
       )
     };
   }
-  return updateMilestones(
+  const out = updateMilestones(
     dir,
     (state) => {
       const at = now(env).toISOString();
@@ -796,6 +820,13 @@ export function cmdCarry(options, env = process.env) {
     },
     env
   );
+  if (clear)
+    syncOpenFailures(
+      failuresDirOf(dir, options),
+      { resolved: [out.entry.command], at: now(env).toISOString() },
+      env
+    );
+  return out;
 }
 
 // ---------------------------------------------------------------------------

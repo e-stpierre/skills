@@ -50,7 +50,13 @@ import {
   limitResetDraft,
   runCheck
 } from "./limits.mjs";
-import { ACTIVE, LANDED, unitRunDir } from "./units.mjs";
+import {
+  ACTIVE,
+  deferredUnits,
+  isAtWork,
+  LANDED,
+  unitRunDir
+} from "./units.mjs";
 import { ORCHESTRATOR, readQueue } from "./queue.mjs";
 import { reportOf } from "./report.mjs";
 import { OrchestrateError, readGraph, readState } from "./state.mjs";
@@ -243,10 +249,21 @@ export function sessionSource({ dir, now, watch, quietMinutes, io }) {
   const children = (watch.children ??= {});
   for (const id of Object.keys(children))
     if (!running.some(({ unit }) => unit.id === id)) delete children[id];
-  if (running.length === 0) return { drafts: [] };
+  const deferred = deferredUnits(state);
+  if (running.length === 0 && deferred.length === 0) return { drafts: [] };
   const list = io.listSessions();
   const at = now().getTime();
   const drafts = [];
+  for (const id of deferred) {
+    const child = state.units[id].child;
+    if (!isAtWork(child, list))
+      drafts.push({
+        key: `tidy:${id}:${childKey(child)}`,
+        type: "report",
+        unit: id,
+        text: `The child ${childLabel(child)} of the merged unit ended. Next: record --unit ${id}, which tidies its worktree`
+      });
+  }
   for (const { unit, entry } of running) {
     const child = entry.child;
     const label = childLabel(child);

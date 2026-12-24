@@ -71,6 +71,27 @@ export function repoName(dir = process.cwd()) {
   );
 }
 
+/**
+ * `owner/name` of the origin of `dir`, or null when it has none on a host
+ * (no repository, no remote, a local path).
+ */
+export function originRepo(dir = process.cwd()) {
+  const origin = git(
+    resolve(expandHome(String(dir))),
+    "remote",
+    "get-url",
+    "origin"
+  );
+  if (!/^(\w[\w+.-]*:\/\/|[^\s/\\]+@[^\s/\\]+:)/.test(origin)) return null;
+  if (/^file:/i.test(origin)) return null;
+  const parts = withoutGit(origin)
+    .replace(/^\w[\w+.-]*:\/\/[^/]+\//, "")
+    .replace(/^[^/]*@[^:/]+:/, "")
+    .split("/")
+    .filter(Boolean);
+  return parts.length >= 2 ? parts.slice(-2).join("/") : null;
+}
+
 const fill = (pattern, name, home) =>
   resolve(
     expandHome(

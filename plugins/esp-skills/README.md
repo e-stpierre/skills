@@ -474,6 +474,7 @@ node scripts/ship.mjs milestone reuse M3 --agent-id <id> --run-dir ~/.esp-skills
 - **Telemetry**: each builder's context growth and tokens, and each verifier's, go to `state.json` (`milestones.<id>.usage`), and their peaks and totals to `run.json` `budgets_used`, for esp-retro
 - **Interruptions**: builders record one progress line per task (`milestone progress`), which the builder of a retry reads; `milestone start` deletes untracked `zz-*` probe files an interrupted builder left
 - **Carried failures**: a check a builder sees failing outside its scope (`failing-check` discovered item, or `milestone carry`) is re-run after every later milestone until it passes
+- **Open failures**: a check still failing when a run ends goes to `~/.esp-skills/<repo>/open-failures.json`. The next run of the repository imports it, its builders fix one in the code they touch, and clearing it removes it (`ship.mjs open-failures` lists them)
 - **Run notes**: builders read `<run-dir>/notes.md` before they start and append short facts for later milestones (`runs.mjs notes`). A message you send while esp-ship runs is recorded there as an operator line (`runs.mjs notes --append <text> --from operator`), so the next builder applies it
 - An amended plan (`esp-plan --amend`) is picked up by `milestone init`, with done milestones kept
 
