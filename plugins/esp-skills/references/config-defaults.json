@@ -20,9 +20,9 @@
       "relay": { "model": "haiku" }
     }
   },
-  "runs": { "root": "~/.esp-skills/runs", "retention_days": 90 },
+  "runs": { "root": "~/.esp-skills/{repo}/runs", "retention_days": 90 },
   "worktrees": {
-    "root": "~/.esp-skills/worktrees",
+    "root": "~/.esp-skills/{repo}/worktrees",
     "cleanup": "on-merge",
     "setup": { "link": [], "run": [], "timeout_minutes": 15 }
   },
@@ -156,7 +156,7 @@
   },
   "codex": { "model": null, "sandbox": "read-only", "timeout_minutes": 30 },
   "recap": {
-    "roots": ["~/.esp-skills/runs"],
+    "roots": ["~/.esp-skills/{repo}/runs"],
     "default_range_days": 7,
     "fan_out_threshold": 5
   },

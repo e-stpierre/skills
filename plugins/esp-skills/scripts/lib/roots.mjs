@@ -12,8 +12,8 @@ import { homedir } from "node:os";
 import { basename, dirname, resolve, sep } from "node:path";
 import { expandHome } from "../config.mjs";
 
-export const DEFAULT_RUNS_ROOT = "~/.esp-skills/runs";
-export const DEFAULT_WORKTREES_ROOT = "~/.esp-skills/worktrees";
+export const DEFAULT_RUNS_ROOT = "~/.esp-skills/{repo}/runs";
+export const DEFAULT_WORKTREES_ROOT = "~/.esp-skills/{repo}/worktrees";
 /** The locations from before {repo}, still read when a root holds it. */
 const OLD_RUNS_ROOT = "~/.esp-skills/runs";
 const OLD_WORKTREES_ROOT = "~/.esp-skills/worktrees";

@@ -1192,6 +1192,14 @@ describe("a {repo} root", () => {
     );
   });
 
+  test("with no user config, create writes to ~/.esp-skills/<repo>/runs", () => {
+    rmSync(join(home, "config.json"));
+    assert.equal(
+      inRepo("shop", ["create", "tea"]).run_dir,
+      join(root, "user", ".esp-skills", "shop", "runs", "2026-11-10-tea")
+    );
+  });
+
   test("index lists the runs of every repository and the old location, once", () => {
     const old = join(root, "user", ".esp-skills", "runs");
     inRepo("shop", ["create", "tea"]);

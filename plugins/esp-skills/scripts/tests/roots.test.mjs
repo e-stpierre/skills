@@ -113,8 +113,11 @@ describe("resolveRoot", () => {
 
   test("runsRootOf and worktreesRootOf fall back to the defaults", () => {
     const base = join(tmp, ".esp-skills");
-    assert.equal(runsRootOf({}, tmp, tmp), join(base, "runs"));
-    assert.equal(worktreesRootOf({}, tmp, tmp), join(base, "worktrees"));
+    assert.equal(runsRootOf({}, tmp, tmp), join(base, "no-repo", "runs"));
+    assert.equal(
+      worktreesRootOf({}, tmp, tmp),
+      join(base, "no-repo", "worktrees")
+    );
     const config = {
       runs: { root: join(tmp, "{repo}", "runs") },
       worktrees: { root: join(tmp, "{repo}", "wt") }
@@ -181,6 +184,7 @@ describe("roots to read", () => {
       join(tmp, ".esp-skills", "worktrees")
     ]);
     assert.deepEqual(knownWorktreesRoots({}, tmp, tmp), [
+      join(tmp, ".esp-skills", "no-repo", "worktrees"),
       join(tmp, ".esp-skills", "worktrees")
     ]);
   });

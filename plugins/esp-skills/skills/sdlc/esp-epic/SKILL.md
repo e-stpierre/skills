@@ -72,7 +72,7 @@ Read these once at the start, from the repository the epic plans (`--project-dir
 node "../../../scripts/config.mjs" get defaults --project-dir <repo-root>
 node "../../../scripts/config.mjs" get ship --project-dir <repo-root>
 node "../../../scripts/config.mjs" get fix-review --project-dir <repo-root>
-node "../../../scripts/config.mjs" get runs.root --project-dir <repo-root>
+node "../../../scripts/runs.mjs" root --project-dir <repo-root>
 node "../../../scripts/config.mjs" get pr.base --project-dir <repo-root>
 ```
 
@@ -80,7 +80,7 @@ If a command exits with code 1 (invalid config), report its error and stop. If i
 
 - `ship.budgets.orchestrated.max_milestones` (default `12`): most tasks in one milestone plan, since esp-ship builds each task as one of its milestones and halts past this number
 - `ship.review_mode`, `ship.merge_policy`, `fix-review.max_rounds`, `fix-review.wait.default_reviewers`: the defaults of the loop settings
-- `runs.root` (default `~/.esp-skills/runs`): the root of the fixed esp-ship run directory of each milestone
+- `runs_root` of `runs.mjs root` (`runs.root`, default `~/.esp-skills/{repo}/runs`, with the repository filled in): the absolute root of the fixed esp-ship run directory of each milestone
 - `pr.base` (default `null`: the repository's default branch): the branch every milestone starts from and merges into
 - `defaults.models.explorer` (default the `low` tier): model and effort of each explorer
 - `defaults.language` (default `en-US`): language of the documents

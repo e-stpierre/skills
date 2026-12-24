@@ -100,7 +100,7 @@ A prompt, a document, a task list or an issue that fits one pull request is one 
 
 ### Example: A Prompt
 
-The request: "Add a gluten-free filter to the menu page, with a badge on each gluten-free item." The run is `~/.esp-skills/runs/2026-12-21-gluten-free-filter`, in a checkout of `acme/bakery`:
+The request: "Add a gluten-free filter to the menu page, with a badge on each gluten-free item." The run is `~/.esp-skills/bakery/runs/2026-12-21-gluten-free-filter`, in a checkout of `acme/bakery`:
 
 ```json
 {

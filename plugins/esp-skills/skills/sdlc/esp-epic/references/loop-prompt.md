@@ -19,7 +19,7 @@ The prompt runs on agentic-forge's `ralph-loop` workflow (`af run ralph-loop`), 
 - When the repository's task documents carry frontmatter (as its docs conventions or the existing plans show), give the prompt the same frontmatter, with the type the repository uses for prompts
 - Name skills as Claude Code invokes them, with the plugin namespace (`esp-skills:esp-ship`): the runner's sessions are Claude Code sessions
 - Resolve `{{orchestrate_script}}` to an absolute path. The path of an installed plugin changes with its version, so the prompt tells the iteration to find `orchestrate.mjs` in the installed esp-skills plugin when that path is missing
-- The run directory of milestone `<NN>` is `<runs-root>/<epic-slug>-<NN>`, where `<runs-root>` is `runs.root` of the config resolved to an absolute path
+- The run directory of milestone `<NN>` is `<runs-root>/<epic-slug>-<NN>`, where `<runs-root>` is `runs_root` from `runs.mjs root --project-dir <repo-root>`, an absolute path
 
 ## Slots
 
@@ -28,7 +28,7 @@ The prompt runs on agentic-forge's `ralph-loop` workflow (`af run ralph-loop`), 
 - **`{{prompt_path}}`**: this prompt, relative to the repository root
 - **`{{index_path}}`**: the index, relative to the repository root
 - **`{{max_iterations}}`**: the number of milestones not done, plus about a quarter for resumed iterations, at least `5`
-- **`{{runs_root}}`**: `runs.root` as an absolute path
+- **`{{runs_root}}`**: `runs_root` from `runs.mjs root --project-dir <repo-root>`
 - **`{{epic_slug}}`**: the slug of the epic folder, without its date
 - **`{{orchestrate_script}}`**: the absolute path of the plugin's `orchestrate.mjs`, resolved from `../../../../scripts/orchestrate.mjs` at fill time (the prompt runs in a session that has no skill directory)
 - **`{{base}}`**: the branch every milestone starts from and merges into (`pr.base`, else the default branch)

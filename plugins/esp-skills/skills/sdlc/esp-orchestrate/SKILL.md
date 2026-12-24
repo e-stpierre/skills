@@ -215,8 +215,8 @@ Each turn of the loop ends with one or two lines: what changed, what runs, what 
 - **04** Payments: awaiting the owner, Q2 (keep the sandbox keys or switch to live), default a applied
 - **Decisions on a default**: Q1 kept the old receipt layout (irreversible, high risk)
 - **Deferred**: AO-4 slow image resize (not blocking), AO-6 flaky date test
-- **Summary**: ~/.esp-skills/runs/2026-12-21-bakery-storefront/summary.md
-- **Next**: answer Q2, or run the esp-orchestrate skill with `--resume --run-dir ~/.esp-skills/runs/2026-12-21-bakery-storefront`
+- **Summary**: ~/.esp-skills/bakery/runs/2026-12-21-bakery-storefront/summary.md
+- **Next**: answer Q2, or run the esp-orchestrate skill with `--resume --run-dir ~/.esp-skills/bakery/runs/2026-12-21-bakery-storefront`
 ```
 
 ```markdown

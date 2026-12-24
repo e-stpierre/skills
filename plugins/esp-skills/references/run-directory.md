@@ -10,6 +10,20 @@ node "../scripts/runs.mjs" <command> --run-dir <path> [options]
 
 ## Location
 
+Runs and task worktrees are grouped per repository, and the config file stays at the root:
+
+- `~/.esp-skills/config.json`
+- `~/.esp-skills/<repo>/runs/<YYYY-MM-DD>-<slug>` (`runs.root`, default `~/.esp-skills/{repo}/runs`)
+- `~/.esp-skills/<repo>/worktrees/<name>` (`worktrees.root`, default `~/.esp-skills/{repo}/worktrees`)
+
+`{repo}` in `runs.root`, `worktrees.root` and `recap.roots` stands for the name of the repository: the last segment of its `origin` URL without `.git`, else the directory name of its main checkout, so a linked worktree has the same name. It is lowercase, with every character outside `a-z0-9._-` replaced by `-`, and `no-repo` outside a git repository. Repositories with the same name share a directory, and `repo` in `run.json` tells their runs apart. A root without `{repo}` is used as it is. The config and its frozen snapshot keep the placeholder, so to get the resolved `runs_root` and `worktrees_root` of a repository, run:
+
+```bash
+node "../scripts/runs.mjs" root --project-dir <repo-root>
+```
+
+The commands that read across repositories (`runs.mjs index`, `recap.mjs`, `orchestrate.mjs health`) cover the runs of every repository. With a `{repo}` root, the old locations from before the placeholder are still used: runs in `~/.esp-skills/runs` are read, and worktrees in `~/.esp-skills/worktrees` are cleaned up. Nothing is moved.
+
 - **Standalone run**: the top-level skill (for example `esp-ship`) runs `runs.mjs create <slug>`, which creates `<runs.root>/<YYYY-MM-DD>-<slug>` (a `-2`, `-3` suffix when the name is taken) and owns the run
 - **Child skill**: the owner passes `--run-dir <path>` to the skills it calls (esp-plan, esp-review, esp-fix-review, esp-merge, esp-pr). `runs.mjs create --run-dir` finds the existing `run.json` and leaves it alone, so a child never assumes whether it owns the run
 - **Parent and child runs**: `runs.mjs create --parent <dir>` links a run to the parent run in `<dir>` both ways: the child `run.json` `parent` gets the parent ID, and the parent `run.json` `children` gets one `{ id, path }` entry for the child (skipped when that ID is already listed). It also links an existing run, so a repeated create keeps one entry. A parent with no `run.json` exits 1 before anything is written for the child, and a child that already has another parent is refused. `runs.mjs update` never sets `parent`

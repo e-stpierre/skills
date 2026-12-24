@@ -207,7 +207,7 @@ A short report, then the reply of decision-policy.md (Replies), built from the o
 - **PR**: https://github.com/o/r/pull/42; claude reviewed it; 1 round, 2 fixed
 - **Merge**: squash (the only method the repository allows); remote branch deleted
 - **Cleanup**: on main at 9b8e7d6; local branch and task worktree removed
-- **Summary**: ~/.esp-skills/runs/2026-11-10-oauth-login/summary.md
+- **Summary**: ~/.esp-skills/r/runs/2026-11-10-oauth-login/summary.md
 ```
 
 ```markdown
@@ -226,7 +226,7 @@ Inline track:
 - **PR**: https://github.com/o/r/pull/43; claude reviewed 4f2a9c1; 2 fixed, 1 rejected (D004)
 - **Merge**: squash; remote branch deleted
 - **Cleanup**: on main at 2c3d4e5; local branch removed
-- **Summary**: ~/.esp-skills/runs/2026-11-10-status-json/summary.md
+- **Summary**: ~/.esp-skills/r/runs/2026-11-10-status-json/summary.md
 ```
 
 For a `partial` or `failed` cleanup, name what stayed and why (`outputs.cleanup.steps`). For a pull request left open for a person to merge, say that `ship.mjs cleanup --run-dir <run-dir>`, or the esp-ship skill with `--resume`, tidies the checkout after the merge. For a track switch, name the trigger and the reason. For a halt or `awaiting-human`, name the phase, the blocker, the pull request (left open), and what would unblock it: the next step is to fix the cause, then run the esp-ship skill with `--resume --run-dir <run-dir>`. For `paused`, name the session context and the phase or milestone the run stopped before, and give the same resume command for a fresh session; the reply status is `paused`.

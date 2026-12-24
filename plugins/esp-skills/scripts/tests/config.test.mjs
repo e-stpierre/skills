@@ -26,6 +26,7 @@ import {
   setValue
 } from "../config.mjs";
 import { validate } from "../lib/json-schema.mjs";
+import { DEFAULT_RUNS_ROOT, DEFAULT_WORKTREES_ROOT } from "../lib/roots.mjs";
 
 const SCRIPT = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -86,6 +87,21 @@ describe("schema and defaults", () => {
     assert.ok(
       SCHEMA_URL.endsWith("/plugins/esp-skills/references/config.schema.json")
     );
+  });
+
+  test("the root defaults agree with lib/roots.mjs, and a snapshot keeps {repo}", () => {
+    const { runs, worktrees, recap } = readJson(DEFAULTS_PATH);
+    assert.equal(runs.root, DEFAULT_RUNS_ROOT);
+    assert.equal(worktrees.root, DEFAULT_WORKTREES_ROOT);
+    assert.deepEqual(recap.roots, [DEFAULT_RUNS_ROOT]);
+    const shown = cli("show");
+    assert.equal(shown.code, 0, shown.stderr);
+    const snapshot = join(root, "snap.json");
+    writeFileSync(snapshot, shown.stdout);
+    const { config } = loadConfig({ snapshot, env });
+    assert.equal(config.runs.root, "~/.esp-skills/{repo}/runs");
+    assert.equal(config.worktrees.root, "~/.esp-skills/{repo}/worktrees");
+    assert.deepEqual(config.recap.roots, ["~/.esp-skills/{repo}/runs"]);
   });
 
   test("ship and fix-review.wait declare every esp-ship key with its default", () => {

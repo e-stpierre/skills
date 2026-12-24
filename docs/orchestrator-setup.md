@@ -119,11 +119,11 @@ Use a small request that fits one or two pull requests in a repository you can a
 
 ### Settings of a Run
 
-The options of a run are the arguments `-a|--autonomy` (`ask-all`, `ask-important`, `full-auto`), `-l|--max-parallel` (1 to 4), `-L|--launcher` (`auto`, `desktop`, `background`) and `-O|--only <range>`. Their defaults come from the `orchestrate` section of `~/.esp-skills/config.json` (`autonomy`, `max_parallel`, `launcher`, `notify`). The run folders are under `runs.root`, which defaults to `~/.esp-skills/runs`.
+The options of a run are the arguments `-a|--autonomy` (`ask-all`, `ask-important`, `full-auto`), `-l|--max-parallel` (1 to 4), `-L|--launcher` (`auto`, `desktop`, `background`) and `-O|--only <range>`. Their defaults come from the `orchestrate` section of `~/.esp-skills/config.json` (`autonomy`, `max_parallel`, `launcher`, `notify`). The run folders are under `runs.root`, which defaults to `~/.esp-skills/{repo}/runs`, a directory per repository.
 
 ## Versioning the Run Files
 
-`~/.esp-skills` holds your configuration, the run directories (`runs/`), and the checkouts of the units (`worktrees/`). Putting it under git gives you a history of queues, decisions, plans and summaries, and a way to restore them.
+`~/.esp-skills` holds your configuration (`config.json`) and, for each repository, its run directories (`<repo>/runs/`) and the checkouts of its units (`<repo>/worktrees/`). Runs and checkouts from earlier versions stay in `runs/` and `worktrees/` at the root. Putting it under git gives you a history of queues, decisions, plans and summaries, and a way to restore them.
 
 Run folders may hold command output, error text and file excerpts from the repositories you work on. Keep this repository private: never push it to a public remote, and do not share it with people who cannot read your projects.
 
@@ -139,6 +139,7 @@ Run folders may hold command output, error text and file excerpts from the repos
    ```gitignore
    # Checkouts of the units: large, and rebuilt on demand
    /worktrees/
+   /*/worktrees/
 
    # Live locks and wait state: stale after a restart
    .locks/

@@ -69,7 +69,7 @@ If a command exits with code 1 (invalid config), report its error and stop. If i
 - `merge.use_auto_merge` (default `false`): with checks pending, enable GitHub auto-merge instead of waiting
 - `merge.checks_timeout_minutes` (default `30`): time limit of the wait for pending checks
 - `merge.poll_seconds` (default `30`): seconds between check polls during that wait (read by `merge-ready.mjs` itself)
-- `worktrees.root`, `worktrees.cleanup` (defaults `~/.esp-skills/worktrees`, `on-merge`): remove the task worktree after the merge, unless cleanup is `never`
+- `worktrees.root`, `worktrees.cleanup` (defaults `~/.esp-skills/{repo}/worktrees`, `on-merge`): remove the task worktree after the merge, unless cleanup is `never`
 - `defaults.interactive` (default `off`): interactive mode when `--interactive` is not given
 
 ### Scripts

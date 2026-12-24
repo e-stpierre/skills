@@ -144,7 +144,7 @@ Reply in short markdown for the user.
 The review summary, five lines:
 
 ```markdown
-**Prompt**: `~/.esp-skills/runs/2026-11-16-improvements/prompt.md`
+**Prompt**: `~/.esp-skills/my-app/runs/2026-11-16-improvements/prompt.md`
 
 - **Source**: `docs/tasks/improvements.md` (preset `tracker`, 9 items, 5 done)
 - **Unit**: one item, the first unchecked one of Progress Tracking
@@ -156,7 +156,7 @@ The review summary, five lines:
 The end report:
 
 ```markdown
-**Ralph loop complete** after 5 iterations (`~/.esp-skills/runs/2026-11-16-improvements`)
+**Ralph loop complete** after 5 iterations (`~/.esp-skills/my-app/runs/2026-11-16-improvements`)
 
 - 1: IMP-006 done, new rows appear in an empty list (`a1b2c3d`)
 - 2: IMP-007 done, every dropdown sorted alphabetically (`d4e5f6a`)

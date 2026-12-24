@@ -55,7 +55,7 @@
       "additionalProperties": false,
       "properties": {
         "root": {
-          "description": "Runs root directory. A leading ~ expands to the home directory.",
+          "description": "Runs root directory. A leading ~ expands to the home directory, and {repo} to the name of the repository.",
           "type": "string",
           "minLength": 1
         },
@@ -71,7 +71,11 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "root": { "type": "string", "minLength": 1 },
+        "root": {
+          "description": "Directory of the worktrees. A leading ~ expands to the home directory, and {repo} to the name of the repository.",
+          "type": "string",
+          "minLength": 1
+        },
         "cleanup": { "enum": ["on-merge", "on-finish", "never"] },
         "setup": {
           "description": "What a new worktree needs before work starts: paths linked from the main checkout, commands run inside the worktree, and the time allowed for them.",
@@ -630,7 +634,7 @@
       "additionalProperties": false,
       "properties": {
         "roots": {
-          "description": "Runs roots to read. A leading ~ expands to the home directory.",
+          "description": "Runs roots to read. A leading ~ expands to the home directory. {repo} reads the runs of every repository.",
           "type": "array",
           "items": { "type": "string", "minLength": 1 },
           "uniqueItems": true

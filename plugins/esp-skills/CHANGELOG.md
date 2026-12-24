@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.21.0
+
+- Runs and worktrees are grouped per repository by default: `~/.esp-skills/<repo>/runs` and `~/.esp-skills/<repo>/worktrees`. The config file stays at `~/.esp-skills/config.json`
+- `runs.root`, `worktrees.root` and `recap.roots` accept `{repo}`, the name of the repository
+- Nothing is moved: runs and worktrees in the old `~/.esp-skills/runs` and `~/.esp-skills/worktrees` are still read and cleaned up. To keep the old layout, set `runs.root` and `worktrees.root` to those paths
+- New `runs.mjs root` prints the resolved roots of a repository, and `orchestrate.mjs health` returns `roots` (a list) in place of `root`
+- Codex: allow `~/.esp-skills` in `writable_roots`, since the two old entries no longer cover new runs
+
 ## 0.20.0
 
 - `esp-ship` tidies up after the merge: the new `ship.mjs cleanup` brings the checkout to the new base and deletes the local branch, the task worktree and leftover task branches. Uncommitted changes and unmerged work always stay. It also works later, after a merge by a person or a queue

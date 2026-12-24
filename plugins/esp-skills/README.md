@@ -20,13 +20,13 @@ Arguments work like a standard CLI: discrete values are named options with a sho
 - `/esp-skills:esp-plan --type feature Add OAuth login` - Plan a feature as parseable milestones in a run directory
 - `/esp-skills:esp-ship Fix the off-by-one in the pager` - Ship a small prompt to a merged PR in one session (the inline track), moving to milestones when it is not small
 - `/esp-skills:esp-ship https://github.com/o/r/issues/31` - Ship an issue: triage picks the inline track or a generated plan from its size
-- `/esp-skills:esp-ship ~/.esp-skills/runs/2026-11-10-add-oauth-login/plan.md` - Ship a plan: one verified commit per milestone, internal review, bot review and CI fixes, merge
+- `/esp-skills:esp-ship ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login/plan.md` - Ship a plan: one verified commit per milestone, internal review, bot review and CI fixes, merge
 - `/esp-skills:esp-ship docs/backlog.md` - Ship the unchecked packages of a task list (checkbox list plus one heading per package), imported as a plan and built in parallel batches where their files do not overlap
 - `/esp-skills:esp-orchestrate docs/epics/bakery/index.md` - Take an epic or a change that spans several PRs or repositories to merged code: one child session per unit, steered from Desktop or the phone, with local cleanup after each merge
 - `/esp-skills:esp-ralph docs/tasks/improvements.md` - Work through a task list (an improvement backlog, a findings document) as a ralph loop: one fresh agent and one task per iteration, run as a background workflow and steered by a message in the same session
 - `/esp-skills:esp-codex Explain why the export test is flaky` - Delegate a task to Codex in a read-only sandbox and report its answer; `--review` runs a Codex review instead
 - `/esp-skills:esp-recap --last 7d` - Recap the runs of the last week; `--risks` lists high-risk decisions and critical findings, and a question gets an answer with sources
-- `/esp-skills:esp-retro --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login` - Retro of a run: context of every session and subagent against a 300k/400k budget, tokens, durations, kills, errors and improvement tasks
+- `/esp-skills:esp-retro --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login` - Retro of a run: context of every session and subagent against a 300k/400k budget, tokens, durations, kills, errors and improvement tasks
 - `/esp-skills:esp-analyze --type security` - Analyze the codebase for security issues
 - `/esp-skills:esp-qna How does OAuth 2.0 work?` - Get a concise answer without code changes
 - `/esp-skills:esp-config set --key pr.draft true` - Change a configuration default
@@ -253,7 +253,7 @@ Keys read by the current skills:
 | `plan.explore_agents`                        | `feature: 3, bug: 2, chore: 2`                             | `esp-plan`                                | Explore subagents per plan type                                                                                                                          |
 | `defaults.interactive`                       | `off`                                                      | `esp-plan`, `esp-review`, `esp-ship`      | When skills stop to ask (`off`, `plan`, `all`)                                                                                                           |
 | `defaults.models`                            | see `references/model-selection.md`                        | `esp-plan`, `esp-review`, `esp-ship`      | Model and effort per subagent role                                                                                                                       |
-| `worktrees.root`                             | `~/.esp-skills/worktrees`                                  | `esp-ship`                                | Where the worktrees of runs and of parallel milestones are created                                                                                       |
+| `worktrees.root`                             | `~/.esp-skills/{repo}/worktrees`                           | `esp-ship`                                | Where the worktrees of runs and of parallel milestones are created; `{repo}` is the repository name                                                      |
 | `worktrees.setup.link`                       | `[]`                                                       | `esp-ship`                                | Paths of the main checkout (git-ignored) linked into each new task worktree                                                                              |
 | `worktrees.setup.run`                        | `[]`                                                       | `esp-ship`                                | Shell commands run in order inside each new task worktree (an install)                                                                                   |
 | `worktrees.setup.timeout_minutes`            | `15`                                                       | `esp-ship`                                | Minutes allowed for the whole setup, all commands together                                                                                               |
@@ -336,10 +336,10 @@ Keys read by the current skills:
 | `orchestrate.wait.timeout_minutes`           | `60`                                                       | `esp-orchestrate`, `wait-for.mjs`         | Minutes before a `check` or `await-pr` wait hands the unit to a human                                                                                    |
 | `orchestrate.wait.interval_seconds`          | `30`                                                       | `esp-orchestrate`, `wait-for.mjs`         | Seconds between two polls of a wait                                                                                                                      |
 | `orchestrate.housekeeping`                   | `true`                                                     | `esp-orchestrate`                         | Tidy the local checkout after each merge                                                                                                                 |
-| `recap.roots`                                | `["~/.esp-skills/runs"]`                                   | `esp-recap`                               | Runs roots read by the recap, besides `runs.root` (add any other runs root)                                                                              |
+| `recap.roots`                                | `["~/.esp-skills/{repo}/runs"]`                            | `esp-recap`                               | Runs roots read by the recap, besides `runs.root` (add any other runs root); `{repo}` reads every repository                                             |
 | `recap.default_range_days`                   | `7`                                                        | `esp-recap`                               | Days covered when no date option is given                                                                                                                |
 | `recap.fan_out_threshold`                    | `5`                                                        | `esp-recap`                               | Above this many runs, digest them in parallel subagents                                                                                                  |
-| `runs.root`                                  | `~/.esp-skills/runs`                                       | `scripts/runs.mjs`                        | Where standalone run directories are created                                                                                                             |
+| `runs.root`                                  | `~/.esp-skills/{repo}/runs`                                | `scripts/runs.mjs`                        | Where standalone run directories are created; `{repo}` is the repository name                                                                            |
 
 Reserved keys are accepted and validated, but belong to skills that are not shipped yet. Their defaults are in `references/config-defaults.json`:
 
@@ -366,12 +366,12 @@ The `esp-review` skill produces markdown and an outcome and performs no write-si
 `esp-plan` writes plans in plan format 1 (`references/plan-format.md`): frontmatter, fixed sections, and milestones with an ID, goal, complexity, dependencies, files, tasks, acceptance criteria and validation commands. Each milestone is one commit. `scripts/plan.mjs` parses a plan into JSON, lints it, and checks an amendment against the previous version:
 
 ```bash
-node scripts/plan.mjs parse ~/.esp-skills/runs/2026-11-10-add-oauth-login/plan.md
-node scripts/plan.mjs lint ~/.esp-skills/runs/2026-11-10-add-oauth-login/plan.md
-node scripts/plan.mjs lint ~/.esp-skills/runs/2026-11-10-add-oauth-login/plan.md --max-milestones 12
-node scripts/plan.mjs diff plan.md plan.v2.md --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
-node scripts/plan.mjs batches ~/.esp-skills/runs/2026-11-10-add-oauth-login/plan.md
-node scripts/plan.mjs import docs/backlog.md --run-dir ~/.esp-skills/runs/2026-11-10-backlog
+node scripts/plan.mjs parse ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login/plan.md
+node scripts/plan.mjs lint ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login/plan.md
+node scripts/plan.mjs lint ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login/plan.md --max-milestones 12
+node scripts/plan.mjs diff plan.md plan.v2.md --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login
+node scripts/plan.mjs batches ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login/plan.md
+node scripts/plan.mjs import docs/backlog.md --run-dir ~/.esp-skills/my-app/runs/2026-11-10-backlog
 ```
 
 - Plans live in the run directory, never in the repository, and are never edited once written
@@ -457,10 +457,10 @@ In this example, `.env` is copied into the worktree, `assets/` (a large folder o
 On the orchestrated track, the main session runs the plan milestone by milestone: an `esp-builder` subagent implements the milestone and commits, then an `esp-verifier` subagent re-runs the milestone's checks and the acceptance criteria. A failed verification retries the builder, which amends the milestone commit; exhausted retries halt the build. `ship.mjs milestone` keeps the loop state in `<run-dir>/state.json`:
 
 ```bash
-node scripts/ship.mjs milestone init --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
-node scripts/ship.mjs milestone next --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
-node scripts/ship.mjs milestone gates --milestone M2 --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
-node scripts/ship.mjs milestone reuse M3 --agent-id <id> --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
+node scripts/ship.mjs milestone init --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login
+node scripts/ship.mjs milestone next --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login
+node scripts/ship.mjs milestone gates --milestone M2 --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login
+node scripts/ship.mjs milestone reuse M3 --agent-id <id> --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login
 ```
 
 - **Parallel batches**: `plan.mjs batches` groups milestones whose dependencies are done and whose files do not overlap; with `ship.parallel: auto`, a batch of two or more is built at once (up to `ship.max_parallel`), each milestone on its own branch and worktree (`milestone worktree`). `milestone integrate` merges each one into the branch of the run as soon as it is verified, with no PR, and a conflict goes to one builder, then to a fresh verifier. An interrupted or failed one continues in its worktree
@@ -479,7 +479,7 @@ node scripts/ship.mjs milestone reuse M3 --agent-id <id> --run-dir ~/.esp-skills
 `esp-review` reviews a diff in a fresh-context `esp-reviewer` (or inline on a runtime without subagents) across the dimensions `correctness`, `security`, `plan-conformance`, `tests`, `conventions`, `simplification` and `performance`. A find pass collects candidates and a verify pass tries to prove each one wrong; survivors get a severity and a class from the decision policy (A, B-Decide, B-Scope) with a fix. `scripts/review.mjs` resolves the target into a diff file and parses the review into findings and an outcome, which esp-ship records with `ship.mjs record`:
 
 ```bash
-node scripts/review.mjs target main --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
+node scripts/review.mjs target main --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login
 node scripts/review.mjs parse review-1.md --min-severity medium --md-out review-1.md --out review-1.json
 ```
 
@@ -637,12 +637,15 @@ node scripts/release.mjs --repo acme/kitchen-lib --project-dir ../kitchen-lib --
 
 Workflow skills record their work in a run directory: `run.json`, `decisions.jsonl`, `ship.json` (the esp-ship state and its step records), `notes.md` (builder facts and operator corrections) and plan versions. Standalone runs go to `<runs.root>/<YYYY-MM-DD>-<slug>`; a parent skill (esp-ship) passes `--run-dir <path>` instead. A parent run and its child runs are linked both ways (`runs.mjs create --parent <dir>`, or `esp-ship --parent-run`): an esp-orchestrate run keeps one full esp-ship run per unit under `units/<id>/`, and `runs.mjs index` lists those child runs with their `parent`. An esp-orchestrate run that landed some units and stopped others ends `partial`. Skills never write these files by hand: `scripts/runs.mjs` creates, updates, checks and indexes them. `references/run-directory.md` describes each file, who writes it, its field checks and the append lock.
 
+Runs and worktrees are grouped per repository, `~/.esp-skills/<repo>/runs` and `~/.esp-skills/<repo>/worktrees`, and the config file stays at `~/.esp-skills/config.json`. `<repo>` comes from the `origin` URL, else from the folder of the main checkout; `runs.mjs root` prints both resolved roots of a repository. Runs and worktrees in the old `~/.esp-skills/runs` and `~/.esp-skills/worktrees` are not moved and still work.
+
 ```bash
+node scripts/runs.mjs root --project-dir ../my-app
 node scripts/runs.mjs create fix-login-timeout --workflow esp-ship
-node scripts/runs.mjs create --run-dir ~/.esp-skills/runs/2026-11-24-shared-presets/units/app-presets --parent ~/.esp-skills/runs/2026-11-24-shared-presets
+node scripts/runs.mjs create --run-dir ~/.esp-skills/my-app/runs/2026-11-24-shared-presets/units/app-presets --parent ~/.esp-skills/my-app/runs/2026-11-24-shared-presets
 node scripts/runs.mjs index --last 7d --status merged,done --risk medium
-node scripts/runs.mjs notes --append "Keep the public API unchanged" --from operator --run-dir ~/.esp-skills/runs/2026-11-10-fix-login-timeout
-node scripts/runs.mjs check ~/.esp-skills/runs/2026-11-10-fix-login-timeout/decisions.jsonl
+node scripts/runs.mjs notes --append "Keep the public API unchanged" --from operator --run-dir ~/.esp-skills/my-app/runs/2026-11-10-fix-login-timeout
+node scripts/runs.mjs check ~/.esp-skills/my-app/runs/2026-11-10-fix-login-timeout/decisions.jsonl
 ```
 
 ### Recaps
@@ -661,7 +664,7 @@ node scripts/recap.mjs show 2026-11-24-shared-presets/app-presets
 `esp-retro` looks at how runs performed rather than what they delivered. `scripts/retro.mjs collect` reads the Claude Code transcripts of the sessions in scope (a run directory's time window, a date range, session IDs, or a prompt marker with `--match`) and their subagents, with the run directory facts esp-ship records (milestone usage, reuse decisions, `budgets_used`, carried failures, leftover probes). It returns peaks against a soft and a hard budget (`--soft 300000 --hard 400000`), stats per group and agent type, and flags (above budget, cut agents, usage limits, milestone growth above the reuse cost). The skill investigates every flag in the transcripts and writes `<run-dir>/retro.md` with improvement tasks:
 
 ```bash
-node scripts/retro.mjs collect --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login --errors
+node scripts/retro.mjs collect --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login --errors
 node scripts/retro.mjs collect --since 2026-11-29 --match "Ralph Task" --format md
 ```
 
@@ -780,10 +783,10 @@ sandbox_mode = "workspace-write"
 
 [sandbox_workspace_write]
 network_access = true
-writable_roots = ["/home/<you>/.esp-skills/runs", "/home/<you>/.esp-skills/worktrees"]
+writable_roots = ["/home/<you>/.esp-skills"]
 ```
 
-`approval_policy = "never"` fails a command the sandbox blocks instead of asking. `workspace-write` limits writes to the repository: `network_access = true` lets `git push` and `gh` reach GitHub, and `writable_roots` adds the esp-skills runs root (`~/.esp-skills/runs` by default) and the worktrees root (`worktrees.root`, `~/.esp-skills/worktrees` by default), each written as an absolute path: both sit outside the workspace, and esp-ship puts a dirty-tree or `--worktree` task, and parallel milestones, in worktrees under the second. The repository's own gate commands need nothing more inside the sandbox, but a gate that writes outside the repository or downloads packages needs its path in `writable_roots` or the network setting above.
+`approval_policy = "never"` fails a command the sandbox blocks instead of asking. `workspace-write` limits writes to the repository: `network_access = true` lets `git push` and `gh` reach GitHub, and `writable_roots` adds `~/.esp-skills`, written as an absolute path, since the runs and worktrees directories inside it depend on the repository (this also makes `config.json` writable). They sit outside the workspace, and esp-ship puts a dirty-tree or `--worktree` task, and parallel milestones, in worktrees there. A `runs.root` or `worktrees.root` outside it needs its own entry. The repository's own gate commands need nothing more inside the sandbox, but a gate that writes outside the repository or downloads packages needs its path in `writable_roots` or the network setting above.
 
 The `workspace-write` sandbox may keep the top-level `.git` of a writable root read-only, so `git commit` and `git push` in an esp-ship run may fail under these settings. If they do, set `sandbox_mode = "danger-full-access"` or use an `approval_policy` that asks, and approve those commands one by one. This is not yet confirmed against a Codex run.
 
@@ -866,7 +869,7 @@ Arguments follow CLI conventions: every discrete value is a named option with a 
 /esp-skills:esp-pr -D -b develop
 
 # Build the body from a run's plan, decisions and review resolution
-/esp-skills:esp-pr --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
+/esp-skills:esp-pr --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login
 ```
 
 ### /esp-skills:esp-config
@@ -907,7 +910,7 @@ Arguments follow CLI conventions: every discrete value is a named option with a 
 /esp-skills:esp-config sources
 
 # Show the config an esp-ship run is frozen with
-/esp-skills:esp-config get --key merge --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
+/esp-skills:esp-config get --key merge --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login
 ```
 
 ### /esp-skills:esp-fix-review
@@ -942,7 +945,7 @@ Arguments follow CLI conventions: every discrete value is a named option with a 
 /esp-skills:esp-fix-review --interactive all --pr https://github.com/o/r/pull/42
 
 # Apply the latest esp-review findings of a run, or a given findings file
-/esp-skills:esp-fix-review --internal --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
+/esp-skills:esp-fix-review --internal --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login
 /esp-skills:esp-fix-review --internal --findings /tmp/esp-review-x1/review-1.json
 ```
 
@@ -971,7 +974,7 @@ Arguments follow CLI conventions: every discrete value is a named option with a 
 /esp-skills:esp-merge --method rebase --interactive all --pr https://github.com/o/r/pull/42
 
 # Merge as a workflow step: halts in the run block the merge
-/esp-skills:esp-merge --pr 42 --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
+/esp-skills:esp-merge --pr 42 --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login
 
 # Merge a PR that runs no checks, without waiting for checks to register
 /esp-skills:esp-merge --checks none-expected --pr 42
@@ -1011,7 +1014,7 @@ Arguments follow CLI conventions: every discrete value is a named option with a 
 /esp-skills:esp-review --focus "token refresh" --target "PR 123"
 
 # Check the build of a run against its plan, saving the review in the run
-/esp-skills:esp-review --target main --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
+/esp-skills:esp-review --target main --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login
 
 # Settle B-Decide and B-Scope findings interactively
 /esp-skills:esp-review --interactive all
@@ -1082,7 +1085,7 @@ node scripts/codex.mjs doctor
 /esp-skills:esp-plan --import docs/backlog.md
 
 # Amend the remaining milestones of an existing plan
-/esp-skills:esp-plan --amend --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login Also support GitHub OAuth
+/esp-skills:esp-plan --amend --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login Also support GitHub OAuth
 ```
 
 ### /esp-skills:esp-ship
@@ -1121,7 +1124,7 @@ node scripts/codex.mjs doctor
 /esp-skills:esp-ship --worktree --interactive plan https://github.com/o/r/issues/31
 
 # A plan from esp-plan, with sonnet as the builder and milestones built in parallel
-/esp-skills:esp-ship --model sonnet --parallel ~/.esp-skills/runs/2026-11-10-add-oauth-login/plan.md
+/esp-skills:esp-ship --model sonnet --parallel ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login/plan.md
 
 # A task list: import the unchecked packages, stop before the PR
 /esp-skills:esp-ship --no-pr docs/backlog.md
@@ -1143,10 +1146,10 @@ node scripts/codex.mjs doctor
 /esp-skills:esp-ship -D Add a JSON output option to the status command
 
 # Ship the plan of a run started by esp-plan
-/esp-skills:esp-ship --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
+/esp-skills:esp-ship --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login
 
 # Continue an interrupted run
-/esp-skills:esp-ship --resume --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
+/esp-skills:esp-ship --resume --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login
 
 # Adopt an open PR: wait for the reviews, fix them, then let a person merge it
 /esp-skills:esp-ship --pr https://github.com/o/r/pull/42 --merge-policy human
@@ -1157,8 +1160,8 @@ node scripts/codex.mjs doctor
 /esp-skills:esp-ship -c none-expected -g none Update the release notes
 
 # One unit of a larger change, in a sibling repository, under a parent run
-/esp-skills:esp-ship --parent-run ~/.esp-skills/runs/2026-11-10-orchestrate-auth --project-dir ../api Add the token endpoint
-/esp-skills:esp-ship -T ~/.esp-skills/runs/2026-11-10-orchestrate-auth -C ../api Add the token endpoint
+/esp-skills:esp-ship --parent-run ~/.esp-skills/my-app/runs/2026-11-10-orchestrate-auth --project-dir ../api Add the token endpoint
+/esp-skills:esp-ship -T ~/.esp-skills/my-app/runs/2026-11-10-orchestrate-auth -C ../api Add the token endpoint
 
 ```
 
@@ -1194,8 +1197,8 @@ node scripts/codex.mjs doctor
 /esp-skills:esp-orchestrate -L background -a ask-all https://github.com/acme/app/pull/77
 
 # Continue an interrupted run
-/esp-skills:esp-orchestrate --resume --run-dir ~/.esp-skills/runs/2026-12-21-bakery-storefront
-/esp-skills:esp-orchestrate -u -d ~/.esp-skills/runs/2026-12-21-bakery-storefront
+/esp-skills:esp-orchestrate --resume --run-dir ~/.esp-skills/bakery/runs/2026-12-21-bakery-storefront
+/esp-skills:esp-orchestrate -u -d ~/.esp-skills/bakery/runs/2026-12-21-bakery-storefront
 
 # Alert when an orchestrator stopped, from a scheduled task
 /esp-skills:esp-orchestrate --check
@@ -1295,7 +1298,7 @@ af run ralph-loop --var "max_iterations=8" --var "completion_promise=COMPLETED" 
 /esp-skills:esp-ralph docs/tasks/improvements.md
 
 # A plan: one milestone per iteration, finishing with the PR
-/esp-skills:esp-ralph ~/.esp-skills/runs/2026-11-10-add-oauth-login/plan.md
+/esp-skills:esp-ralph ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login/plan.md
 
 # A findings document with one status line per item, at most 10 iterations on sonnet
 /esp-skills:esp-ralph --max-iterations 10 --model sonnet docs/audit-findings.md
@@ -1307,7 +1310,7 @@ af run ralph-loop --var "max_iterations=8" --var "completion_promise=COMPLETED" 
 /esp-skills:esp-ralph --prompt prompts/ralph.md --yes
 
 # Relaunch a stopped loop where it left off
-/esp-skills:esp-ralph --run-dir ~/.esp-skills/runs/2026-11-16-csv-export
+/esp-skills:esp-ralph --run-dir ~/.esp-skills/my-app/runs/2026-11-16-csv-export
 
 # While it runs, steer it with a plain message in the same session
 Skip IMP-014, it was fixed by hand
@@ -1372,7 +1375,7 @@ Workflow(esp-skills:esp-ralph-loop, args: { task: "<run-dir>/prompt.md", run_dir
 
 ```bash
 # Retro of one esp-ship run
-/esp-skills:esp-retro --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
+/esp-skills:esp-retro --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login
 
 # Context budget of every ralph iteration since a date
 /esp-skills:esp-retro --since 2026-11-29 --match "Ralph Task" --focus budget
