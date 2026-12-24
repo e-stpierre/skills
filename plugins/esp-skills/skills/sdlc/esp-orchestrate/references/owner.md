@@ -116,6 +116,8 @@ Turn 4, the owner writes `status`. This session runs `brief` and replies:
 Waiting for you: nothing (Q2 answered).
 Held: 05 (paused).
 Next: resume to start 05.
+Look at 03: `claude attach a1b2c3d4`, `claude logs a1b2c3d4` or `claude --desktop --resume <session ID>`
+Look at 04: `claude attach e5f6a7b8`, `claude logs e5f6a7b8` or `claude --desktop --resume <session ID>`
 ```
 
 Then `go`: this session notes the resume, logs a decision and starts what the brief offers.

@@ -5,6 +5,8 @@
 // A run is:
 //
 // - `ok` while its session works, or sleeps on a live wait
+// - `stalled` when a tool call of its session is pending for over
+//   PENDING_CALL_MINUTES: a prompt in the app likely holds it
 // - `stalled` when its session is gone, waits on a permission prompt, or is
 //   idle with no wait to wake it, and nothing happened for --stale-minutes
 // - `abandoned` when it stalled over ABANDONED_DAYS ago: no alert any more
@@ -20,14 +22,22 @@ import { indexRuns, now } from "../../runs.mjs";
 import { isAlive } from "../codex.mjs";
 import { replaceFile } from "../replace-file.mjs";
 import { DEFAULT_RUNS_ROOT, readRunsRoots } from "../roots.mjs";
+import { findSessionTranscript, pendingToolCall } from "../transcript.mjs";
 import { projectDirOf, readJson } from "../ship/state.mjs";
-import { findSession, listSessions, mapState } from "./claude-cli.mjs";
+import {
+  findSession,
+  listSessions,
+  mapState,
+  openCommand
+} from "./claude-cli.mjs";
 import { runLockPath } from "./resume.mjs";
 import { OrchestrateError, readState } from "./state.mjs";
 import { quoteArg } from "./units.mjs";
 import { watchPath } from "./wait.mjs";
 
 export const DEFAULT_STALE_MINUTES = 15;
+/** No call of an orchestrator takes this long: its waits run in the background. */
+export const PENDING_CALL_MINUTES = 10;
 /** A run stalled for longer was left on purpose. */
 export const ABANDONED_DAYS = 7;
 export const healthPath = (dir) => join(dir, "health.json");
@@ -55,7 +65,7 @@ const REASONS = {
 };
 
 /** The health of one run: { status, reason, since, session_id }. */
-function healthOf(dir, { at, staleMs, sessions, alive }) {
+function healthOf(dir, { at, staleMs, sessions, alive, env }) {
   const state = readState(dir);
   const watch = readOrNull(watchPath(dir));
   const lock = readOrNull(runLockPath(dir));
@@ -83,6 +93,23 @@ function healthOf(dir, { at, staleMs, sessions, alive }) {
   const live = session
     ? mapState(findSession(sessions.list, { sessionId: session }))
     : "unlocked";
+  const pending =
+    session && live !== "gone"
+      ? pendingToolCall(
+          findSessionTranscript(session, {
+            projectDir: state.project_dir ?? process.cwd(),
+            env
+          })
+        )
+      : null;
+  if (pending && at - Date.parse(pending.at) > PENDING_CALL_MINUTES * 60_000)
+    return {
+      ...out,
+      since: pending.at,
+      status: "stalled",
+      reason: `its ${pending.name} call is pending since ${pending.at}, likely on a prompt to answer in the app`,
+      open: openCommand(session)
+    };
   const fine = !(live in REASONS) || (live === "idle" && sleeping);
   if (fine || (last !== null && at - last < staleMs))
     return { ...out, status: "ok", reason: null };
@@ -136,7 +163,7 @@ export function cmdHealth(options, env = process.env, opts = {}) {
     };
     let health;
     try {
-      health = healthOf(run.path, { at, staleMs, sessions, alive });
+      health = healthOf(run.path, { at, staleMs, sessions, alive, env });
     } catch (err) {
       return { ...out, status: "unknown", reason: err.message, new: false };
     }

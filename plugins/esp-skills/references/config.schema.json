@@ -713,7 +713,7 @@
           "minimum": 1
         },
         "launcher": {
-          "description": "auto: the worker pool when the session tools exist, else background children. desktop and background force one.",
+          "description": "background: background sessions, with the model as an argument. desktop: a pool of Desktop workers, whose model never changes. auto: desktop when the session tools exist, else background.",
           "enum": ["auto", "desktop", "background"]
         },
         "notify": {

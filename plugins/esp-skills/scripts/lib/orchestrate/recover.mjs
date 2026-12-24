@@ -32,6 +32,7 @@ import { openCommand } from "./claude-cli.mjs";
 import { actionFor, autonomyOf } from "./decide.mjs";
 import { ghJson } from "./epic.mjs";
 import { normalizeUnit, validateGraph } from "./graph.mjs";
+import { newerVersion } from "./plugin-version.mjs";
 import { OWNER } from "./queue.mjs";
 import {
   newUnitEntry,
@@ -587,7 +588,7 @@ const STATUS_AFTER = {
  * the case and its first response. `--case` gives what the files cannot show
  * (a session that died, a permission prompt), or corrects the case they show.
  */
-export function cmdRecord(options, env = process.env) {
+function recordUnit(options, env) {
   const id = stringOption(options.unit);
   if (!id) throw new OrchestrateError("record needs --unit <id>", 2);
   const given = stringOption(options.case);
@@ -948,4 +949,28 @@ export function cmdUnitGraph(args, options, env = process.env) {
   return command === "add"
     ? unitAdd(id, options, env)
     : unitRetry(id, options, env);
+}
+
+/**
+ * What to tell the owner between two units about a newer version, once per
+ * version, or null.
+ */
+function versionNotice(dir, state, env = process.env) {
+  const version = newerVersion(state, env);
+  if (!version || state.plugin_notice === version) return null;
+  updateState(dir, (s) => void (s.plugin_notice = version), env);
+  return `esp-skills ${version} is installed, and this run uses ${state.plugin_version}: a --resume in a fresh session would use the new one`;
+}
+
+/**
+ * `record --unit <id>`: what the child of a unit came to (see recordUnit). A
+ * landed unit is the moment between two units, so its answer also holds the
+ * `notice` of a newer plugin version, once.
+ */
+export function cmdRecord(options, env = process.env) {
+  const out = recordUnit(options, env);
+  if (out.response?.action !== "none") return out;
+  const dir = runDirOf(options);
+  const notice = versionNotice(dir, readState(dir), env);
+  return notice ? { ...out, notice } : out;
 }

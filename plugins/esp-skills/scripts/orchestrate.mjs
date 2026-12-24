@@ -222,21 +222,22 @@ Commands:
                        awaiting-human, halted or failed (running until every unit in the scope
                        of the run is terminal)
   child <cmd> [<id>]   The child of a unit, on the launcher of the run (orchestrate.launcher or
-                       --launcher: auto takes the Desktop worker pool with --session-tools, else
-                       background children). start <unit> --permission-mode <mode> [--model]
-                       [--effort] [--name] [--base]: a background child in the unit's worktree,
-                       or the calls that give the unit to a worker (set its model, never above
-                       --orchestrator-model, then send the brief); with no free worker the unit
-                       gets a background child and the reason is logged. state, stop, open
-                       <unit>: working, needs-permission, idle or gone; stop the child; the
-                       command that opens it in Desktop. Pool: workers [--count <n>] (the pool
-                       and the calls that open the missing workers), started <W<n>>
-                       --session-id <id> --worktree <path> (an opened worker is free), release
-                       <unit> (the clear of the worker of a unit recorded as finished), cleared
-                       <unit>, refused <unit> --call model|message|clear --reason <text> (a
-                       refused clear keeps the worker out of the pool; a refused model or
-                       message gives the unit a background child) and archive (the workers with
-                       nothing uncommitted, at the end of the run)
+                       --launcher: background by default; auto takes the Desktop worker pool
+                       with --session-tools, else background children). start <unit>
+                       --permission-mode <mode> [--model] [--effort] [--name] [--base]: a
+                       background child in the unit's worktree, or the call that gives the unit
+                       to a free worker on its model (never above --orchestrator-model; no
+                       worker changes model). With none, the unit gets a background child and
+                       the reason is logged. state, stop, open <unit>: working,
+                       needs-permission, idle or gone; stop the child; the commands that show
+                       it. Pool: workers [--count <n>] (the pool and the calls that open the
+                       missing workers), started <W<n>> --session-id <id> --worktree <path>
+                       --model <model> (an opened worker is free), release <unit> (the clear of
+                       the worker of a unit recorded as finished), cleared <unit>, refused
+                       <unit> --call message|clear --reason <text> (a refused clear keeps the
+                       worker out of the pool; a refused message gives the unit a background
+                       child) and archive (the workers with nothing uncommitted, at the end of
+                       the run)
   critical <cmd> [<id>]  What only the owner can fix (billing, an expired login, a missing secret):
                        add --units <id> --action <text> [--cause billing|login|secret|other]
                        [--needs none|ci|github|all] [--check <command>] [--cwd <dir>] records a

@@ -74,6 +74,36 @@ export function findSessionTranscript(
   return null;
 }
 
+/**
+ * The oldest tool call of the last message of a session that has no result
+ * yet, as `{ name, at }`, or null. A later message ends the calls before it.
+ */
+export function pendingToolCall(path) {
+  if (!path || !existsSync(path)) return null;
+  let message = null;
+  const calls = new Map();
+  for (const line of readFileSync(path, "utf8").split("\n")) {
+    if (!line.includes('"tool_') && !line.includes('"assistant"')) continue;
+    let entry;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (entry.isSidechain) continue;
+    const content = entry.message?.content;
+    if (entry.type === "assistant" && entry.message?.id !== message) {
+      message = entry.message?.id;
+      calls.clear();
+    }
+    for (const block of Array.isArray(content) ? content : [])
+      if (block.type === "tool_use")
+        calls.set(block.id, { name: block.name, at: entry.timestamp });
+      else if (block.type === "tool_result") calls.delete(block.tool_use_id);
+  }
+  return calls.values().next().value ?? null;
+}
+
 const int = (n) => (Number.isInteger(n) ? n : 0);
 
 /** Context tokens of one model call's usage. */

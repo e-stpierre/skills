@@ -55,6 +55,7 @@ import { topoOrder } from "./graph.mjs";
 import { startedRun } from "./launch-background.mjs";
 import { workersOf } from "./launch-desktop.mjs";
 import { criticalHoldOf, openStops } from "./limits.mjs";
+import { ownVersion } from "./plugin-version.mjs";
 import { REPEATED } from "./recover.mjs";
 import {
   newUnitEntry,
@@ -509,6 +510,7 @@ export function resumeSession(
   const out = updateState(
     dir,
     (s) => {
+      s.plugin_version = ownVersion();
       const restartedWaits = [];
       const resumed = [];
       for (const id of topoOrder(graph)) {

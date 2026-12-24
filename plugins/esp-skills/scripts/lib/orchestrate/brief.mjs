@@ -15,8 +15,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { now } from "../../runs.mjs";
 import { configOf, runDirOf } from "../ship/state.mjs";
+import { childCommands } from "./claude-cli.mjs";
 import { autonomyOf } from "./decide.mjs";
 import { TICKS_UNIT, untickedRows } from "./epic.mjs";
+import { newerVersion } from "./plugin-version.mjs";
 import { readQueue } from "./queue.mjs";
 import { REPEATED } from "./recover.mjs";
 import {
@@ -124,6 +126,10 @@ export function briefOf(dir, state, graph, env = process.env) {
     request: state.request,
     epic: graph?.epic?.title ?? null,
     phase: state.phase,
+    plugin: {
+      version: state.plugin_version ?? null,
+      newer: newerVersion(state, env)
+    },
     settings: {
       mode: graph?.mode ?? "auto",
       autonomy,
@@ -132,7 +138,7 @@ export function briefOf(dir, state, graph, env = process.env) {
       pool_spare: config.pool_spare,
       max_recoveries: config.max_recoveries,
       merge_policy: state.settings.merge_policy,
-      launcher: state.settings.launcher ?? config.launcher ?? "auto",
+      launcher: state.settings.launcher ?? config.launcher ?? "background",
       only: state.settings.only ?? null,
       usage_limit: limit
     },
@@ -174,7 +180,8 @@ export function briefOf(dir, state, graph, env = process.env) {
       id: u.id,
       title: u.title,
       status: statuses[u.id],
-      pr: state.units[u.id]?.pr ?? null
+      pr: state.units[u.id]?.pr ?? null,
+      open: childCommands(u.id, state.units[u.id]?.child)
     }));
   brief.held = schedule?.held ?? [];
   brief.waiting = schedule?.waiting.length ?? 0;
@@ -273,6 +280,10 @@ export function renderBrief(brief, cap) {
     `Phase ${brief.phase}, mode ${s.mode}, autonomy ${s.autonomy} (ask on ${s.ask_on.join(", ")})`,
     `Settings: max_parallel ${s.max_parallel}, pool_spare ${s.pool_spare}, max_recoveries ${s.max_recoveries}, merge ${s.merge_policy}, launcher ${s.launcher}${s.only ? `, only ${s.only}` : ""}${s.usage_limit ? `, usage limit until ${s.usage_limit.until ?? "unknown"}` : ""}`
   ];
+  if (brief.plugin?.newer)
+    out.push(
+      `Plugin: ${brief.plugin.version}; ${brief.plugin.newer} is installed, for a --resume in a fresh session`
+    );
   const p = brief.progress;
   if (p) {
     const rest = Object.entries(p.counts)
@@ -285,9 +296,11 @@ export function renderBrief(brief, cap) {
   out.push(
     ...listOf(
       "Running",
-      brief.running.map(
-        (u) =>
-          `${u.id} ${short(u.title, 50)} [${u.status}]${u.pr ? ` ${u.pr}` : ""}`
+      brief.running.map((u) =>
+        [
+          `${u.id} ${short(u.title, 50)} [${u.status}]${u.pr ? ` ${u.pr}` : ""}`,
+          ...(u.open.length > 0 ? [`  open: ${u.open.join(" | ")}`] : [])
+        ].join("\n")
       ),
       cap
     ),

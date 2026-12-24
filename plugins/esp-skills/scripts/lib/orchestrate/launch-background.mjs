@@ -33,6 +33,7 @@ import {
   listSessions,
   mapState,
   NO_ISOLATION_SETTINGS,
+  childCommands,
   openCommand,
   startBackground,
   stopSession
@@ -570,6 +571,7 @@ export function startChild(options, env = process.env) {
     unit: id,
     status: "running",
     child,
+    open: childCommands(id, child),
     worktree: { ...worktree, setup },
     narrowed: permission.narrowed
       ? `The unit asked for ${unit.permission_mode}, wider than the orchestrator's ${orchestratorMode}: the child got ${permission.mode}`
@@ -629,7 +631,8 @@ export function openChild(options, env = process.env) {
     unit: id,
     session_id: sessionId,
     worktree: slash(child.worktree),
-    command: openCommand(sessionId)
+    command: openCommand(sessionId),
+    commands: childCommands(id, { ...child, session_id: sessionId })
   };
 }
 

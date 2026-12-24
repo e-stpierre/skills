@@ -83,6 +83,12 @@ const health = (minutes, sessions, { alive = true, ...options } = {}) =>
     }
   ).runs[0];
 const session = (status) => [{ sessionId: "S1", kind: "interactive", status }];
+const pending = (minutes) =>
+  cmdHealth(
+    { "project-dir": home },
+    { ...process.env, ESP_RUNS_NOW: iso(T0 + minutes * MIN) },
+    { alive: () => true, listSessions: () => session("busy") }
+  ).runs[0];
 const sleeping = () =>
   write("event-wait.json", {
     token: "t",
@@ -119,6 +125,46 @@ describe("health", () => {
       health(60, session("waiting_for_permission")).reason,
       /permission prompt/
     );
+  });
+
+  test("a call pending over ten minutes stalls a busy session, once per call", () => {
+    const old = process.env.CLAUDE_CONFIG_DIR;
+    process.env.CLAUDE_CONFIG_DIR = join(home, "claude");
+    const projects = join(home, "claude", "projects", "any");
+    mkdirSync(projects, { recursive: true });
+    const say = (...entries) =>
+      writeFileSync(
+        join(projects, "S1.jsonl"),
+        entries.map((e) => JSON.stringify(e)).join("\n")
+      );
+    const uses = (id, min, message = id) => ({
+      type: "assistant",
+      timestamp: iso(T0 + min * MIN),
+      message: {
+        id: message,
+        content: [{ type: "tool_use", id, name: "SendMessage", input: {} }]
+      }
+    });
+    const result = (id) => ({
+      type: "user",
+      message: { content: [{ type: "tool_result", tool_use_id: id }] }
+    });
+    try {
+      say(uses("a", 0), result("a"), uses("b", 20));
+      assert.equal(pending(29).status, "ok");
+      const out = pending(31);
+      assert.equal(out.status, "stalled");
+      assert.equal(out.new, true);
+      assert.match(out.reason, /SendMessage call is pending/);
+      assert.match(out.open, /--desktop --resume S1/);
+      assert.equal(pending(40).new, false);
+      // An answer, or a later message, ends the wait.
+      say(uses("a", 0), uses("b", 20), result("b"));
+      assert.equal(pending(60).status, "ok");
+    } finally {
+      if (old === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+      else process.env.CLAUDE_CONFIG_DIR = old;
+    }
   });
 
   test("each stall is new once, and again after the orchestrator worked", () => {

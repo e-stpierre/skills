@@ -197,7 +197,7 @@ describe("schema and defaults", () => {
         last_attempt: { model: "opus", effort: "xhigh" }
       },
       quiet_minutes: 45,
-      launcher: "auto",
+      launcher: "background",
       notify: ["question", "critical", "finished"],
       wait: { timeout_minutes: 60, interval_seconds: 30 },
       housekeeping: true

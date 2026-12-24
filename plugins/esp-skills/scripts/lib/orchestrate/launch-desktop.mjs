@@ -2,8 +2,11 @@
 //
 // Desktop starts a session only on a turn the owner typed, but takes messages
 // on any turn. So the orchestrator opens its workers on the launch turn and
-// reuses them: a worker gets the model of a unit, then its brief by message,
-// and is cleared once the unit is recorded as finished. A script cannot call
+// reuses them: a worker gets the brief of a unit by message, and is cleared
+// once the unit is recorded as finished. The model of a worker never changes,
+// since the app can stop on a model change to ask the owner, which holds the
+// whole run: the pool opens workers of several models, and a unit takes a free
+// one that runs its model. A script cannot call
 // a session tool: each command returns the tool calls for the session to
 // make (`calls`), and the session tells the result back (`started`,
 // `refused`, `cleared`).
@@ -15,7 +18,7 @@
 // starts by moving that worktree to the unit's branch from the latest base,
 // with nothing uncommitted left behind, then runs the worktree setup.
 //
-// With no free worker, or after a refused call, launch.mjs gives the unit a
+// With no free worker on that model, or after a refused call, launch.mjs gives the unit a
 // background child instead (launch-background.mjs).
 
 import { spawnSync } from "node:child_process";
@@ -29,6 +32,7 @@ import {
   findSession,
   listSessions,
   mapState,
+  childCommands,
   openCommand
 } from "./claude-cli.mjs";
 import {
@@ -64,18 +68,19 @@ export const WORKER_STATUSES = ["free", "assigned", "lost", "archived"];
 /** The session tools of Desktop each call names; the session maps the input. */
 export const SESSION_TOOLS = {
   open: "mcp__ccd_session__start_session",
-  model: "mcp__ccd_session_mgmt__set_session_model",
   message: "SendMessage",
   clear: "mcp__ccd_session_mgmt__clear_session",
   archive: "mcp__ccd_session_mgmt__archive_session"
 };
 /** The calls a session may report as refused. */
-export const REFUSABLE_CALLS = ["model", "message", "clear"];
+export const REFUSABLE_CALLS = ["message", "clear"];
 /** Recorded cases after which a unit keeps its worker: it resumes there. */
 const HOLD_CASES = ["paused", "usage-limit", "pr-blocked", "merge-denied"];
 /** Model families from the smallest to the largest. */
 const MODEL_FAMILIES = ["haiku", "sonnet", "opus"];
 const DEFAULT_ORCHESTRATOR_MODEL = "opus";
+/** The workers a pool opens at least, by model family. */
+export const POOL_MIN = { opus: 2, sonnet: 1 };
 
 const slash = (path) => String(path).replace(/\\/g, "/");
 const pathArg = (path) => quoteArg(slash(path));
@@ -131,7 +136,7 @@ export function workerModel(model, orchestrator) {
 /**
  * Whether a worker already runs the model asked for: the same name, or the
  * bare family (`opus`) of the model it has. A full ID asked of a worker known
- * only by its family is not settled, so it is set.
+ * only by its family is not settled, so it does not have it.
  */
 export function hasModel(current, asked) {
   const have = String(current ?? "").toLowerCase();
@@ -147,6 +152,26 @@ const orchestratorModel = (options, config) =>
   stringOption(options["orchestrator-model"]) ??
   config.orchestrate?.models?.ship?.model ??
   DEFAULT_ORCHESTRATOR_MODEL;
+
+/**
+ * The models of the workers to open, one per missing worker: first what the
+ * open ones lack of POOL_MIN, then the ship model. Each family takes the name
+ * the config gives it, and none is above the orchestrator's.
+ */
+export function missingModels(count, open, config, top) {
+  const ranks = open.map((w) => modelRank(w.model));
+  const models = config.orchestrate?.models ?? {};
+  const named = Object.values(models).map((m) => m?.model);
+  const wanted = [];
+  for (const [family, min] of Object.entries(POOL_MIN)) {
+    const rank = modelRank(family);
+    const have = ranks.filter((r) => r === rank).length;
+    const name = named.find((m) => modelRank(m) === rank) ?? family;
+    wanted.push(...Array(Math.max(0, min - have)).fill(name));
+  }
+  while (wanted.length < count) wanted.push(models.ship?.model ?? null);
+  return wanted.slice(0, count).map((m) => workerModel(m, top).model);
+}
 
 // ---------------------------------------------------------------------------
 // The pool
@@ -206,12 +231,13 @@ function sameRepo(worker, common) {
   return own === null || own === common;
 }
 
-/** Mark the workers whose session is gone as lost, in the state `s`. */
-function markLost(s, ids, at) {
+/** Mark workers as lost, in the state `s`: they take no unit any more. */
+function markLost(s, ids, at, reason = "its session is gone") {
   for (const w of workersOf(s))
     if (ids.includes(w.id)) {
       w.status = "lost";
-      w.reason = "its session is gone";
+      w.unit = null;
+      w.reason = reason;
       w.lost_at = at;
     }
 }
@@ -219,7 +245,7 @@ function markLost(s, ids, at) {
 /**
  * `child workers`: the pool and the calls that open the missing workers. The
  * size is `--count`, else the plan's (`pool`): min(max_parallel, peak) +
- * pool_spare. Writes nothing: `child started` records each opened worker.
+ * pool_spare, and at least POOL_MIN while a unit is left. Writes nothing: `child started` records each opened worker.
  */
 export function listWorkers(options) {
   const dir = runDirOf(options);
@@ -267,16 +293,27 @@ export function listWorkers(options) {
       )
     );
   }
+  // Enough workers for each model of POOL_MIN, unless --count says otherwise.
+  const least = Object.values(POOL_MIN).reduce((a, b) => a + b, 0);
+  if (countText === null && size > 0)
+    while (open.length + folders.length < least)
+      folders.push(folders.at(-1) ?? null);
   const missing = folders.length;
   let next = workers.reduce(
     (n, w) => Math.max(n, Number(w.id.slice(1)) || 0),
     0
   );
-  const model = orchestratorModel(options, config);
+  const models = missingModels(
+    missing,
+    open,
+    config,
+    orchestratorModel(options, config)
+  );
   const run = slug(basename(dir));
   const calls = [];
-  for (const folder of folders) {
+  for (const [i, folder] of folders.entries()) {
     const id = `W${++next}`;
+    const model = models[i];
     calls.push({
       ...call(
         "open",
@@ -287,7 +324,7 @@ export function listWorkers(options) {
           initiation: "user_asked",
           use_worktree: true,
           ...(folder ? { cwd: folder } : {}),
-          background: `This session is worker ${id} of the pool of an esp-orchestrate run (${slash(dir)}). The orchestrator session sends it the brief of one unit at a time by message, sets its model per unit, and clears it once the unit is recorded as finished. It works only in its own worktree.`,
+          background: `This session is worker ${id} of the pool of an esp-orchestrate run (${slash(dir)}). The orchestrator session sends it the brief of one unit at a time by message, and clears it once the unit is recorded as finished. It works only in its own worktree.`,
           prompt: `You are worker ${id} of the orchestrator run ${slash(dir)}. Take no work yet: reply READY and end your turn. Your work comes later, by message.`
         },
         `Only on a turn the owner typed. The app opens it in a worktree of its own (use_worktree)${folder ? `. The owner must have trusted ${slash(folder)} in Desktop: when the app asks for it, tell them, and make this call again once they did` : ""}`
@@ -318,12 +355,16 @@ export function recordWorker(options, env = process.env) {
       "child started needs --session-id <id> and --worktree <path>",
       2
     );
-  // The model it was opened with. Unknown without the option, never guessed:
-  // the first unit then sets it, and a guess could leave the wrong one.
+  // Never guessed: it decides which units the worker takes.
   const model =
     stringOption(options.model) ??
     stringOption(options["orchestrator-model"]) ??
     null;
+  if (!model)
+    throw new OrchestrateError(
+      "child started needs --model <model>: the model of the call that opened the worker",
+      2
+    );
   const at = now(env).toISOString();
   const worker = {
     id,
@@ -397,10 +438,10 @@ function prelude({ worker, held, branch, base, repo, dir }) {
 }
 
 /**
- * Assign a unit to a worker: the one that holds it (a paused unit resumes
- * there), else a free one. Returns the calls (set the model when the worker
- * runs another one, then send the brief) and records the assignment, or `{ fallback: <reason> }` when no
- * worker can take it.
+ * Assign a unit to a worker on its model: the one that holds it (a paused unit
+ * resumes there), else a free one. Returns the calls (send the brief) and
+ * records the assignment, or `{ fallback: <reason> }` when no worker can take
+ * it. No call ever changes the model of a worker.
  */
 export function assignWorker(options, env = process.env) {
   const id = stringOption(options.unit);
@@ -434,38 +475,44 @@ export function assignWorker(options, env = process.env) {
     throw new OrchestrateError(
       `Unit ${id} has no checkout${unit.repo ? ` of ${unit.repo}` : ""}: resolve its repository first`
     );
-  const holder = workers.find(
+  const config = configOf(state.config_snapshot);
+  const top = orchestratorModel(options, config);
+  const asked = modelOf(unit, config, options, entry);
+  const { model: wanted, narrowed } = workerModel(asked.model, top);
+  const holding = workers.find(
     (w) => w.status === "assigned" && w.unit === id && !gone.includes(w.id)
   );
+  // A last attempt may ask for another model: the unit then leaves its worker.
+  const holder = hasModel(holding?.model, wanted) ? holding : undefined;
+  const left = holding && !holder ? holding.id : null;
   // A free worker takes the unit only when its worktree belongs to the
   // unit's repository: the brief moves that worktree, never another checkout.
   const common = holder ? null : commonDirOf(repo);
   const free = workers.filter(
     (w) => w.status === "free" && !gone.includes(w.id)
   );
-  const fits = free.filter((w) => sameRepo(w, common));
+  const near = free.filter((w) => sameRepo(w, common));
+  const fits = near.filter((w) => hasModel(w.model, wanted));
   const worker = holder ?? fits[0] ?? null;
   const at = now(env).toISOString();
+  const lose = (s) => {
+    markLost(s, gone, at);
+    if (left)
+      markLost(s, [left], at, `unit ${id} left it for a worker on ${wanted}`);
+  };
   if (!worker) {
-    if (gone.length > 0) updateState(dir, (s) => markLost(s, gone, at), env);
+    if (gone.length > 0 || left) updateState(dir, lose, env);
     const busy = workers.filter((w) => w.status === "assigned");
     const refused = busy.filter((w) => w.clear?.status === "refused");
-    const other = free.length - fits.length;
+    const other = free.length - near.length;
     const reason =
       workers.length === 0
         ? "no Desktop worker is open"
-        : `no free Desktop worker${other ? ` in ${slash(repo)}` : ""} (${busy.length} assigned${other ? `, ${other} free in another repository` : ""}${refused.length ? `, ${refused.map((w) => w.id).join(", ")} refused a clear` : ""}${gone.length ? `, ${gone.join(", ")} lost` : ""})`;
-    return { fallback: reason, lost: gone };
+        : `no free Desktop worker on ${wanted}${other ? ` in ${slash(repo)}` : ""} (${busy.length} assigned${near.length ? `, ${near.length} free on another model` : ""}${other ? `, ${other} free in another repository` : ""}${refused.length ? `, ${refused.map((w) => w.id).join(", ")} refused a clear` : ""}${gone.length ? `, ${gone.join(", ")} lost` : ""})`;
+    return { fallback: reason, lost: [...gone, ...(left ? [left] : [])] };
   }
 
-  const config = configOf(state.config_snapshot);
-  const top = orchestratorModel(options, config);
-  const asked = modelOf(unit, config, options, entry);
-  const { model: wanted, narrowed } = workerModel(asked.model, top);
-  // A model change can make Desktop ask the owner, which holds the turn: no
-  // call when the worker has the model already.
-  const keepsModel = hasModel(worker.model, wanted);
-  const model = keepsModel ? worker.model : wanted;
+  const model = worker.model;
   const base = stringOption(options.base) ?? defaultBranchOf(repo) ?? "main";
   const branch = branchOf(unit, dir);
   const held = Boolean(holder);
@@ -501,21 +548,10 @@ export function assignWorker(options, env = process.env) {
           )
         ]
       : []),
-    ...(keepsModel
-      ? []
-      : [
-          call(
-            "model",
-            { session_id: worker.session_id, model },
-            "The model of the unit, before the brief. An answer that lists the model IDs is not a refusal: call again with the ID of the same family"
-          )
-        ]),
     call(
       "message",
       { to: worker.session_id, message: brief.prompt },
-      keepsModel
-        ? `The brief. ${worker.id} already runs ${model}: change no model`
-        : "Then the brief, once the model is set"
+      `The brief. ${worker.id} runs ${model}: change no model`
     )
   ];
   const child = {
@@ -535,12 +571,11 @@ export function assignWorker(options, env = process.env) {
   updateState(
     dir,
     (s) => {
-      markLost(s, gone, at);
+      lose(s);
       const w = workersOf(s).find((x) => x.id === worker.id);
       Object.assign(w, {
         status: "assigned",
         unit: id,
-        model,
         clear: null,
         assigned_at: at
       });
@@ -562,13 +597,14 @@ export function assignWorker(options, env = process.env) {
     worker: worker.id,
     held,
     child,
+    open: childCommands(id, child),
     calls,
-    lost: gone,
+    lost: [...gone, ...(left ? [left] : [])],
     detached,
     narrowed: narrowed
       ? `The unit asked for ${asked.model}, above or not comparable with the orchestrator's ${top}: the worker got ${model}`
       : null,
-    then: `On a refused call: child refused ${id} --call model|message --reason '<error>' --permission-mode <mode>`
+    then: `On a refused call: child refused ${id} --call message --reason '<error>' --permission-mode <mode>`
   };
 }
 
@@ -670,8 +706,7 @@ export function clearedWorker(options, env = process.env) {
 
 /**
  * A call of the pool was refused. A refused clear leaves the worker out of
- * the pool until `child release` tries again. A refused model or message
- * loses the worker and frees the unit, which launch.mjs then starts as a
+ * the pool until `child release` tries again. A refused message loses the worker and frees the unit, which launch.mjs then starts as a
  * background child. Returns `{ worker, call, reason, unit_freed }`.
  */
 export function refusedCall(options, env = process.env) {

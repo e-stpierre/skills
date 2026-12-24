@@ -316,3 +316,17 @@ function shellPath(path) {
 /** The command that opens a session in the Desktop app. */
 export const openCommand = (sessionId) =>
   `claude --desktop --resume ${shellPath(sessionId)}`;
+
+/**
+ * The commands that show the child of a unit: attach to a background session,
+ * read its output, open it in Desktop. A worker is already in Desktop.
+ */
+export function childCommands(unit, child) {
+  if (!child) return [];
+  const desktop = child.session_id
+    ? openCommand(child.session_id)
+    : `child open ${unit}`;
+  return child.launcher === "background" && child.id
+    ? [`claude attach ${child.id}`, `claude logs ${child.id}`, desktop]
+    : [desktop];
+}
