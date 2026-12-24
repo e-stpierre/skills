@@ -197,6 +197,43 @@ describe("cleanup", () => {
     assert.ok(isWhole(epicUnit));
   });
 
+  test("a finished parent waits for the children outside its directory", () => {
+    const child = (name, age, fields) => {
+      const path = makeRun(runDir("shop", name), age, fields);
+      return { children: [{ id: name, path }], status: "partial" };
+    };
+    const running = child("epic-01", 400, { status: "running" });
+    const parent = makeRun(runDir("shop", "a-running"), 400, running);
+    // Through a child that is finished itself.
+    const middle = child("epic-02", 400, running);
+    const top = makeRun(runDir("shop", "a-top"), 400, middle);
+    // A later end of the child counts for the parent.
+    const recent = child("epic-03", 5);
+    const late = makeRun(runDir("shop", "a-late"), 400, recent);
+    const done = child("epic-04", 400);
+    const over = makeRun(runDir("shop", "a-over"), 400, done);
+    // Two runs that list each other end the walk.
+    const loop = runDir("shop", "a-loop");
+    makeRun(
+      loop,
+      400,
+      child("epic-05", 400, { children: [{ id: "a-loop", path: loop }] })
+    );
+    const { code, stderr } = cli();
+    assert.equal(code, 0, stderr);
+    for (const dir of [parent, top, late]) assert.ok(isWhole(dir), dir);
+    for (const dir of [over, loop]) assert.ok(!existsSync(dir), dir);
+  });
+
+  test("a child whose run.json is broken keeps its parent", () => {
+    const path = runDir("shop", "epic-01");
+    write(join(path, "run.json"), "{");
+    const children = [{ id: "epic-01", path }];
+    const parent = makeRun(runDir("shop", "a-parent"), 400, { children });
+    assert.equal(cli().code, 1);
+    assert.ok(isWhole(parent));
+  });
+
   test("removes a link without following it, and a read-only file", () => {
     const outside = join(tmp, "outside");
     write(join(outside, "keep.txt"));

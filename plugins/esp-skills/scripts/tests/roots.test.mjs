@@ -14,6 +14,7 @@ import {
   expandRoots,
   knownWorktreesRoots,
   readRunsRoots,
+  repoIdentity,
   repoName,
   resolveRoot,
   runsRootOf,
@@ -100,6 +101,32 @@ describe("repoName", () => {
   test("a directory outside git, or a missing one, is no-repo", () => {
     assert.equal(repoName(mkdir("plain")), "no-repo");
     assert.equal(repoName(join(tmp, "gone")), "no-repo");
+  });
+});
+
+describe("repoIdentity", () => {
+  test("is the host and path of the origin, the same in every form", () => {
+    const dir = repo("checkout", "https://github.com/o/shop.git");
+    for (const [origin, id] of [
+      ["https://github.com/o/Shop.git", "github.com/o/shop"],
+      ["https://user:secret@github.com/o/shop", "github.com/o/shop"],
+      ["ssh://git@github.com:22/o/shop.git", "github.com/o/shop"],
+      ["git@github.com:o/shop.git", "github.com/o/shop"],
+      ["https://github.com/p/shop.git", "github.com/p/shop"],
+      ["https://gitlab.com/o/shop.git", "gitlab.com/o/shop"],
+      ["/srv/git/shop.git", "/srv/git/shop"],
+      ["C:\\git\\shop.git", "C:\\git\\shop"]
+    ]) {
+      git(dir, "remote", "set-url", "origin", origin);
+      assert.equal(repoIdentity(dir), id, origin);
+    }
+  });
+
+  test("without an origin, is the git directory, shared by a worktree", () => {
+    const one = repo(join("a", "bakery"));
+    const two = repo(join("b", "bakery"));
+    assert.notEqual(repoIdentity(one), repoIdentity(two));
+    assert.equal(repoIdentity(worktree(one, "wt")), repoIdentity(one));
   });
 });
 

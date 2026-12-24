@@ -7,8 +7,11 @@ import { FINISHED, stepsByRound } from "./state.mjs";
  * Internal review loop, read from the step records: review-<N> (esp-review)
  * and fix-review-<N> (esp-fix-review --internal). A round reviews, then fixes
  * the findings. A later round targets only the commits made since the review
- * before it, with the findings they answer. A clean review ends the loop; so does the last round, and a
- * fix round that fixed nothing. Critical findings left after the last fix halt
+ * before it, with the findings they answer. When that fix left items, the
+ * round reviews the whole branch instead, with the findings to check again
+ * (open_findings): a clean review of the fix alone would drop them. A clean
+ * review ends the loop; so does the last round, and a fix round that fixed
+ * nothing. Critical findings left after the last fix halt
  * when critical-security is in halt_on; once a resume lifts that halt, the
  * loop reviews the branch again instead of halting on the old findings.
  */
@@ -42,17 +45,21 @@ export function reviewLoop(dir, state, steps = readStepResults(dir)) {
   const round = Math.max(0, ...reviews.keys());
   const next = (n) => {
     const before = reviews.get(n - 1);
+    const left = fixes.get(n - 1)?.result.outputs?.remaining ?? 0;
+    const findingsPath = before?.result.outputs?.findings_path ?? null;
+    let scope = {};
+    if (left > 0) scope = { open_findings: findingsPath };
+    else if (before?.result.head)
+      scope = {
+        target: `${before.result.head}..HEAD`,
+        answered_findings: findingsPath
+      };
     return {
       action: "review",
       round: n,
       max_rounds: max,
       step: `review-${n}`,
-      ...(before?.result.head
-        ? {
-            target: `${before.result.head}..HEAD`,
-            answered_findings: before.result.outputs?.findings_path ?? null
-          }
-        : {})
+      ...scope
     };
   };
   if (round === 0) return next(1);

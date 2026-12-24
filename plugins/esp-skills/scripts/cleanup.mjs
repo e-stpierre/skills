@@ -95,7 +95,8 @@ function readTree(dir) {
     dir,
     run,
     finished: TERMINAL_RUN_STATUSES.includes(run.status),
-    ended
+    ended,
+    listed: listedChildren(run)
   };
   if (Number.isNaN(ended)) throw new Error("run.json has no valid end date");
   for (const child of childDirs(dir)) {
@@ -103,6 +104,7 @@ function readTree(dir) {
     if (!nested) continue;
     tree.finished &&= nested.finished;
     tree.ended = Math.max(tree.ended, nested.ended);
+    tree.listed.push(...nested.listed);
   }
   return tree;
 }
@@ -174,6 +176,31 @@ function trim(dir, out, dryRun) {
   }
 }
 
+/** The directories of the children a run.json lists, as the disk spells them. */
+const listedChildren = (run) =>
+  (Array.isArray(run.children) ? run.children : [])
+    .filter((child) => typeof child?.path === "string")
+    .map((child) => realPath(resolve(expandHome(child.path))));
+
+/**
+ * The state of a run with the children outside its directory (epic units),
+ * theirs included: `finished` once all are, and `ended` with the last one. A
+ * child in `broken` (its run.json cannot be read) counts as not finished.
+ */
+function withListedChildren(tree, byPath, broken, seen = new Set()) {
+  seen.add(tree);
+  let { finished, ended } = tree;
+  for (const path of tree.listed) {
+    if (broken.has(path)) finished = false;
+    const child = byPath.get(path);
+    if (!child || seen.has(child)) continue;
+    const state = withListedChildren(child, byPath, broken, seen);
+    finished &&= state.finished;
+    ended = Math.max(ended, state.ended);
+  }
+  return { finished, ended };
+}
+
 const days = (n) => (n > 0 ? n * DAY : Infinity);
 
 /**
@@ -183,6 +210,7 @@ const days = (n) => (n > 0 ? n * DAY : Infinity);
 export function cleanup(roots, { heavyDays, retentionDays, dryRun, at }) {
   const trees = [];
   const errors = [];
+  const broken = new Set();
   for (const root of roots)
     for (const e of list(root)) {
       if (!e.isDirectory()) continue;
@@ -192,20 +220,22 @@ export function cleanup(roots, { heavyDays, retentionDays, dryRun, at }) {
         if (tree) trees.push(tree);
       } catch (err) {
         errors.push({ path: dir, message: err.message });
+        broken.add(realPath(dir));
       }
     }
 
   // A child outside the directory of its parent (an epic unit) waits for it.
   const held = new Set();
-  for (const { run, finished } of trees)
-    if (!finished)
-      for (const child of Array.isArray(run.children) ? run.children : [])
-        if (typeof child?.path === "string")
-          held.add(realPath(resolve(expandHome(child.path))));
+  for (const { finished, listed } of trees)
+    if (!finished) for (const path of listed) held.add(path);
+  // And the parent waits for that child.
+  const byPath = new Map(trees.map((tree) => [realPath(tree.dir), tree]));
 
   const result = { trimmed: [], deleted: [], unfinished: [] };
   let kept = 0;
-  for (const { dir, run, finished, ended } of trees) {
+  for (const tree of trees) {
+    const { dir, run } = tree;
+    const { finished, ended } = withListedChildren(tree, byPath, broken);
     const age = at.getTime() - ended;
     const entry = {
       path: dir,

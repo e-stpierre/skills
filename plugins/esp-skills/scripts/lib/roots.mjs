@@ -72,6 +72,27 @@ export function repoName(dir = process.cwd()) {
 }
 
 /**
+ * The full identity of the repository of `dir`, to tell apart two that share a
+ * repoName: `host/path` of its origin, the same over HTTPS and SSH and without
+ * credentials, else the path of its git directory (or of `dir` outside git).
+ */
+export function repoIdentity(dir = process.cwd()) {
+  const cwd = resolve(expandHome(String(dir)));
+  const origin = withoutGit(git(cwd, "remote", "get-url", "origin"));
+  const [, host, path] =
+    /^\w[\w+.-]*:\/\/(?:[^/]*@)?([^/:]+)(?::\d+)?\/+(.+)$/.exec(origin) ??
+    /^(?:[^\s/\\]+@)?([^\s/\\:@]{2,}):(?!\/\/)\/*(.+)$/.exec(origin) ??
+    [];
+  if (host) return `${host}/${path}`.toLowerCase();
+  return (
+    origin ||
+    realPath(
+      git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir") || cwd
+    )
+  );
+}
+
+/**
  * `owner/name` of the origin of `dir`, or null when it has none on a host
  * (no repository, no remote, a local path).
  */

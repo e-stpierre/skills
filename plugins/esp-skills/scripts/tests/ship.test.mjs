@@ -1029,6 +1029,25 @@ describe("loops", () => {
     assert.equal(next.answered_findings, "review-1.json");
   });
 
+  test("reviewLoop reviews the whole branch again after a fix that left items", () => {
+    const first = step("review-1", {
+      ...done({
+        findings: 2,
+        findings_path: "review-1.json",
+        by_severity: { critical: 1 }
+      }),
+      head: "a".repeat(40)
+    });
+    const next = reviewLoop(null, base, [
+      first,
+      step("fix-review-1", done({ fixed: 1, remaining: 1 }))
+    ]);
+    assert.equal(next.step, "review-2");
+    assert.equal(next.target, undefined);
+    assert.equal(next.answered_findings, undefined);
+    assert.equal(next.open_findings, "review-1.json");
+  });
+
   test("reviewLoop reruns an unfinished round recorded before a resume", () => {
     const entry = {
       ...step("review-1", { status: "awaiting-human", summary: "q" }),
