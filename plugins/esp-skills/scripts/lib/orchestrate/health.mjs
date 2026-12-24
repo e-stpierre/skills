@@ -14,11 +14,12 @@
 // `new` once.
 
 import { existsSync, rmSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { expandHome, loadConfig } from "../../config.mjs";
+import { join } from "node:path";
+import { loadConfig } from "../../config.mjs";
 import { indexRuns, now } from "../../runs.mjs";
 import { isAlive } from "../codex.mjs";
 import { replaceFile } from "../replace-file.mjs";
+import { DEFAULT_RUNS_ROOT, readRunsRoots } from "../roots.mjs";
 import { projectDirOf, readJson } from "../ship/state.mjs";
 import { findSession, listSessions, mapState } from "./claude-cli.mjs";
 import { runLockPath } from "./resume.mjs";
@@ -102,15 +103,18 @@ function staleMsOf(raw) {
 
 /**
  * `health [--stale-minutes <n>]`: every running esp-orchestrate run under the
- * runs root, with `new: true` on a stall reported for the first time.
+ * runs root of every repository, with `new: true` on a stall reported for the
+ * first time.
  */
 export function cmdHealth(options, env = process.env, opts = {}) {
   const staleMs = staleMsOf(options["stale-minutes"]);
-  const { config } = loadConfig({ projectDir: projectDirOf(options, null) });
-  const root = resolve(
-    expandHome(String(config.runs?.root ?? "~/.esp-skills/runs"))
+  const projectDir = projectDirOf(options, null);
+  const { config } = loadConfig({ projectDir });
+  const roots = readRunsRoots(
+    [config.runs?.root ?? DEFAULT_RUNS_ROOT],
+    projectDir
   );
-  const found = indexRuns([root], {
+  const found = indexRuns(roots, {
     workflow: "esp-orchestrate",
     status: "running"
   }).runs;
@@ -155,7 +159,7 @@ export function cmdHealth(options, env = process.env, opts = {}) {
   });
   const count = (status) => runs.filter((r) => r.status === status).length;
   return {
-    root,
+    roots,
     ok: count("ok"),
     stalled: count("stalled"),
     abandoned: count("abandoned"),

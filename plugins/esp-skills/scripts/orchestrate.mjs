@@ -209,7 +209,8 @@ Commands:
                        abandoned (stalled for over 7 days) or unknown. A stalled run has its resume command, and new is true the first
                        time a stall is printed. Starts nothing
   lock --epic <index>  Whether an orchestrator holds the epic (no sub-command, no run directory;
-                       [--project-dir <path>] picks the config that gives runs.root). Prints
+                       [--project-dir <path>] picks the config that gives runs.root, and the
+                       index the repository of its {repo}). Prints
                        { epic, held, session_id, run_dir, taken_at, path }: exit 1 with held true
                        while a live session holds the lock, and when the session list cannot be
                        read (reason says why); exit 0 with held false when there is no lock, or

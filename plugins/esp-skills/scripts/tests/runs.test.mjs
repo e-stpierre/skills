@@ -1136,6 +1136,75 @@ describe("index", () => {
   });
 });
 
+describe("a {repo} root", () => {
+  /** The CLI for a repository, with the user home in <root>/user. */
+  const inRepo = (name, args) => {
+    const dir = join(root, "src", name);
+    if (!existsSync(dir)) {
+      mkdirSync(dir, { recursive: true });
+      for (const git of [
+        ["init", "-q"],
+        ["remote", "add", "origin", `https://github.com/o/${name}.git`]
+      ])
+        assert.equal(spawnSync("git", git, { cwd: dir }).status, 0);
+    }
+    const user = join(root, "user");
+    const r = spawnSync(process.execPath, [SCRIPT, ...args], {
+      cwd: dir,
+      env: {
+        ...process.env,
+        ESP_SKILLS_HOME: home,
+        ESP_RUNS_NOW: NOW,
+        HOME: user,
+        USERPROFILE: user
+      },
+      encoding: "utf8"
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  };
+
+  beforeEach(() =>
+    writeFileSync(
+      join(home, "config.json"),
+      JSON.stringify({
+        runs: { root: join(root, "all", "{repo}", "runs") },
+        worktrees: { root: join(root, "all", "{repo}", "worktrees") },
+        recap: { roots: [join(root, "all", "{repo}", "runs")] }
+      })
+    )
+  );
+
+  test("create writes under the name of the repository, and root prints it", () => {
+    const runs = join(root, "all", "shop", "runs");
+    assert.equal(
+      inRepo("shop", ["create", "tea"]).run_dir,
+      join(runs, "2026-11-10-tea")
+    );
+    assert.deepEqual(inRepo("shop", ["root"]), {
+      runs_root: runs,
+      worktrees_root: join(root, "all", "shop", "worktrees")
+    });
+    const other = join(root, "src", "shop");
+    assert.equal(
+      inRepo("lib", ["root", "--project-dir", other]).runs_root,
+      runs
+    );
+  });
+
+  test("index lists the runs of every repository and the old location, once", () => {
+    const old = join(root, "user", ".esp-skills", "runs");
+    inRepo("shop", ["create", "tea"]);
+    inRepo("lib", ["create", "oven"]);
+    inRepo("lib", ["create", "before", "--root", old]);
+    const names = (out) => out.runs.map((r) => r.id).sort();
+    const all = ["2026-11-10-before", "2026-11-10-oven", "2026-11-10-tea"];
+    assert.deepEqual(names(inRepo("shop", ["index"])), all);
+    const pattern = join(root, "all", "{repo}", "runs");
+    assert.deepEqual(names(inRepo("lib", ["index", "--root", pattern])), all);
+  });
+});
+
 describe("check", () => {
   const decision = {
     phase: "build",

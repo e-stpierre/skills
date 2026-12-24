@@ -26,6 +26,7 @@ import { expandHome, loadConfig } from "./config.mjs";
 import { parseFrontmatter } from "./lib/frontmatter.mjs";
 import { RISK_ORDER } from "./lib/risk.mjs";
 import { readStepResults } from "./lib/pr-body.mjs";
+import { readRunsRoots } from "./lib/roots.mjs";
 import {
   RunsError,
   indexRuns,
@@ -252,12 +253,15 @@ function splitList(value) {
     .filter(Boolean);
 }
 
-/** Roots to read: --root, else every recap.roots entry plus runs.root. */
+/**
+ * Roots to read: --root, else every recap.roots entry plus runs.root. One with
+ * {repo} gives the root of every repository and the old location.
+ */
 export function resolveRoots(options, config) {
   let roots = splitList(options.root);
   if (roots.length === 0)
-    roots = [...(config.recap?.roots ?? []), config.runs?.root].filter(Boolean);
-  return [...new Set(roots.map((r) => resolve(expandHome(r))))];
+    roots = [...(config.recap?.roots ?? []), config.runs?.root];
+  return readRunsRoots(roots, options["project-dir"]);
 }
 
 function sinceFromLast(last, at) {

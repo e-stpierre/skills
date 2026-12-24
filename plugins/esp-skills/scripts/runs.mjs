@@ -6,7 +6,9 @@
 // they are written.
 //
 // Run location: --run-dir <path> when given (a parent skill owns the run),
-// otherwise <runs.root>/<YYYY-MM-DD>-<slug> from the resolved config.
+// otherwise <runs.root>/<YYYY-MM-DD>-<slug> from the resolved config, with
+// {repo} in runs.root replaced by the name of the repository (lib/roots.mjs).
+// `root` prints the resolved roots; `index` reads those of every repository.
 // Appends to *.jsonl files and run.json updates hold `<file>.lock`.
 // ESP_RUNS_NOW (ISO date-time) fixes the clock, for tests.
 //
@@ -29,6 +31,12 @@ import { requireKnownOption } from "./lib/cli-options.mjs";
 import { parseFrontmatter } from "./lib/frontmatter.mjs";
 import { withLock } from "./lib/lock.mjs";
 import { RISK_ORDER, maxRisk } from "./lib/risk.mjs";
+import {
+  readRunsRoots,
+  resolveRoot,
+  runsRootOf,
+  worktreesRootOf
+} from "./lib/roots.mjs";
 import { CHECKS, TERMINAL_RUN_STATUSES } from "./lib/run-files.mjs";
 import { checkPrBody, prMaterial } from "./lib/pr-body.mjs";
 
@@ -179,11 +187,24 @@ function configFor(options) {
   return loadConfig({ projectDir: options["project-dir"] }).config;
 }
 
-/** Runs root from --root, else runs.root in the config. */
+/**
+ * Runs root from --root, else runs.root in the config, for the repository of
+ * --project-dir (default: the current directory).
+ */
 export function runsRoot(options) {
-  if (options.root)
-    return resolve(expandHome(String([options.root].flat()[0])));
-  return resolve(expandHome(configFor(options).runs.root));
+  const dir = options["project-dir"];
+  if (options.root) return resolveRoot([options.root].flat()[0], dir);
+  return runsRootOf(configFor(options), dir);
+}
+
+/** The resolved roots of the repository of --project-dir. */
+export function cmdRoot(options) {
+  const config = configFor(options);
+  const dir = options["project-dir"];
+  return {
+    runs_root: runsRootOf(config, dir),
+    worktrees_root: worktreesRootOf(config, dir)
+  };
 }
 
 function splitList(value) {
@@ -696,7 +717,7 @@ export function cmdIndex(options, env = process.env) {
     const config = configFor(options);
     roots = [...(config.recap?.roots ?? []), config.runs.root];
   }
-  const resolved = [...new Set(roots.map((r) => resolve(expandHome(r))))];
+  const resolved = readRunsRoots(roots, options["project-dir"]);
   const filters = {
     since: options.since,
     until: options.until,
@@ -829,6 +850,8 @@ Commands:
   create [slug]          Create a run dir (<runs.root>/<YYYY-MM-DD>-<slug>, or --run-dir) and run.json;
                          --parent <dir> links it to a parent run (child parent = parent ID, parent
                          children += { id, path }), also when the run already exists
+  root                   Print { runs_root, worktrees_root } for the repository of --project-dir
+                         (default: the current directory), with {repo} replaced by its name
   get                    Print run.json
   update                 Update run.json fields (--status, --pr, --branch, --max-risk, --model, --budget, ...)
   decision               Append to decisions.jsonl (--json <object> or stdin); fills id and at
@@ -837,7 +860,8 @@ Commands:
                          (one line, under the lock), or --show [--milestone <id>] (includes run-wide lines)
   index                  List runs (--root, --since, --until, --last 7d, --repo, --status, --workflow,
                          --risk, --limit), with the child runs of each run: units/<id>, tasks/<id>,
-                         and the run.json children outside its directory (epic units)
+                         and the run.json children outside its directory (epic units). A root
+                         with {repo} covers every repository and ~/.esp-skills/runs
   pr-material            What the pull request description is written from: plan, milestones,
                          medium and high risk decisions and follow-ups, with their coverage keys
   pr-check               Check <run-dir>/pr-body.md (or --body <file>) and pr-coverage.json; exits 1
@@ -846,10 +870,10 @@ Commands:
                          checks (--kind run|decision|summary when the file name does not tell)
 
 Options:
-  --run-dir <path>          Run directory (required by every command except create, index, check)
+  --run-dir <path>          Run directory (required by every command except create, root, index, check)
   --root <dir>              Runs root for create, or a root to index (repeatable)
   --parent <dir>            Parent run directory for create
-  --project-dir <dir>       Project root for config resolution
+  --project-dir <dir>       Project root for config resolution and the {repo} name
   --help                    Show this help`;
 
 // `all` is a flag of recap.mjs, which reuses this parser.
@@ -916,6 +940,7 @@ export function parseArgs(argv, known = KNOWN_OPTIONS) {
 
 const COMMANDS = new Set([
   "create",
+  "root",
   "get",
   "update",
   "decision",
@@ -941,6 +966,8 @@ export function run(argv, env = process.env) {
   switch (command) {
     case "create":
       return { output: cmdCreate(args[0], options, env) };
+    case "root":
+      return { output: cmdRoot(options) };
     case "get":
       return { output: cmdGet(options) };
     case "update":

@@ -37,6 +37,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { expandHome, findRepoRoot, loadConfig } from "../../config.mjs";
 import { parseTaskList } from "../../plan.mjs";
 import { now, slugify } from "../../runs.mjs";
+import { runsRootOf } from "../roots.mjs";
 import { configOf, runDirOf, stringOption } from "../ship/state.mjs";
 import {
   GRAPH_MODES,
@@ -462,6 +463,16 @@ function readPlanFile(path) {
 /** The slug of an epic: its folder name, without its date. */
 export const epicSlug = (index) =>
   basename(dirname(resolve(index))).replace(/^\d{4}-\d{2}-\d{2}[_-]/, "");
+
+/**
+ * The runs root of an epic, which holds its milestone runs and its lock: the
+ * one of the repository that holds the index, else (the directory of the index
+ * is gone) of `projectDir`.
+ */
+export function epicRunsRoot(config, index, projectDir) {
+  const holder = index ? dirname(resolve(expandHome(String(index)))) : null;
+  return runsRootOf(config, holder && existsSync(holder) ? holder : projectDir);
+}
 
 /**
  * Read an epic index and the plans it links. Returns { index, slug, title,
@@ -901,7 +912,7 @@ export function readEpic(
   const graph = epicGraph(epic, {
     repo,
     projectDir: dir,
-    runsRoot: resolve(expandHome(conf.runs.root)),
+    runsRoot: epicRunsRoot(conf, epic.index, dir),
     mergePolicy: settings?.merge_policy ?? conf.ship?.merge_policy ?? "auto",
     maxRounds: settings?.max_rounds ?? conf["fix-review"]?.max_rounds ?? 3,
     config: conf,

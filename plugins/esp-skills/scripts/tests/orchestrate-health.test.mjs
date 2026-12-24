@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -151,9 +152,46 @@ describe("health", () => {
     });
     const out = run(["health", "--project-dir", home], process.env).output;
     assert.deepEqual(out.runs, []);
+    assert.deepEqual(out.roots, [join(home, "runs")]);
     assert.throws(
       () => run(["health", "--stale-minutes", "soon"], process.env),
       /--stale-minutes/
     );
+  });
+
+  test("a {repo} root covers the runs of every repository and the old location", () => {
+    const user = join(home, "user");
+    const places = [
+      join(home, "all", "shop", "runs"),
+      join(home, "all", "lib", "runs"),
+      join(user, ".esp-skills", "runs")
+    ].map((root) => join(root, "2026-03-02-bakery"));
+    for (const place of places) cpSync(dir, place, { recursive: true });
+    writeFileSync(
+      join(home, "config.json"),
+      JSON.stringify({ runs: { root: join(home, "all", "{repo}", "runs") } })
+    );
+    const before = { HOME: process.env.HOME, USER: process.env.USERPROFILE };
+    process.env.HOME = process.env.USERPROFILE = user;
+    try {
+      const out = cmdHealth(
+        { "project-dir": home },
+        { ESP_RUNS_NOW: iso(T0) },
+        { listSessions: () => session("busy") }
+      );
+      assert.deepEqual(
+        out.runs.map((r) => r.run_dir).sort(),
+        places.toSorted()
+      );
+      assert.equal(out.ok, 3);
+      assert.ok(out.roots.includes(join(user, ".esp-skills", "runs")));
+    } finally {
+      for (const [key, value] of [
+        ["HOME", before.HOME],
+        ["USERPROFILE", before.USER]
+      ])
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+    }
   });
 });

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -655,6 +656,86 @@ describe("locks", () => {
       const { output, exitCode } = check(fakeIo({ sessions }).io);
       assert.equal(exitCode, 1);
       assert.equal(output.run_dir, dir);
+    });
+
+    describe("with a {repo} root", () => {
+      let shop;
+      let linked;
+      let user;
+      let saved;
+      const git = (...args) => {
+        const r = spawnSync("git", args, { cwd: shop, encoding: "utf8" });
+        assert.equal(r.status, 0, r.stderr);
+      };
+      beforeEach(() => {
+        runsRoot = join(tmp, "all", "{repo}", "runs");
+        shop = join(tmp, "shop");
+        linked = join(tmp, "linked");
+        mkdirSync(shop);
+        git("init", "-q", "-b", "main");
+        write(join(shop, "tasks", "2026-03-02_bakery", "index.md"), "# Bakery");
+        write(join(shop, ".esp-skills", "config.json"), {
+          runs: { root: runsRoot }
+        });
+        git("add", ".");
+        const id = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+        git(...id, "commit", "-q", "-m", "start");
+        git("worktree", "add", "-q", "-b", "linked", linked);
+        // The old location is in the home directory: use a temporary one.
+        user = join(tmp, "user");
+        saved = [process.env.HOME, process.env.USERPROFILE];
+        process.env.HOME = process.env.USERPROFILE = user;
+      });
+      afterEach(() => {
+        ["HOME", "USERPROFILE"].forEach((key, i) => {
+          if (saved[i] === undefined) delete process.env[key];
+          else process.env[key] = saved[i];
+        });
+      });
+      const indexIn = (base, folder = "2026-03-02_bakery") =>
+        join(base, "tasks", folder, "index.md");
+      const checkIn = (base, epicIndex, sessions = []) =>
+        cmdLockEpic({ epic: epicIndex, "project-dir": base }, env, {
+          io: fakeIo({ sessions }).io
+        });
+      const live = [{ sessionId: "orch-1", status: "busy" }];
+
+      test("lock take and lock --epic give one path, from any checkout", () => {
+        const expected = epicLockPath(
+          join(tmp, "all", "shop", "runs"),
+          "bakery"
+        );
+        // The last index is gone: the project directory gives the repository.
+        for (const [takeIn, readIn, folder] of [
+          [shop, linked],
+          [linked, shop],
+          [linked, shop, "gone/2026-03-02_bakery"]
+        ]) {
+          setup({
+            units: [ship("01")],
+            epic: { index: indexIn(takeIn, folder), slug: "bakery" }
+          });
+          updateState(dir, (s) => void (s.project_dir = takeIn), env);
+          const { locks } = take("orch-1", fakeIo().io);
+          assert.equal(locks[1].path, expected);
+          const found = checkIn(readIn, indexIn(readIn, folder), live);
+          assert.equal(found.exitCode, 1);
+          assert.equal(found.output.path, expected);
+          cmdLock(["release"], { "run-dir": dir, "session-id": "orch-1" }, env);
+        }
+      });
+
+      test("a live lock in the old location still blocks a loop", () => {
+        const old = epicLockPath(join(user, ".esp-skills", "runs"), "bakery");
+        write(old, { session_id: "orch-1", run_dir: "/old/run" });
+        const held = checkIn(shop, indexIn(shop), live);
+        assert.equal(held.exitCode, 1);
+        assert.equal(held.output.path, old);
+        assert.equal(held.output.run_dir, "/old/run");
+        const gone = checkIn(shop, indexIn(shop));
+        assert.equal(gone.exitCode, 0);
+        assert.equal(gone.output.stale, true);
+      });
     });
 
     test("the CLI exits 1 through the fake session list", () => {
