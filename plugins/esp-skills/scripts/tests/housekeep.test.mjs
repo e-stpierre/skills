@@ -477,6 +477,45 @@ describe("worktrees", () => {
     assert.ok(existsSync(foreign));
   });
 
+  test("with {repo}, the root of any repository and the old location count", () => {
+    const user = join(tmp, "user");
+    const pattern = join(tmp, "all", "{repo}", "worktrees");
+    writeFileSync(
+      join(home, "config.json"),
+      JSON.stringify({ version: 1, worktrees: { root: pattern } })
+    );
+    // The origin names the repository, "renamed" is its earlier name.
+    const paths = [
+      join(tmp, "all", "origin", "worktrees", "run-1"),
+      join(tmp, "all", "renamed", "worktrees", "run-2"),
+      join(user, ".esp-skills", "worktrees", "run-3"),
+      join(tmp, "all", "origin", "elsewhere")
+    ];
+    for (const path of paths) git("worktree", "add", "-q", "--detach", path);
+    const saved = [process.env.HOME, process.env.USERPROFILE];
+    process.env.HOME = process.env.USERPROFILE = user;
+    let out;
+    try {
+      out = runIn(...paths.flatMap((path) => ["--worktree", path]));
+    } finally {
+      ["HOME", "USERPROFILE"].forEach((key, i) => {
+        if (saved[i] === undefined) delete process.env[key];
+        else process.env[key] = saved[i];
+      });
+    }
+    const steps = out.steps.filter((s) => s.step === "worktree");
+    assert.deepEqual(
+      steps.map((s) => s.result),
+      ["removed", "removed", "removed", "kept"]
+    );
+    assert.ok(
+      steps[3].detail.includes(
+        `outside worktrees.root (${join(tmp, "all", "origin", "worktrees")})`
+      )
+    );
+    assert.deepEqual(paths.map(existsSync), [false, false, false, true]);
+  });
+
   test("a directory that is not a worktree, and the main one, are kept", () => {
     const plain = join(root, "plain");
     mkdirSync(plain);

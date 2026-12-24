@@ -42,6 +42,7 @@ import {
   heldReason
 } from "./lib/checks.mjs";
 import { requireKnownOption } from "./lib/cli-options.mjs";
+import { knownWorktreesRoots } from "./lib/roots.mjs";
 import { appendDecision } from "./runs.mjs";
 import { prArgument, repoFromUrl } from "./wait-for-review.mjs";
 
@@ -963,9 +964,11 @@ export function worktreeCleanup(projectDir, worktrees = {}) {
   if (!top || !gitDir || !common || resolve(gitDir) === resolve(common))
     return { path: null, remove: false, reason: "not a linked worktree" };
   const main = resolve(common, "..");
-  const root = worktrees.root ? resolve(expandHome(worktrees.root)) : null;
+  const roots = worktrees.root
+    ? knownWorktreesRoots({ worktrees }, projectDir)
+    : [];
   const policy = worktrees.cleanup ?? "on-merge";
-  if (!root || !isInside(top, root))
+  if (!roots.some((root) => isInside(top, root)))
     return {
       path: top,
       main,

@@ -88,7 +88,7 @@ function writePlan() {
   );
 }
 
-function setup({ method = "squash" } = {}) {
+function setup({ method = "squash", root = "worktrees", linked } = {}) {
   tmp = mkdtempSync(join(tmpdir(), "esp-task-"));
   const home = join(tmp, "home");
   repo = join(tmp, "repo");
@@ -98,7 +98,7 @@ function setup({ method = "squash" } = {}) {
     join(home, "config.json"),
     JSON.stringify({
       version: 1,
-      worktrees: { root: join(tmp, "worktrees") },
+      worktrees: { root: join(tmp, root) },
       merge: { method }
     })
   );
@@ -110,6 +110,10 @@ function setup({ method = "squash" } = {}) {
   git("config", "user.name", "T");
   git("config", "core.autocrlf", "false");
   commitIn(repo, "shared.txt", "base\n", "init");
+  if (linked) {
+    git("worktree", "add", "-q", "-b", "side", join(tmp, linked));
+    repo = join(tmp, linked);
+  }
   runDir = runsRun(
     [
       ...["create", "menu", "--root", join(tmp, "runs")],
@@ -124,7 +128,7 @@ function setup({ method = "squash" } = {}) {
   );
   git("switch", "-q", "-c", BRANCH);
   ship("phase", "branch", "--status", "done", "--branch", BRANCH);
-  milestone("init", "--base", git("rev-parse", "HEAD"));
+  return milestone("init", "--base", git("rev-parse", "HEAD"));
 }
 
 /** Create the worktree of a task, start it and commit a change there. */
@@ -165,6 +169,18 @@ describe("task branches", () => {
     assert.ok(tasks.every((t) => !existsSync(t.path)));
     assert.deepEqual(buildState().task_worktrees, []);
     assert.equal(git("branch", "--show-current"), BRANCH);
+  });
+
+  test("with {repo}, tasks go under the name of the repository, from a linked worktree too", () => {
+    for (const linked of [undefined, "linked"]) {
+      rmSync(tmp, { recursive: true, force: true });
+      const out = setup({ root: join("all", "{repo}", "worktrees"), linked });
+      const expected = join(tmp, "all", "repo", "worktrees");
+      assert.equal(out.parallel.worktrees_root, expected);
+      const task = milestone("worktree", "M1");
+      assert.equal(dirname(task.path), expected);
+      assert.ok(existsSync(join(task.path, "shared.txt")));
+    }
   });
 
   test("a conflict goes to one builder, then to a verifier", () => {

@@ -5,7 +5,9 @@
 // lock (<run-dir>/orchestrator-lock.json) and, for the graph of an epic, the
 // epic lock (<runs.root>/.locks/epic-<slug>.json), which the ralph loop checks
 // too. A lock names the session that holds it. A lock of another session that
-// is still alive is refused; one whose session is gone is taken over.
+// is still alive is refused; one whose session is gone is taken over. With
+// {repo} in runs.root, a live epic lock in the old ~/.esp-skills/runs refuses
+// the epic too; nothing is written there.
 //
 // Then it compares the saved state with the live sessions, the run
 // directories and GitHub, and corrects the state of an orchestrator session's
@@ -119,16 +121,19 @@ function sessionIdOf(options) {
 export function locksOf(dir, state, graph) {
   const locks = [{ scope: "run", path: runLockPath(dir) }];
   const epic = graph?.epic;
-  if (epic?.slug)
+  if (epic?.slug) {
+    const config = configOf(state.config_snapshot);
     locks.push({
       scope: "epic",
-      path: epicLockOf(configOf(state.config_snapshot), {
+      path: epicLockOf(config, {
         index: epic.index,
         slug: epic.slug,
         projectDir: projectDirOf({}, state)
       }),
+      old: oldEpicLockOf(config, epic.slug),
       epic: epic.slug
     });
+  }
   return locks;
 }
 
@@ -137,29 +142,50 @@ const epicLockOf = (config, { index, slug, projectDir }) =>
   epicLockPath(epicRunsRoot(config, index, projectDir), slug);
 
 /**
+ * The lock of an epic in the old `~/.esp-skills/runs`, which a run started
+ * before {repo} may hold, or null when the runs root has no {repo}. It is only
+ * read, never written.
+ */
+const oldEpicLockOf = (config, slug) =>
+  hasRepo(config.runs?.root ?? DEFAULT_RUNS_ROOT)
+    ? epicLockPath(oldRunsRoot(), slug)
+    : null;
+
+/**
+ * The gone session that `held` (the lock at `path`) names, or null when it
+ * names none or `sessionId`. An error when another session holds it and is
+ * alive, or when the sessions cannot be listed.
+ */
+function goneHolder(held, path, scope, { sessionId, list, listError }) {
+  if (!held?.session_id || held.session_id === sessionId) return null;
+  const holder = `session ${held.session_id}${held.run_dir ? ` (run ${held.run_dir})` : ""}, since ${held.taken_at ?? "?"}`;
+  if (list === null)
+    throw new OrchestrateError(
+      `The ${scope} lock ${path} is held by ${holder}, and the sessions cannot be listed to know whether it is gone: ${listError}`
+    );
+  const live = sessionState(list, { sessionId: held.session_id });
+  if (live !== "gone")
+    throw new OrchestrateError(
+      `The ${scope} lock ${path} is held by ${holder}, which is ${live}: one orchestrator per ${scope}. Continue in that session, or stop it first`
+    );
+  return held.session_id;
+}
+
+/**
  * Take one lock for `sessionId`. The same session renews it; another session
  * that is alive keeps it (an error); a gone one loses it. `list` is the
  * session list, or null when it could not be read: then only the holder, or a
- * lock with no holder, can be taken.
+ * lock with no holder, can be taken. The lock in the old location
+ * (`lock.old`) refuses it by the same rules.
  */
 export function takeLock(lock, { sessionId, dir, at, list, listError }) {
   mkdirSync(dirname(lock.path), { recursive: true });
   return withLock(lock.path, () => {
+    const by = { sessionId, list, listError };
+    if (lock.old)
+      goneHolder(readJsonOrNull(lock.old), lock.old, lock.scope, by);
     const held = readJsonOrNull(lock.path);
-    let tookOver = null;
-    if (held?.session_id && held.session_id !== sessionId) {
-      const holder = `session ${held.session_id}${held.run_dir ? ` (run ${held.run_dir})` : ""}, since ${held.taken_at ?? "?"}`;
-      if (list === null)
-        throw new OrchestrateError(
-          `The ${lock.scope} lock ${lock.path} is held by ${holder}, and the sessions cannot be listed to know whether it is gone: ${listError}`
-        );
-      const live = sessionState(list, { sessionId: held.session_id });
-      if (live !== "gone")
-        throw new OrchestrateError(
-          `The ${lock.scope} lock ${lock.path} is held by ${holder}, which is ${live}: one orchestrator per ${lock.scope}. Continue in that session, or stop it first`
-        );
-      tookOver = held.session_id;
-    }
+    const tookOver = goneHolder(held, lock.path, lock.scope, by);
     const same = held?.session_id === sessionId;
     const out = {
       scope: lock.scope,
@@ -264,10 +290,12 @@ export function cmdLockEpic(options, env = process.env, opts = {}) {
   const projectDir = projectDirOf(options, null);
   const conf = loadConfig({ projectDir }).config;
   const slug = epicSlug(index);
-  const paths = [epicLockOf(conf, { index, slug, projectDir })];
-  if (hasRepo(conf.runs?.root ?? DEFAULT_RUNS_ROOT))
-    paths.push(epicLockPath(oldRunsRoot(), slug));
-  const locks = paths.map((path) => ({ path, held: readJsonOrNull(path) }));
+  const locks = [
+    epicLockOf(conf, { index, slug, projectDir }),
+    oldEpicLockOf(conf, slug)
+  ]
+    .filter(Boolean)
+    .map((path) => ({ path, held: readJsonOrNull(path) }));
   const outOf = ({ path, held }) => ({
     epic: slug,
     held: false,

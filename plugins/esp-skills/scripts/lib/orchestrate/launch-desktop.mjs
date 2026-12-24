@@ -472,7 +472,7 @@ export function assignWorker(options, env = process.env) {
   // Another worker's worktree, or the unit's own background worktree, left
   // on the branch would make the switch fail.
   const detached = freeBranch(state, branch, worker.worktree, [
-    worktreePathOf(config, dir, unit),
+    worktreePathOf(config, dir, unit, repo),
     ...leftWorktrees(state, id)
   ]);
   const attempt = (entry?.attempts ?? 0) + 1;

@@ -19,11 +19,11 @@
 
 import { spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expandHome } from "../../config.mjs";
 import { appendDecision, cmdUpdate } from "../../runs.mjs";
 import { removeCommand } from "../../worktree-setup.mjs";
+import { worktreesRootOf } from "../roots.mjs";
 import {
   configOf,
   git,
@@ -272,12 +272,6 @@ export function decideWorkspace(
 // Apply
 // ---------------------------------------------------------------------------
 
-function worktreeRoot(config) {
-  return resolve(
-    expandHome(String(config.worktrees?.root ?? "~/.esp-skills/worktrees"))
-  );
-}
-
 /** Add the task worktree on `branch`: existing local, tracking origin, or new from `from`. */
 function addWorktree(repoDir, path, branch, location, from) {
   mkdirSync(dirname(path), { recursive: true });
@@ -520,7 +514,7 @@ export function cmdWorkspace(options, env = process.env) {
   let baseSha;
   let worktree = null;
   if (choice.action === "worktree") {
-    worktree = join(worktreeRoot(config), runJson(dir).id);
+    worktree = join(worktreesRootOf(config, repoDir), runJson(dir).id);
     const from = baseRef(repoDir, base);
     addWorktree(repoDir, worktree, branch, choice.location, from);
     cwd = worktree;
@@ -597,7 +591,7 @@ export function cmdWorktree(options, env = process.env) {
     };
   }
   const config = configOf(state.config_snapshot);
-  const path = join(worktreeRoot(config), runJson(dir).id);
+  const path = join(worktreesRootOf(config, state.repo_dir), runJson(dir).id);
   const from =
     stringOption(options.from) ??
     (state.base ? `origin/${state.base}` : "HEAD");

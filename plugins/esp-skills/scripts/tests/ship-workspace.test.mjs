@@ -342,6 +342,42 @@ describe("ship.mjs workspace", () => {
     gitIn(repo, "worktree", "remove", "--force", out.worktree);
   });
 
+  test("with {repo}, the task worktree goes under the name of the repository", () => {
+    writeFileSync(
+      join(home, "config.json"),
+      JSON.stringify({
+        version: 1,
+        worktrees: { root: join(tmp, "all", "{repo}", "worktrees") }
+      })
+    );
+    // The run works from a linked worktree, and there is no origin.
+    git("remote", "remove", "origin");
+    const linked = join(tmp, "linked");
+    git("worktree", "add", "-q", "-b", "side", linked);
+    init("--worktree", "--project-dir", linked);
+    const out = workspace("--branch", "feature/oauth");
+    assert.equal(dirname(out.worktree), join(tmp, "all", "repo", "worktrees"));
+    assert.ok(existsSync(join(out.worktree, "a.txt")));
+  });
+
+  test("ship.mjs worktree uses the {repo} root too", () => {
+    writeFileSync(
+      join(home, "config.json"),
+      JSON.stringify({
+        version: 1,
+        worktrees: { root: join(tmp, "all", "{repo}", "worktrees") }
+      })
+    );
+    init();
+    const r = ship("worktree", "--branch", "feature/oauth");
+    assert.equal(r.code, 0, r.stderr);
+    // The origin is origin.git.
+    assert.equal(
+      dirname(r.json().path),
+      join(tmp, "all", "origin", "worktrees")
+    );
+  });
+
   test("dirty tree with ship.dirty_tree fail stops", () => {
     writeFileSync(
       join(home, "config.json"),

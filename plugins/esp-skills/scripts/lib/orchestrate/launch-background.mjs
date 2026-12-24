@@ -19,9 +19,9 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expandHome } from "../../config.mjs";
 import { now } from "../../runs.mjs";
 import { replaceFile } from "../replace-file.mjs";
+import { worktreesRootOf } from "../roots.mjs";
 import { configOf, runDirOf, stringOption } from "../ship/state.mjs";
 import { defaultBranchOf } from "../ship/workspace.mjs";
 import { CHILD_KINDS, writeChildBrief } from "./brief-child.mjs";
@@ -406,13 +406,12 @@ export function branchOf(unit, dir) {
   return `orchestrate/${slug(basename(dir))}-${slug(unit.id)}`;
 }
 
-/** Where the worktrees of a run live. */
-export function worktreePathOf(config, dir, unit) {
-  const root = resolve(
-    expandHome(String(config.worktrees?.root ?? "~/.esp-skills/worktrees"))
+/** The worktree of a unit, under the worktrees root of its checkout `repo`. */
+export const worktreePathOf = (config, dir, unit, repo) =>
+  join(
+    worktreesRootOf(config, repo),
+    `${slug(basename(dir))}-${slug(unit.id)}`
   );
-  return join(root, `${slug(basename(dir))}-${slug(unit.id)}`);
-}
 
 /** Whether a ship run of the unit already started, so the child resumes it. */
 export function startedRun(unit, dir) {
@@ -486,7 +485,7 @@ export function startChild(options, env = process.env) {
     );
   const base = stringOption(options.base) ?? defaultBranchOf(repo) ?? "main";
   const { model, effort } = modelOf(unit, config, options, entry);
-  const path = worktreePathOf(config, dir, unit);
+  const path = worktreePathOf(config, dir, unit, repo);
   const branch = branchOf(unit, dir);
   freeBranch(state, branch, path, leftWorktrees(state, id));
   const worktree = ensureWorktree({ repo, path, branch, base });

@@ -306,6 +306,32 @@ describe("child start", () => {
     assert.equal(entry.child.branch, "bake/01");
   });
 
+  test("with {repo}, a unit gets its worktree under the name of its repository", () => {
+    const sibling = join(dir, "Pantry");
+    git(dir, "init", "--quiet", "-b", "main", sibling);
+    write(join(sibling, "README.md"), "# Pantry\n");
+    git(sibling, "add", ".");
+    git(sibling, "commit", "--quiet", "-m", "Open the pantry");
+    // No repo_dir: the project directory of the run is the checkout.
+    setupRun([
+      unitOf("01", { repo_dir: null }),
+      unitOf("02", { repo: "o/pantry", repo_dir: sibling })
+    ]);
+    write(join(runDir, "config.snapshot.json"), {
+      worktrees: { root: join(dir, "all", "{repo}", "worktrees") }
+    });
+    // The origin of the shop is origin.git; the pantry has none.
+    assert.equal(
+      resolve(start("01").child.worktree),
+      join(dir, "all", "origin", "worktrees", "run-dir-01")
+    );
+    scenario({ start: { id: "b2c3d4e5" } });
+    assert.equal(
+      resolve(start("02").child.worktree),
+      join(dir, "all", "pantry", "worktrees", "run-dir-02")
+    );
+  });
+
   test("a worktree setup merged after the run started prepares the next child", () => {
     write(join(repo, "assets", "a.txt"), "flour\n");
     write(join(repo, ".git", "info", "exclude"), "assets\n");

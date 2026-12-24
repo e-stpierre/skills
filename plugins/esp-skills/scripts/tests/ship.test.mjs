@@ -2629,6 +2629,23 @@ describe("parallel milestones", () => {
     assert.deepEqual(ship("milestone", "next").json().batch, ["M1"]);
   });
 
+  test("with no ship.json, --project-dir gives the {repo} of worktrees.root", () => {
+    plan(milestone("M1"));
+    const other = join(tmp, "Other Shop");
+    mkdirSync(other);
+    git("init", "-q", other);
+    userConfig({ worktrees: { root: join(tmp, "{repo}", "worktrees") } });
+    assert.equal(existsSync(join(runDir, "ship.json")), false);
+    const r = ship(
+      ...["milestone", "init", "--base", SHA1, "--project-dir", other]
+    );
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(
+      r.json().parallel.worktrees_root,
+      join(tmp, "other-shop", "worktrees")
+    );
+  });
+
   test("off and on are taken as they are, and --parallel forces a batch", () => {
     plan(milestone("M1"), milestone("M2"));
     assert.equal(

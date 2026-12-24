@@ -202,7 +202,8 @@ Commands:
                        run lock (orchestrator-lock.json) and, for an epic, the epic lock
                        (<runs.root>/.locks/epic-<slug>.json), each naming the session. A lock
                        of another live session is refused, one whose session is gone is taken
-                       over. show; release --session-id <id>
+                       over. With {repo} in runs.root, a live epic lock in the old
+                       ~/.esp-skills/runs is refused too. show; release --session-id <id>
   health               Whether the orchestrator of each running run still works (no run
                        directory): ok, stalled (its session is gone, waits on a permission
                        prompt, or is idle with no wait, for --stale-minutes, 15 by default),

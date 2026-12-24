@@ -14,6 +14,7 @@ import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { expandHome } from "../../config.mjs";
 import { withLock } from "../lock.mjs";
+import { worktreesRootOf } from "../roots.mjs";
 import { filesOverlap, planBatches, readPlan, wholeRepo } from "../../plan.mjs";
 import { appendDecision, latestPlan, now } from "../../runs.mjs";
 import { gatesForOptions } from "./gates.mjs";
@@ -161,7 +162,12 @@ export function cmdMilestoneInit(options, env = process.env) {
   });
   const config = configOf(snapshot);
   const settings = shipSettings(config);
-  const root = worktreeRoot(config);
+  const root = worktreesRootOf(
+    config,
+    shipJson(dir)?.repo_dir ??
+      stringOption(options["project-dir"]) ??
+      process.cwd()
+  );
 
   return withLock(path, () => {
     const at = now(env).toISOString();
@@ -257,11 +263,6 @@ export function cmdMilestoneInit(options, env = process.env) {
 // ---------------------------------------------------------------------------
 
 export const PARALLEL_MODES = ["auto", "on", "off"];
-
-export const worktreeRoot = (config) =>
-  resolve(
-    expandHome(String(config.worktrees?.root ?? "~/.esp-skills/worktrees"))
-  );
 
 /**
  * True when `root` is a writable directory, or can be created under its

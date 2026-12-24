@@ -736,6 +736,56 @@ describe("locks", () => {
         assert.equal(gone.exitCode, 0);
         assert.equal(gone.output.stale, true);
       });
+
+      test("lock take refuses an epic held in the old location", () => {
+        const old = epicLockPath(join(user, ".esp-skills", "runs"), "bakery");
+        const current = epicLockPath(
+          join(tmp, "all", "shop", "runs"),
+          "bakery"
+        );
+        setup({
+          units: [ship("01")],
+          epic: { index: indexIn(shop), slug: "bakery" }
+        });
+        // With no old lock, the old location is not even created.
+        take("orch-2", fakeIo().io);
+        assert.equal(existsSync(user), false);
+        cmdLock(["release"], { "run-dir": dir, "session-id": "orch-2" }, env);
+
+        write(old, { session_id: "orch-1", run_dir: "/old/run" });
+        const before = readFileSync(old, "utf8");
+        assert.throws(
+          () => take("orch-2", fakeIo({ sessions: live }).io),
+          (err) =>
+            err.message.includes(`epic lock ${old} is held by`) &&
+            /session orch-1 \(run \/old\/run\)/.test(err.message)
+        );
+        assert.throws(
+          () => take("orch-2", fakeIo({ listError: "no claude" }).io),
+          /cannot be listed.*no claude/
+        );
+        assert.equal(existsSync(runLockPath(dir)), false);
+        assert.equal(existsSync(current), false);
+
+        // Its own session, or a session that is gone, does not refuse it.
+        take("orch-1", fakeIo({ sessions: live }).io);
+        cmdLock(["release"], { "run-dir": dir, "session-id": "orch-1" }, env);
+        take("orch-2", fakeIo().io);
+        assert.equal(lockOf(current).session_id, "orch-2");
+        assert.equal(readFileSync(old, "utf8"), before);
+      });
+
+      test("a literal root ignores the old location", () => {
+        runsRoot = join(tmp, "runs");
+        write(epicLockPath(join(user, ".esp-skills", "runs"), "bakery"), {
+          session_id: "orch-1"
+        });
+        setup({ units: [ship("01")], epic });
+        assert.equal(
+          take("orch-2", fakeIo({ sessions: live }).io).locks.length,
+          2
+        );
+      });
     });
 
     test("the CLI exits 1 through the fake session list", () => {
