@@ -180,7 +180,15 @@ describe("cleanup of a merged run", () => {
     git("worktree", "add", "-q", "-b", BRANCH, worktree);
     openRun({ cwd: worktree, projectDir: repo });
     const file = join(runDir, "ship.json");
-    writeFileSync(file, JSON.stringify({ ...state(), worktree }));
+    writeFileSync(
+      file,
+      JSON.stringify({
+        ...state(),
+        worktree,
+        repo_dir: repo,
+        project_dir: worktree
+      })
+    );
     const merged = mergeOnOrigin();
     recordMerge();
     git("switch", "-q", "mine");
@@ -220,6 +228,66 @@ describe("cleanup of a merged run", () => {
     assert.equal(ship("next").action, "cleanup");
     assert.equal(ship("cleanup").status, "done");
     assert.ok(!hasBranch(BRANCH));
+    assert.deepEqual(ship("outcome").files_changed, ["menu.txt"]);
+  });
+
+  test("a second try works once the task worktree is gone", () => {
+    const worktree = join(tmp, "worktrees", "menu");
+    git("worktree", "add", "-q", "-b", BRANCH, worktree);
+    openRun({ cwd: worktree, projectDir: repo });
+    writeFileSync(
+      join(runDir, "ship.json"),
+      JSON.stringify({
+        ...state(),
+        worktree,
+        repo_dir: repo,
+        project_dir: worktree
+      })
+    );
+    const merged = mergeOnOrigin();
+    recordMerge();
+    writeFileSync(join(repo, "draft.txt"), "mine\n");
+    assert.equal(ship("cleanup").status, "partial");
+    assert.ok(!existsSync(worktree));
+    rmSync(join(repo, "draft.txt"));
+    ship("init", "--resume");
+    assert.equal(ship("next").action, "cleanup");
+    assert.equal(ship("cleanup").status, "done");
+    assert.equal(git("rev-parse", "HEAD"), merged);
+  });
+
+  test("a resume of a --no-merge run tidies once a person merged", () => {
+    git("switch", "-q", "-c", BRANCH);
+    openRun({ init: ["--no-merge"] });
+    assert.equal(ship("next").action, "finish");
+    ship("init", "--resume");
+    assert.equal(ship("next").action, "cleanup");
+    assert.equal(ship("cleanup").status, "pending");
+    assert.equal(ship("next").action, "finish");
+    mergeOnOrigin();
+    ship("init", "--resume");
+    assert.equal(ship("next").action, "cleanup");
+    assert.equal(ship("cleanup").status, "done");
+    assert.equal(ship("outcome").status, "merged");
+    assert.equal(current(), "main");
+  });
+
+  test("a fetched merge commit leaves out what the base brought in", () => {
+    git("switch", "-q", "-c", BRANCH);
+    openRun();
+    git("switch", "-q", "main");
+    commitIn(repo, "elsewhere.txt", "x\n");
+    git("push", "-q", "origin", "main");
+    git("switch", "-q", BRANCH);
+    git("merge", "-q", "-m", "Merge main", "main");
+    git("push", "-q", "origin", BRANCH);
+    setPr("MERGED", git("rev-parse", "HEAD"));
+    git("switch", "-q", "main");
+    git("merge", "-q", "--no-ff", "-m", "Menu (#7)", BRANCH);
+    git("push", "-q", "origin", "main");
+    git("switch", "-q", BRANCH);
+    recordMerge();
+    assert.equal(ship("cleanup").status, "done");
     assert.deepEqual(ship("outcome").files_changed, ["menu.txt"]);
   });
 
@@ -303,7 +371,10 @@ describe("cleanup of a merged run", () => {
     const worktree = join(tmp, "worktrees", "menu");
     git("worktree", "add", "-q", worktree, "-b", BRANCH, "main~1");
     runDir = newRun("again", repo);
-    ship("init", "--request", "Menu", "--track", "inline", "--base", "main");
+    ship(
+      ...["init", "--request", "Menu", "--track", "inline", "--base", "main"],
+      ...["--project-dir", repo]
+    );
     ship("phase", "branch", "--status", "done", "--branch", BRANCH);
     ship("phase", "pr", "--status", "done", "--pr", PR);
     writeFileSync(

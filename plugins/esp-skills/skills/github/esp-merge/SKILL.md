@@ -99,7 +99,7 @@ Each condition in the report is `pass`, `fail` or `pending`, with a reason. The 
 When the outcome is `behind` or `conflict`, and the pull request is not from a fork, bring the base into the branch: with a merge, or with a rebase when the `method` of the check is `rebase` (a merge commit in the branch would break it).
 
 1. The working tree must be clean and on the pull request head branch (`gh pr checkout <pr>` otherwise; in a worktree, work there).
-2. `git fetch origin <base>`, then `git merge --no-edit origin/<base>`. With the `rebase` method, `git rebase origin/<base>`.
+2. `git fetch origin <base>`, then `git merge --no-edit origin/<base>`. With the `rebase` method, `git rebase origin/<base>`, unless the branch already holds a merge of the base (`git rev-list --merges origin/<base>..HEAD` prints a commit): then merge too, since a rebase drops that merge and brings back the conflicts it resolved.
 3. On conflicts: resolve them only when both sides are clear (for example a changelog or a lockfile, or independent edits) and you can explain the result. Otherwise abort (`git merge --abort` or `git rebase --abort`), then `merge-ready.mjs merge --halt "conflict with <base> in <files>"`, and go to the report.
 4. Run every gate command that `gates.mjs resolve` prints. If a gate fails because of the update and you cannot fix it, halt the same way with the failing gate as the reason. After a merge, the fix is part of the merge commit (`git commit --amend`, before the push); after a rebase, part of the rebased commits.
 5. `git push` (after a rebase, `git push --force-with-lease`), then wait for the checks of the new head (see Waiting for Checks) and check again.

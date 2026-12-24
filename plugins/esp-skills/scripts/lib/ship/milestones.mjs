@@ -436,6 +436,9 @@ export function cmdMilestoneNext(options, env = process.env) {
   // A task of a batch that was interrupted or failed goes on in its worktree.
   const task = taskWorktreeOf(state, step.milestone);
   if (step.action === "retry" && task) step.worktree = task;
+  // One that landed through a conflict is more than one commit.
+  const expected = state.milestones[step.milestone]?.expected_commits;
+  if (step.action === "retry" && expected) step.expected_commits = expected;
   // The main session pauses before it starts another milestone when its own
   // context would pass ship.session.limit_tokens (see budget.mjs).
   const sessionId = stringOption(options["session-id"]);
@@ -464,7 +467,7 @@ export function cmdMilestoneNext(options, env = process.env) {
 /** The recorded worktree of a task that has not landed (task-branches.mjs). */
 const taskWorktreeOf = (state, id) =>
   (state.task_worktrees ?? []).find(
-    (e) => e.milestone === id && e.stage !== "landed" && existsSync(e.path)
+    (e) => e.milestone === id && e.stage !== "landed"
   ) ?? null;
 
 const openCarried = (state) =>
@@ -581,9 +584,14 @@ export function cmdStart(id, options, env = process.env) {
   const before = readMilestoneState(dir);
   assertStartable(before, id, ship);
   // Probes (zz-*) a killed builder left behind never reach the next commit.
+  const task = taskWorktreeOf(before, id);
+  if (task && !existsSync(task.path))
+    throw new ShipError(
+      `${task.path} is missing: run "milestone worktree ${id}" first, which creates it again from ${task.branch}`
+    );
   const cwd =
     stringOption(options["project-dir"]) ??
-    taskWorktreeOf(before, id)?.path ??
+    task?.path ??
     ship?.worktree ??
     ship?.project_dir ??
     null;
@@ -628,7 +636,8 @@ export function cmdStart(id, options, env = process.env) {
         attempt: m.attempts,
         ...(free ? { [free]: true } : {}),
         base: m.base,
-        amend: m.commit
+        amend: m.commit,
+        ...(m.expected_commits ? { expected_commits: m.expected_commits } : {})
       };
     },
     env

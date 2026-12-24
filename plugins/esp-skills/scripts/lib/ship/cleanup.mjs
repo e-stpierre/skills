@@ -37,12 +37,21 @@ const step = (name, target, result, detail) => ({
   detail
 });
 
+/** A directory of the repository that outlives the task worktree. */
+const repoOf = (ship) =>
+  ship.worktree ? (ship.repo_dir ?? ship.project_dir) : ship.project_dir;
+
 const mergeOf = (state) =>
   (state.steps ?? []).findLast((s) => s.name === "merge") ?? null;
 
-/** Whether `next` asks for the cleanup: merged, and not tried since. */
+/**
+ * Whether `next` asks for the cleanup: merged, and not tried since, or a
+ * resume of a run that ended with its pull request open (`cleanup_due`): the
+ * cleanup reads whether it merged meanwhile.
+ */
 export function needsCleanup(state) {
   if (!state.pr || !state.branch) return false;
+  if (state.cleanup_due && !state.cleanup) return true;
   const merge = mergeOf(state);
   if (merge?.status !== "merged") return false;
   const { cleanup } = state;
@@ -51,6 +60,25 @@ export function needsCleanup(state) {
     (cleanup.status === "pending" &&
       Date.parse(cleanup.at) < Date.parse(merge.at))
   );
+}
+
+/**
+ * The base of a head that origin/<base> already holds (a merge commit that was
+ * fetched): where it met the base just before it landed.
+ */
+function landedFrom(state, head, cwd) {
+  const landing = lines(
+    tryGit(
+      [
+        ...["rev-list", "--first-parent", "--merges", "--reverse"],
+        `${head}..refs/remotes/origin/${state.base}`
+      ],
+      cwd
+    )
+  ).find((c) => tryGit(["merge-base", "--is-ancestor", head, c], cwd) !== null);
+  const met =
+    landing && tryGit(["merge-base", `${landing}^1`, head], cwd)?.trim();
+  return met && met !== head ? met : state.base_sha;
 }
 
 /**
@@ -73,8 +101,8 @@ function finalFacts(state, headOid) {
     ["merge-base", `refs/remotes/origin/${state.base}`, head],
     cwd
   )?.trim();
-  // A base already fetched after a merge commit holds the head itself.
-  const from = shared && shared !== head ? shared : state.base_sha;
+  const from =
+    shared && shared !== head ? shared : landedFrom(state, head, cwd);
   const commits = lines(
     tryGit(["log", "--format=%H %s", `${from}..${head}`], cwd)
   ).map((line) => {
@@ -184,21 +212,15 @@ function tidy(dir, ship, view, env) {
         ? "worktrees.cleanup is never: it stays with its worktree"
         : null;
   const steps = cleanTaskBranches(dir, ship, env);
-  const trees = parseWorktrees(
-    git(["worktree", "list", "--porcelain"], ship.project_dir)
-  );
+  const repo = repoOf(ship);
+  const trees = parseWorktrees(git(["worktree", "list", "--porcelain"], repo));
   const main = trees.find((t) => t.main);
-  const linked = canonical(main.path) !== canonical(ship.project_dir);
+  const linked = canonical(main.path) !== canonical(repo);
   if (ship.parent_run) {
     if (ship.worktree || !linked)
       return [
         ...steps,
-        step(
-          "checkout",
-          ship.project_dir,
-          "skipped",
-          "the parent run tidies this checkout"
-        )
+        step("checkout", repo, "skipped", "the parent run tidies this checkout")
       ];
     steps.push(detachLinked(ship));
     if (steps.at(-1).result !== "kept" && steps.at(-1).result !== "failed")
@@ -213,7 +235,7 @@ function tidy(dir, ship, view, env) {
   const res = housekeep(
     {
       // A bare main repository has no checkout to bring to the base.
-      repoDir: main.bare ? ship.project_dir : main.path,
+      repoDir: main.bare ? repo : main.path,
       base: ship.base,
       branch: ship.branch,
       pr: ship.pr,
@@ -247,6 +269,7 @@ export function cmdCleanup(options, env = process.env) {
       dir,
       (s) => {
         s.cleanup = out;
+        delete s.cleanup_due;
       },
       env
     );
@@ -257,7 +280,7 @@ export function cmdCleanup(options, env = process.env) {
   if (ship.halt) return pending(`the run is halted (${ship.halt.key})`);
   if (!ship.pr || !ship.branch || !ship.base)
     return pending("the run has no pull request, branch or base");
-  const { view, error } = ghPrView(ship.pr, { cwd: ship.project_dir, env });
+  const { view, error } = ghPrView(ship.pr, { cwd: repoOf(ship), env });
   if (error) return pending(error);
   if (view.state !== "MERGED")
     return pending(`${ship.pr} is ${view.state}, not merged`);

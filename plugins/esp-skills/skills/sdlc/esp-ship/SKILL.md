@@ -114,7 +114,7 @@ If a command exits with code 1 (invalid config), report its error and stop. If i
 - **`halt`**: run `ship.mjs halt` with its `key` and `reason`
 - **`pause`**: the session budget is reached (see Session Budget). Run `ship.mjs stop --status paused --reason <reason>`, then go to the outcome
 - **`stop`**: run `ship.mjs stop` with its `status` and `reason`
-- **`cleanup`**: the pull request merged. Run `ship.mjs cleanup` from `cwd`, then `next` again (see Cleanup in pr-tail.md)
+- **`cleanup`**: the pull request merged, or may have since the run ended (a resume). Run `ship.mjs cleanup` from `cwd`, then `next` again (see Cleanup in pr-tail.md)
 - **`finish`**: every phase ended: go to the outcome
 
 ### Session Budget

@@ -10,8 +10,9 @@
 // or cherry-picked when the pull request lands by rebase (integration.mjs).
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { canonical, parseWorktrees } from "../../housekeep.mjs";
 import { appendDecision } from "../../runs.mjs";
 import { removeWorktree } from "../../worktree-setup.mjs";
 import { fixerModel } from "./gates.mjs";
@@ -38,6 +39,15 @@ const entryOf = (state, id) =>
 
 /** The working directory of the run: its task worktree, else the project. */
 const mainTree = (ship) => ship.worktree ?? ship.project_dir;
+
+/** The main repository: it stays when the task worktree of the run is gone. */
+const repoOf = (ship) => ship.repo_dir ?? ship.project_dir;
+
+/** Whether git knows `path` as a worktree, its folder missing or not. */
+const registered = (repo, path) =>
+  parseWorktrees(git(["worktree", "list", "--porcelain"], repo)).some(
+    (w) => canonical(w.path) === canonical(path)
+  );
 
 const branchExists = (cwd, branch) =>
   tryGit(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], cwd) !==
@@ -78,17 +88,29 @@ const setEntry = (dir, id, fn, env) =>
  * Returns null, or the reason something is left.
  */
 export function removeTaskBranch(dir, ship, entry, env) {
+  const repo = repoOf(ship);
   let left = null;
-  if (existsSync(entry.path)) {
+  // git left the folder behind once: it is no worktree and has no link.
+  let leftover = Boolean(entry.leftover);
+  if (registered(repo, entry.path)) {
     const res = removeWorktree({
       worktree: entry.path,
-      projectDir: ship.repo_dir ?? ship.project_dir,
+      projectDir: repo,
       force: true
     });
-    if (!res.ok) left = `${entry.path}: ${res.error}`;
-  } else tryGit(["worktree", "prune"], mainTree(ship));
-  if (!left && branchExists(mainTree(ship), entry.branch)) {
-    const gone = tryGit(["branch", "-D", entry.branch], mainTree(ship));
+    leftover = Boolean(res.leftover);
+    if (!res.ok && !leftover) left = `${entry.path}: ${res.error}`;
+  } else if (existsSync(entry.path) && !leftover)
+    left = `${entry.path} is no worktree of this repository`;
+  if (leftover)
+    try {
+      rmSync(entry.path, { recursive: true, force: true });
+      leftover = false;
+    } catch (err) {
+      left = `${entry.path} could not be deleted: ${err.message}`;
+    }
+  if ((!left || leftover) && branchExists(repo, entry.branch)) {
+    const gone = tryGit(["branch", "-D", entry.branch], repo);
     if (gone === null) left = `branch ${entry.branch} could not be deleted`;
   }
   updateMilestones(
@@ -97,7 +119,7 @@ export function removeTaskBranch(dir, ship, entry, env) {
       const same = (e) => e.path === entry.path && e.branch === entry.branch;
       if (left)
         s.task_worktrees = taskWorktrees(s).map((e) =>
-          same(e) ? { ...e, stage: "landed" } : e
+          same(e) ? { ...e, stage: "landed", leftover } : e
         );
       else s.task_worktrees = taskWorktrees(s).filter((e) => !same(e));
     },
@@ -183,7 +205,15 @@ export function cmdTaskWorktree(id, options, env = process.env) {
       env
     );
   mkdirSync(dirname(path), { recursive: true });
-  tryGit(["worktree", "prune"], cwd);
+  // A missing folder can still be registered, and locked by its setup.
+  if (registered(repoOf(ship), path)) {
+    const res = removeWorktree({
+      worktree: path,
+      projectDir: repoOf(ship),
+      force: true
+    });
+    if (!res.ok) throw new ShipError(`${path}: ${res.error}`);
+  }
   // The folder is gone but its branch may hold commits: check it out again.
   if (branchExists(cwd, branch)) git(["worktree", "add", path, branch], cwd);
   else git(["worktree", "add", "-b", branch, path, base], cwd);
@@ -293,16 +323,29 @@ export function cmdIntegrate(id, options, env = process.env) {
     )
       return fix(entry.files ?? []);
     const commit = head();
+    const commits = Number(
+      git(["rev-list", "--count", `${entry.onto}..${commit}`], cwd).trim()
+    );
     updateMilestones(
       dir,
       (s) => {
         // From here the task is a commit of the run's branch, like one built
         // in place: a failed verifier retries it there.
-        Object.assign(s.milestones[id], { base: entry.onto, commit });
+        Object.assign(s.milestones[id], {
+          base: entry.onto,
+          commit,
+          expected_commits: commits
+        });
       },
       env
     );
-    return done({ action: "verify", milestone: id, base: entry.onto, commit });
+    return done({
+      action: "verify",
+      milestone: id,
+      base: entry.onto,
+      commit,
+      expected_commits: commits
+    });
   }
 
   if (!contains(cwd, tip, entry.base, method)) {

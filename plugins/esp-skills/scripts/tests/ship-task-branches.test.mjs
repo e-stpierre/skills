@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import {
   existsSync,
   mkdirSync,
@@ -12,7 +13,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { taskWorktreePath } from "../lib/ship/task-branches.mjs";
+import {
+  removeTaskBranch,
+  taskWorktreePath
+} from "../lib/ship/task-branches.mjs";
 import { run as shipRun } from "../ship.mjs";
 import { run as runsRun } from "../runs.mjs";
 import { synthesizePlan } from "../plan.mjs";
@@ -189,6 +193,8 @@ describe("task branches", () => {
     const verify = milestone("integrate", "M2");
     assert.equal(verify.action, "verify");
     assert.equal(verify.base, onto);
+    assert.equal(verify.expected_commits, 2);
+    assert.equal(milestone("next").expected_commits, 2);
     assert.equal(verify.commit, git("rev-parse", "HEAD"));
     assert.equal(buildState().milestones.M2.status, "in-progress");
     assert.ok(!branches().includes(fix.branch));
@@ -225,6 +231,46 @@ describe("task branches", () => {
     const alone = milestone("next");
     assert.equal(alone.worktree, undefined);
     assert.equal(alone.amend, null);
+  });
+
+  test("a task whose folder is gone, even locked, is checked out again", () => {
+    const task = build("M1", "src/one.txt", "1\n");
+    git(
+      "worktree",
+      "lock",
+      "--reason",
+      "esp-skills worktree setup: links",
+      task.path
+    );
+    rmSync(task.path, { recursive: true, force: true });
+    assert.equal(milestone("next").worktree.path, task.path);
+    assert.throws(() => milestone("start", "M1"), /is missing/);
+    assert.equal(milestone("worktree", "M1").action, "created");
+    assert.ok(existsSync(join(task.path, "src/one.txt")));
+    rmSync(task.path, { recursive: true, force: true });
+    assert.equal(milestone("worktree", "M1", "--discard").left, undefined);
+    assert.ok(!branches().includes(task.branch));
+  });
+
+  test("a task folder in use loses its branch, and goes later", async () => {
+    const task = build("M1", "src/one.txt", "1\n");
+    const busy = spawn(
+      process.execPath,
+      ["-e", "console.log(1); setInterval(() => {}, 1000)"],
+      { cwd: task.path }
+    );
+    await once(busy.stdout, "data");
+    try {
+      assert.equal(milestone("integrate", "M1").action, "landed");
+      assert.ok(!branches().includes(task.branch));
+    } finally {
+      busy.kill();
+      await once(busy, "exit");
+    }
+    for (const entry of buildState().task_worktrees)
+      assert.equal(removeTaskBranch(runDir, ship("show"), entry, env), null);
+    assert.ok(!existsSync(task.path));
+    assert.deepEqual(buildState().task_worktrees, []);
   });
 
   test("nothing of another run is touched", () => {
