@@ -24,6 +24,7 @@
     "./skills/sdlc/esp-ralph",
     "./skills/sdlc/esp-recap",
     "./skills/sdlc/esp-retro",
+    "./skills/sdlc/esp-cleanup",
     "./skills/sdlc/esp-analyze",
     "./skills/helpers/esp-qna",
     "./skills/helpers/esp-rubberduck",

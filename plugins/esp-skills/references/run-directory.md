@@ -61,6 +61,15 @@ The commands that read across repositories (`runs.mjs index`, `recap.mjs`, `orch
 | `pr-body.md`, `pr-coverage.json` | The session, per [pr-description.md](./pr-description.md)                      | The pull request description, and the decision and follow-up keys it lists or leaves out, with the reason                                                                                                                                                                                                                                               |
 | `summary.md`                     | The owning skill, per [summary-template.md](./summary-template.md)             | Flat frontmatter and the run summary                                                                                                                                                                                                                                                                                                                    |
 
+## Retention
+
+Only the esp-cleanup skill (`scripts/cleanup.mjs`) deletes run files, for the runs of every repository. Both ages count from the end of the run (`ended_at`), and `0` keeps forever:
+
+- **`runs.heavy_retention_days`** (`14`): everything but the base files is deleted. The base files are `run.json`, `ship.json`, `state.json`, `triage.json`, `orchestrate.json`, `graph.json`, `config.snapshot.json`, `decisions.jsonl`, `queue.jsonl`, `summary.md`, `notes.md`, `request.md`, `result.md`, `ask-orchestrator.md`, the plan versions and `review-<N>.json` and `.md`, in the run and in its `units/<id>` and `tasks/<id>`
+- **`runs.retention_days`** (`365`): the whole run directory is deleted
+
+A run is kept whole while it, one of its child runs or its parent is not finished.
+
 ## Field Checks
 
 The writers check only what readers rely on; unknown fields are allowed, so a writer can add one without changing the checks (`scripts/lib/run-files.mjs`):
@@ -100,6 +109,7 @@ Writers of `decisions.jsonl`, `notes.md` and `run.json` hold a lock file next to
 - `scripts/ship.mjs --help`: esp-ship triage, tracks, phases, milestone state, gates, review and PR loops, step records and outcome
 - `scripts/review.mjs --help`, `scripts/fix-review.mjs --help`, `scripts/wait-for-review.mjs --help`, `scripts/merge-ready.mjs --help`: the review, fix-review, wait and merge steps
 - `scripts/recap.mjs --help`: esp-recap run selection, digests, risk report and Q&A sources
+- `scripts/cleanup.mjs --help`: the deletion of old run files
 - `scripts/orchestrate.mjs --help`: esp-orchestrate state, intake, scheduling, child sessions, events, recording a unit (with its housekeeping), waits, the queue, resume and outcome
 - `scripts/wait-for.mjs --help`: the command and pull request waits, with the persisted clock
 - `scripts/housekeep.mjs --help`: the git housekeeping of a checkout after a merge

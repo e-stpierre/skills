@@ -187,7 +187,8 @@ export function layerPaths({
 }
 
 /**
- * Load and merge every layer.
+ * Load and merge every layer. `userOnly` leaves the project layer out, for a
+ * command that acts on the runs of every repository.
  * @returns {{ config: object, layers: { layer: string, path: string, used: boolean }[] }}
  */
 export function loadConfig(options = {}) {
@@ -213,7 +214,7 @@ export function loadConfig(options = {}) {
     if (paths.base && !existsSync(paths.base)) {
       throw new ConfigError(`Config base snapshot not found: ${paths.base}`);
     }
-    for (const layer of ["user", "project"]) {
+    for (const layer of options.userOnly ? ["user"] : ["user", "project"]) {
       const path = paths[layer];
       if (layer === "user" && paths.base) {
         // The base snapshot takes the place of the user layer.

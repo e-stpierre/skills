@@ -1,0 +1,5 @@
+interface:
+  display_name: "ESP Cleanup"
+  short_description: "Delete the old files of finished esp-skills runs"
+policy:
+  allow_implicit_invocation: true

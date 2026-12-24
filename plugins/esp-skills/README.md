@@ -99,16 +99,16 @@ codex plugin marketplace add e-stpierre/skills --ref v0.12.5
 
 How each skill group runs in each harness: `Full`, `Degraded` (runs with a limit, named in parentheses) or `Unsupported`.
 
-| Skills                                                                | Claude Code | Codex                                  | Claude cloud               | claude.ai chat      |
-| --------------------------------------------------------------------- | ----------- | -------------------------------------- | -------------------------- | ------------------- |
-| esp-branch, esp-commit, esp-pr, esp-markdown, esp-qna, esp-rubberduck | Full        | Full                                   | Full                       | Degraded (no shell) |
-| esp-config, esp-analyze, esp-create-skill, esp-plan, esp-recap        | Full        | Full                                   | Full                       | Unsupported         |
-| esp-retro                                                             | Full        | Degraded (run directories only)        | Full                       | Unsupported         |
-| esp-review, esp-fix-review, esp-merge                                 | Full        | Full (inline review without subagents) | Degraded (GraphQL)         | Unsupported         |
-| esp-ship                                                              | Full        | Degraded (sequential)                  | Degraded (GraphQL, waits)  | Unsupported         |
-| esp-orchestrate                                                       | Full        | Unsupported (refused)                  | Unsupported (no children)  | Unsupported         |
-| esp-ralph                                                             | Full        | Unsupported (refused)                  | Full                       | Unsupported         |
-| esp-codex                                                             | Full        | Unsupported (refused inside Codex)     | Unsupported (no Codex CLI) | Unsupported         |
+| Skills                                                                      | Claude Code | Codex                                  | Claude cloud               | claude.ai chat      |
+| --------------------------------------------------------------------------- | ----------- | -------------------------------------- | -------------------------- | ------------------- |
+| esp-branch, esp-commit, esp-pr, esp-markdown, esp-qna, esp-rubberduck       | Full        | Full                                   | Full                       | Degraded (no shell) |
+| esp-config, esp-analyze, esp-create-skill, esp-plan, esp-recap, esp-cleanup | Full        | Full                                   | Full                       | Unsupported         |
+| esp-retro                                                                   | Full        | Degraded (run directories only)        | Full                       | Unsupported         |
+| esp-review, esp-fix-review, esp-merge                                       | Full        | Full (inline review without subagents) | Degraded (GraphQL)         | Unsupported         |
+| esp-ship                                                                    | Full        | Degraded (sequential)                  | Degraded (GraphQL, waits)  | Unsupported         |
+| esp-orchestrate                                                             | Full        | Unsupported (refused)                  | Unsupported (no children)  | Unsupported         |
+| esp-ralph                                                                   | Full        | Unsupported (refused)                  | Full                       | Unsupported         |
+| esp-codex                                                                   | Full        | Unsupported (refused inside Codex)     | Unsupported (no Codex CLI) | Unsupported         |
 
 Codex shipping stays `Degraded` until the pause-and-resume check of a later release. The Claude cloud cells come from research, not from a run: `gh` calls backed by GraphQL (PR threads, merge readiness) are expected to fail there.
 
@@ -170,6 +170,7 @@ Subagents spawned by the workflow skills. Each ends with a short markdown reply 
 | `/esp-skills:esp-ralph`       | **Beta** - Run a task list as a ralph loop workflow, one task per iteration               |
 | `/esp-skills:esp-recap`       | **Beta** - Recap runs, report their risks, or answer with sources                         |
 | `/esp-skills:esp-retro`       | **Beta** - Retro of runs and sessions: context budget, tokens, durations, errors          |
+| `/esp-skills:esp-cleanup`     | **Beta** - Delete the old files of finished runs, by hand or as a scheduled job           |
 | `/esp-skills:esp-analyze`     | **Beta** - Analyze codebase for bugs, debt, docs, security, or style                      |
 
 ### Runtime
@@ -340,12 +341,8 @@ Keys read by the current skills:
 | `recap.default_range_days`                   | `7`                                                        | `esp-recap`                               | Days covered when no date option is given                                                                                                                |
 | `recap.fan_out_threshold`                    | `5`                                                        | `esp-recap`                               | Above this many runs, digest them in parallel subagents                                                                                                  |
 | `runs.root`                                  | `~/.esp-skills/{repo}/runs`                                | `scripts/runs.mjs`                        | Where standalone run directories are created; `{repo}` is the repository name                                                                            |
-
-Reserved keys are accepted and validated, but belong to skills that are not shipped yet. Their defaults are in `references/config-defaults.json`:
-
-| Key                   | Planned use                |
-| --------------------- | -------------------------- |
-| `runs.retention_days` | Days to keep finished runs |
+| `runs.heavy_retention_days`                  | `14`                                                       | `esp-cleanup`                             | Days after its end to keep the heavy files of a run (scratch, screenshots, logs, diffs); `0` keeps them. User config only                                |
+| `runs.retention_days`                        | `365`                                                      | `esp-cleanup`                             | Days after its end to keep a run directory, base files included; `0` keeps it. User config only                                                          |
 
 ## Architecture
 
@@ -646,6 +643,22 @@ node scripts/runs.mjs create --run-dir ~/.esp-skills/my-app/runs/2026-11-24-shar
 node scripts/runs.mjs index --last 7d --status merged,done --risk medium
 node scripts/runs.mjs notes --append "Keep the public API unchanged" --from operator --run-dir ~/.esp-skills/my-app/runs/2026-11-10-fix-login-timeout
 node scripts/runs.mjs check ~/.esp-skills/my-app/runs/2026-11-10-fix-login-timeout/decisions.jsonl
+```
+
+### Run Cleanup
+
+A run keeps everything it wrote until `esp-cleanup` runs: no other skill deletes run files. It covers the runs of every repository, by age since the end of the run:
+
+- **Past `runs.heavy_retention_days` (14)**: everything but the base files goes: scratch files, screenshots, logs, diffs. The base files (`run.json`, plans, decisions, summary, notes, state, review findings) stay, so `esp-recap` still explains the run
+- **Past `runs.retention_days` (365)**: the whole run directory goes
+
+A run that is not finished (`running`, `paused`, `awaiting-human`) is never touched, and is listed once it is old. The extra roots of `recap.roots` are left alone too. Both settings come from `~/.esp-skills/config.json`: the config of a repository cannot change them. Deletion is permanent.
+
+To run it by itself, register it once per computer as a scheduled job with `/esp-skills:esp-cleanup --schedule`. In the Claude desktop app this creates a scheduled task, which runs while the app is open and the computer is awake; one missed while the app was closed runs at the next launch. Elsewhere, schedule the script itself with cron or the Windows Task Scheduler, with no model involved:
+
+```bash
+node scripts/cleanup.mjs --dry-run
+node scripts/cleanup.mjs
 ```
 
 ### Recaps
@@ -1382,6 +1395,32 @@ Workflow(esp-skills:esp-ralph-loop, args: { task: "<run-dir>/prompt.md", run_dir
 
 # Why was an iteration killed?
 /esp-skills:esp-retro -S 3f238f47-0c1e-4d4b-9f5e-1a2b3c4d5e6f why did this session end?
+```
+
+### /esp-skills:esp-cleanup
+
+**Arguments:**
+
+- `[-n|--dry-run]` - Show what would be deleted, and delete nothing
+- `[-s|--schedule]` - Register the cleanup as a scheduled job instead of running it
+- `[context]` - With `--schedule`, when to run it (default: every day at 12:00)
+
+**Examples:**
+
+```bash
+# See what a cleanup would delete
+/esp-skills:esp-cleanup --dry-run
+
+# Clean up now
+/esp-skills:esp-cleanup
+
+# Register the daily job, or pick its time
+/esp-skills:esp-cleanup --schedule
+/esp-skills:esp-cleanup -s every Monday at 9:00
+
+# Change how long files are kept (0 keeps them forever)
+/esp-skills:esp-config set --key runs.heavy_retention_days 7
+/esp-skills:esp-config set --key runs.retention_days 180
 ```
 
 ### /esp-skills:esp-analyze

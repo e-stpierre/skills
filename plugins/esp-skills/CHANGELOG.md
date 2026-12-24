@@ -6,6 +6,7 @@
 - `runs.root`, `worktrees.root` and `recap.roots` accept `{repo}`, the name of the repository
 - Nothing is moved: runs and worktrees in the old `~/.esp-skills/runs` and `~/.esp-skills/worktrees` are still read and cleaned up. To keep the old layout, set `runs.root` and `worktrees.root` to those paths
 - New `runs.mjs root` prints the resolved roots of a repository, and `orchestrate.mjs health` returns `roots` (a list) in place of `root`
+- New `esp-cleanup` skill deletes the old files of finished runs in every repository, by hand or as a scheduled job (`--schedule`). `runs.heavy_retention_days` (14) is the age for everything but the base files, and `runs.retention_days` (now enforced, 365 instead of 90) the one for the whole run. No other skill deletes run files
 - Codex: allow `~/.esp-skills` in `writable_roots`, since the two old entries no longer cover new runs
 
 ## 0.20.0

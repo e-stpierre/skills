@@ -59,8 +59,13 @@
           "type": "string",
           "minLength": 1
         },
+        "heavy_retention_days": {
+          "description": "esp-cleanup: days after the end of a run to keep its heavy files (scratch, screenshots, logs, diffs). The base files stay. 0 keeps them forever. Read from the user config only.",
+          "type": "integer",
+          "minimum": 0
+        },
         "retention_days": {
-          "description": "Reserved (run cleanup, not enforced yet): days to keep finished runs. 0 keeps them forever.",
+          "description": "esp-cleanup: days after the end of a run to keep its directory, base files included. 0 keeps it forever. Read from the user config only.",
           "type": "integer",
           "minimum": 0
         }
