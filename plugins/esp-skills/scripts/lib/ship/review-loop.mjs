@@ -6,7 +6,8 @@ import { FINISHED, stepsByRound } from "./state.mjs";
 /**
  * Internal review loop, read from the step records: review-<N> (esp-review)
  * and fix-review-<N> (esp-fix-review --internal). A round reviews, then fixes
- * the findings. A clean review ends the loop; so does the last round, and a
+ * the findings. A later round targets only the commits made since the review
+ * before it, with the findings they answer. A clean review ends the loop; so does the last round, and a
  * fix round that fixed nothing. Critical findings left after the last fix halt
  * when critical-security is in halt_on; once a resume lifts that halt, the
  * loop reviews the branch again instead of halting on the old findings.
@@ -39,12 +40,21 @@ export function reviewLoop(dir, state, steps = readStepResults(dir)) {
   const reviews = stepsByRound(steps, "review");
   const fixes = stepsByRound(steps, "fix-review");
   const round = Math.max(0, ...reviews.keys());
-  const next = (n) => ({
-    action: "review",
-    round: n,
-    max_rounds: max,
-    step: `review-${n}`
-  });
+  const next = (n) => {
+    const before = reviews.get(n - 1);
+    return {
+      action: "review",
+      round: n,
+      max_rounds: max,
+      step: `review-${n}`,
+      ...(before?.result.head
+        ? {
+            target: `${before.result.head}..HEAD`,
+            answered_findings: before.result.outputs?.findings_path ?? null
+          }
+        : {})
+    };
+  };
   if (round === 0) return next(1);
   const review = reviews.get(round).result;
   if (!FINISHED.has(review.status) && beforeResume(state, reviews.get(round)))

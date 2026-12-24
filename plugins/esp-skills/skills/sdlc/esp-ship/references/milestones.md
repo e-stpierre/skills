@@ -41,7 +41,7 @@ A check that fails outside a milestone's scoped gates (for example a simulation 
 
 ## Spawning
 
-Verifiers are always fresh. Delegate each one to a subagent with a fresh context window, briefed with its agent file and the inputs below, with the `model` and `effort` from `milestone models <id>` (they override the agent frontmatter), in the foreground. Keep each prompt self-contained, and keep only each reply (see Replies in the decision policy). A subagent whose reply has no `Status:` line is a failed attempt with reason `no status line`.
+Verifiers are always fresh. Delegate each one to a subagent with a fresh context window, briefed with its agent file and the inputs below, with the `model` and `effort` from `milestone models <id>` (they override the agent frontmatter). A subagent runs in the background: wait for its completion notice, then read its reply. Keep each prompt self-contained, and keep only each reply (see Replies in the decision policy). A subagent whose reply has no `Status:` line is a failed attempt with reason `no status line`.
 
 In Claude Code, the builder is the `esp-skills:esp-builder` agent type and the verifier the `esp-skills:esp-verifier` agent type, spawned with the Agent tool, which returns the `agentId` and the token count that `milestone agent` records.
 
@@ -58,7 +58,7 @@ A builder that just built a related milestone already knows the code, so it cont
 
 In Claude Code, the transcript is the subagent's `agent-<id>.jsonl` under `projects/` of `CLAUDE_CONFIG_DIR` (default `~/.claude`), and the usage of its last model call is the context. A parallel batch, a builder that ran in a worktree, and a missing or different agent ID always start fresh. Continuing a builder is an enhancement: in a harness that cannot continue a subagent, or without subagents, pass no agent ID, and every builder starts fresh with the same inputs.
 
-To continue a builder, send the agent `agent_id` the input a fresh builder would get: the milestone block, its step, its scoped gate commands and its messages. On a retry, send the commit to amend and the verifier failures. When the continued builder runs in the background, wait for its completion notice. Then read its facts from the `build-<id>` step in `ship.json` (`ship.mjs show`; its `at` is later than the send), because its reply may not come back as a report. When the send fails or no new record appears, the agent is lost: spawn a fresh builder and record that one. Fresh builders get what earlier builders learned from the run notes (`notes.md`), which they read themselves.
+To continue a builder, send the agent `agent_id` the input a fresh builder would get: the milestone block, its step, its scoped gate commands and its messages. On a retry, send the commit to amend and the verifier failures. Wait for its completion notice. Then read its facts from the `build-<id>` step in `ship.json` (`ship.mjs show`; its `at` is later than the send), because its reply may not come back as a report. When the send fails or no new record appears, the agent is lost: spawn a fresh builder and record that one. Fresh builders get what earlier builders learned from the run notes (`notes.md`), which they read themselves.
 
 In Claude Code, send it with SendMessage to `agent_id`: the continued builder runs in the background, so wait for its task notification.
 

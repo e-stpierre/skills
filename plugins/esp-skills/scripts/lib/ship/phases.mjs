@@ -820,7 +820,8 @@ export function dispatch(dir, state, at, config) {
     base.plan_source = state.plan_source ?? (latest ? "reuse" : "generate");
     base.latest_plan = latest;
     base.plan_mode = state.plan_mode ?? "auto";
-    // reuse and synthesize need no model; import converts on sonnet.
+    // reuse and synthesize need no model; import runs as a script, with a
+    // sonnet planner only for what the script could not convert.
     if (["reuse", "synthesize"].includes(base.plan_source))
       Object.assign(base, { role: null, model: null, skill: null });
     else if (base.plan_source === "import") {

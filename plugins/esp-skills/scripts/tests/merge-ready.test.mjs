@@ -756,6 +756,47 @@ describe("check", () => {
     assert.equal(out.polls, 2);
   });
 
+  test("--max-seconds returns a wait in slices, with one deadline for all", async () => {
+    const client = fakeClient(
+      facts({ checks: [{ name: "ci", bucket: "pending" }] })
+    );
+    let at = Date.parse(NOW);
+    const c = ctx(client, {
+      io: {
+        now: () => new Date(at),
+        sleep: async (ms) => {
+          at += ms;
+        }
+      }
+    });
+    const settings = (extra) =>
+      waitSettings(
+        { "wait-minutes": "5", "max-seconds": "170", ...extra },
+        { poll_seconds: 60 }
+      );
+    const first = await waitForChecks(c, "9", settings());
+    assert.equal(first.waiting, true);
+    assert.equal(at - Date.parse(NOW), 170_000);
+    assert.equal(first.deadline, "2026-11-08T12:05:00.000Z");
+    const again = () =>
+      waitForChecks(c, "9", settings({ deadline: first.deadline }));
+    const second = await again();
+    assert.equal(second.timed_out, true);
+    assert.equal(second.waiting, undefined);
+    assert.equal(at, Date.parse(first.deadline));
+    assert.throws(
+      () => waitSettings({ deadline: "soon" }, {}),
+      /--deadline must be/
+    );
+    const merge = await waitForMerge(c, "9", {
+      timeoutMinutes: 60,
+      pollSeconds: 60,
+      maxSeconds: 90
+    });
+    assert.equal(merge.status, "waiting");
+    assert.match(merge.summary, /run the same command again/);
+  });
+
   test("--wait reads merge.poll_seconds unless --poll-seconds is given", () => {
     assert.deepEqual(waitSettings({}, {}), {
       timeoutMinutes: 30,

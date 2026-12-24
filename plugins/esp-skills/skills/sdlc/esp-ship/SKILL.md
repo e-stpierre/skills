@@ -128,7 +128,7 @@ If a command exits with code 1 (invalid config), report its error and stop. If i
 
 ### Phase Subagents
 
-Delegate each subagent phase to a subagent with a fresh context window, briefed with the phase prompt below, with the `model` and `effort` from `next` (pass no model when it is `inherit`; model-selection.md maps a value to the harness). Record it with `runs.mjs update --model <role>=<model>[:<effort>]`. Run it in the foreground and wait for its reply.
+Delegate each subagent phase to a subagent with a fresh context window, briefed with the phase prompt below, with the `model` and `effort` from `next` (pass no model when it is `inherit`; model-selection.md maps a value to the harness). Record it with `runs.mjs update --model <role>=<model>[:<effort>]`. It runs in the background: wait for its completion notice, with nothing else to do meanwhile, then read its reply.
 
 - In Claude Code, use the `general-purpose` agent type, with its `model` and `effort` parameters.
 - Without subagents, follow the phase prompt in this session: read the phase skill and run its Instructions with the same arguments and interactive mode off, then act on its reply exactly as on a subagent reply. The gates, the checkpoints and the step records stay the same.
@@ -138,8 +138,9 @@ The prompt is self-contained:
 ```markdown
 You run one phase of an esp-ship task. Read <plugin-root>/skills/<path>/SKILL.md and follow its Instructions as if
 invoked with: <arguments>. Paths in that file are relative to its directory.
-Work in <cwd>. You are a subagent: return any question in your reply (interactive mode off); wait in the foreground, at most
-10 minutes per command, when the skill says to wait in the background.
+Work in <cwd>. You are a subagent: return any question in your reply (interactive mode off); keep each command under
+170 seconds, since the harness moves a longer one to the background. When the skill says to wait in the background, wait in
+slices instead: `--max-seconds 170` when the script has it, again while it prints that it is still waiting.
 <extra context>
 End with the reply that file's Output Guidance describes (Status, Summary, ... lines), and nothing after it.
 ```

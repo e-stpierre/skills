@@ -12,6 +12,7 @@ import {
   SHA,
   ShipError,
   stringOption,
+  tryGit,
   updateState
 } from "./state.mjs";
 
@@ -101,6 +102,11 @@ export function cmdRecord(name, options, env = process.env) {
     dir,
     (s) => {
       const steps = Array.isArray(s.steps) ? s.steps : [];
+      // What a review round read: the next one reviews only what came after.
+      if (/^review-\d+$/.test(name)) {
+        const head = tryGit(["rev-parse", "HEAD"], s.worktree ?? s.project_dir);
+        if (head) record.head = head.trim();
+      }
       const i = steps.findIndex((r) => r.name === name);
       if (i === -1) steps.push(record);
       else steps[i] = record;

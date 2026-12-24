@@ -765,14 +765,23 @@ export function report(ctx, target) {
   };
 }
 
-/** `check --wait`: poll while the only obstacle is pending checks. */
+/** When this call returns, whatever the deadline of the whole wait. */
+const sliceEnd = (now, maxSeconds) =>
+  maxSeconds === null ? Infinity : now().getTime() + maxSeconds * 1000;
+
+/**
+ * `check --wait`: poll while the only obstacle is pending checks. With
+ * `maxSeconds`, a call that is still waiting then returns `waiting: true` with
+ * the `deadline`, which the next call takes as `until`.
+ */
 export async function waitForChecks(
   ctx,
   target,
-  { timeoutMinutes, pollSeconds = 30 }
+  { timeoutMinutes, pollSeconds = 30, maxSeconds = null, until = null }
 ) {
   const { sleep, now = () => new Date(), log = () => {} } = ctx;
-  const deadline = now().getTime() + timeoutMinutes * 60_000;
+  const deadline = until ?? now().getTime() + timeoutMinutes * 60_000;
+  const slice = sliceEnd(now, maxSeconds);
   let polls = 0;
   for (;;) {
     polls += 1;
@@ -784,12 +793,19 @@ export async function waitForChecks(
       out.timed_out = true;
       return out;
     }
+    if (now().getTime() >= slice) {
+      out.waiting = true;
+      out.deadline = new Date(deadline).toISOString();
+      return out;
+    }
     const pending =
       out.conditions.find((c) => c.name === "checks")?.pending ?? [];
     log(
       `poll ${polls}: waiting for ${pending.join(", ") || "checks"} on ${shortHead(out.head)}`
     );
-    await sleep(Math.min(pollSeconds * 1000, remaining));
+    await sleep(
+      Math.min(pollSeconds * 1000, remaining, slice - now().getTime())
+    );
   }
 }
 
@@ -823,13 +839,15 @@ function writeJson(path, value) {
  * same pull request after an interrupted wait keeps the first deadline, so a
  * wait cut into slices still ends at the time the first call set. A rerun after
  * a wait that ended (deadline reached, merged, closed) starts a new deadline.
+ * With `maxSeconds`, a call still waiting then returns `waiting`.
  */
 export async function waitForMerge(
   ctx,
   target,
-  { timeoutMinutes, pollSeconds = 30 }
+  { timeoutMinutes, pollSeconds = 30, maxSeconds = null, until = null }
 ) {
   const { client, sleep, now = () => new Date(), log = () => {} } = ctx;
+  const slice = sliceEnd(now, maxSeconds);
   const statePath = ctx.runDir ? join(ctx.runDir, MERGE_WAIT_FILE) : null;
   const previous = readJson(statePath);
   const startedAt = now();
@@ -846,7 +864,7 @@ export async function waitForMerge(
         url: pr.url,
         started_at: startedAt.toISOString(),
         deadline: new Date(
-          startedAt.getTime() + timeoutMinutes * 60_000
+          until ?? startedAt.getTime() + timeoutMinutes * 60_000
         ).toISOString(),
         timeout_minutes: timeoutMinutes
       };
@@ -899,10 +917,22 @@ export async function waitForMerge(
         `#${pr.number} is still open at the merge wait deadline (${state.deadline}): merge or close it, then wait again: a rerun starts a new deadline.`,
         { timed_out: true }
       );
+    if (now().getTime() >= slice) {
+      state.polls = polls;
+      writeJson(statePath, state);
+      return {
+        status: "waiting",
+        summary: `#${pr.number} is still open. The deadline is ${state.deadline}: run the same command again${statePath ? "" : ", with --deadline"}.`,
+        pr: pr.url,
+        outputs: { pr: pr.number, url: pr.url, deadline: state.deadline, polls }
+      };
+    }
     log(
       `poll ${polls}: #${pr.number} is ${String(pr.state).toLowerCase()}, waiting for a merge until ${state.deadline}`
     );
-    await sleep(Math.min(pollSeconds * 1000, remaining));
+    await sleep(
+      Math.min(pollSeconds * 1000, remaining, slice - now().getTime())
+    );
     try {
       pr = client.pr(target);
       errors = 0;
@@ -913,6 +943,21 @@ export async function waitForMerge(
       log(`poll ${polls}: ${err.message} (retrying)`);
     }
   }
+}
+
+/** The end of this call (--max-seconds) and of the whole wait (--deadline). */
+function sliceSettings(options) {
+  const until = options.deadline ? Date.parse(options.deadline) : null;
+  if (Number.isNaN(until))
+    throw new MergeError("--deadline must be an ISO 8601 time", 2);
+  return {
+    ...(options["max-seconds"] !== undefined
+      ? {
+          maxSeconds: positiveNumber(options["max-seconds"], "max-seconds", 1)
+        }
+      : {}),
+    ...(until === null ? {} : { until })
+  };
 }
 
 /**
@@ -928,7 +973,8 @@ export function mergeWaitSettings(options, merge = {}) {
     pollSeconds:
       options["poll-seconds"] !== undefined
         ? positiveNumber(options["poll-seconds"], "poll-seconds", 1)
-        : (merge.poll_seconds ?? 30)
+        : (merge.poll_seconds ?? 30),
+    ...sliceSettings(options)
   };
 }
 
@@ -1244,6 +1290,11 @@ Options:
   --wait-minutes <n>      check --wait timeout (default: merge.checks_timeout_minutes);
                           wait-merge deadline (default: merge.human_wait_minutes)
   --poll-seconds <n>      check --wait and wait-merge interval (default: merge.poll_seconds)
+  --max-seconds <n>       check --wait, wait-merge: return after n seconds even when
+                          still waiting: waiting: true (check) or status waiting
+                          (wait-merge), with the deadline of the whole wait
+  --deadline <time>       check --wait, wait-merge: the deadline a call with
+                          --max-seconds printed, so the total wait stays bounded
   --dry-run               merge: evaluate only, never merge
   --halt <reason>         merge: record a Halt and report halted, never merge
   --run-dir <path>        Run directory: halt signals and decisions; wait-merge keeps
@@ -1263,7 +1314,9 @@ const BOOLEAN_OPTIONS = new Set(["wait", "dry-run", "help"]);
 const KNOWN_OPTIONS = new Set([
   ...BOOLEAN_OPTIONS,
   "checks",
+  "deadline",
   "halt",
+  "max-seconds",
   "method",
   "poll-seconds",
   "project-dir",
@@ -1314,7 +1367,8 @@ export function waitSettings(options, merge = {}) {
     pollSeconds:
       options["poll-seconds"] !== undefined
         ? positiveNumber(options["poll-seconds"], "poll-seconds", 1)
-        : (merge.poll_seconds ?? 30)
+        : (merge.poll_seconds ?? 30),
+    ...sliceSettings(options)
   };
 }
 

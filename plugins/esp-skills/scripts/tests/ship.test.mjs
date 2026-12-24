@@ -1014,6 +1014,21 @@ describe("loops", () => {
     assert.equal(last.exhausted, true);
   });
 
+  test("reviewLoop targets only the fix from round 2 on", () => {
+    const first = step("review-1", {
+      ...done({ findings: 1, findings_path: "review-1.json" }),
+      head: "a".repeat(40)
+    });
+    assert.equal(reviewLoop(null, base, []).target, undefined);
+    const next = reviewLoop(null, base, [
+      first,
+      step("fix-review-1", done({ fixed: 1 }))
+    ]);
+    assert.equal(next.step, "review-2");
+    assert.equal(next.target, `${"a".repeat(40)}..HEAD`);
+    assert.equal(next.answered_findings, "review-1.json");
+  });
+
   test("reviewLoop reruns an unfinished round recorded before a resume", () => {
     const entry = {
       ...step("review-1", { status: "awaiting-human", summary: "q" }),
@@ -1882,6 +1897,7 @@ describe("record", () => {
     );
     assert.equal(first.code, 0, first.stderr);
     assert.equal(first.json().name, "review-1");
+    assert.equal(first.json().head, git("rev-parse", "HEAD"));
     assert.equal(first.json().outputs.findings, 1);
     writeStep("fix-review-1", done({ fixed: 1 }));
     writeStep("review-1", done({ findings: 0 }, { max_risk: "medium" }));

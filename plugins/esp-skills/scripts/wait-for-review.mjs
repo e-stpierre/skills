@@ -492,6 +492,9 @@ function writeState(path, state) {
 // Wait loop
 // ---------------------------------------------------------------------------
 
+/** The longest poll interval, in seconds, once only checks are pending. */
+export const CHECKS_POLL_SECONDS = 60;
+
 /** Next poll interval in seconds: base * factor^idle, capped. */
 export function nextInterval(base, factor, idlePolls, cap) {
   return Math.min(cap, Math.round(base * factor ** idlePolls));
@@ -968,8 +971,10 @@ export async function waitForReview(options, deps) {
             .map((r) => absentAt(r) - now().getTime())
             .filter((ms) => ms > 0)
         : [];
+    // CI ends at any moment: no long backoff once only checks are pending.
+    const top = pending.length > 0 ? cap : Math.min(cap, CHECKS_POLL_SECONDS);
     const wait = Math.min(
-      nextInterval(base, factor, idle++, cap) * 1000,
+      nextInterval(base, factor, idle++, top) * 1000,
       remaining,
       ...absentIn
     );
@@ -999,7 +1004,8 @@ Options:
                              (default: fix-review.wait.default_reviewers)
   --timeout-minutes <n>      Give up after n minutes (default: fix-review.wait.timeout_minutes)
   --poll-seconds <n>         First poll interval (default: fix-review.wait.poll_seconds)
-  --max-poll-seconds <n>     Backoff cap (default: 5 x poll seconds)
+  --max-poll-seconds <n>     Backoff cap (default: 5 x poll seconds; at most 60 once only
+                             checks are pending)
   --backoff <factor>         Interval multiplier while nothing changes (default 1.5)
   --trigger / --no-trigger   Post trigger comments (default: fix-review.wait.auto_trigger)
   --checks                   Also wait until no CI check of the head is pending (a

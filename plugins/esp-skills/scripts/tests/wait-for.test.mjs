@@ -91,6 +91,19 @@ async function waitCommand(time, extra, args = [], onSleep) {
 }
 
 describe("command wait loop", () => {
+  test("--max-seconds returns waiting, and the next call keeps the deadline", async () => {
+    const time = clock();
+    const exec = fakeExec(9);
+    const args = ["--interval-seconds", "60", "--max-seconds", "170"];
+    const first = await waitCommand(time, { exec }, args);
+    assert.equal(first.exitCode, 0);
+    assert.equal(first.block.status, "waiting");
+    assert.equal(time.now().getTime() - Date.parse(NOW), 170_000);
+    const second = await waitCommand(time, { exec }, args);
+    assert.equal(second.block.outputs.deadline, first.block.outputs.deadline);
+    assert.equal(state().ended_at, null);
+  });
+
   test("succeeds after N polls with the output tail", async () => {
     const exec = fakeExec(3);
     const { block, exitCode } = await waitCommand(clock(), { exec }, [

@@ -108,7 +108,7 @@ Update at most 3 times per invocation: a base that keeps moving ends with the `b
 
 ### Waiting for Checks
 
-Run `merge-ready.mjs check [<pr>] --wait` in the background with an exit notification when the harness supports it (end the turn; the next action is reading the exit notification), otherwise in the foreground with the longest shell timeout, waiting for it; the outcome is the same either way. It exits when the outcome is no longer `pending`, or with `timed_out: true`. With `merge.use_auto_merge`, skip the wait: `merge` enables auto-merge on pending checks.
+Run `merge-ready.mjs check [<pr>] --wait` in the background with an exit notification when the harness supports it (end the turn; the next action is reading the exit notification), otherwise in the foreground. As a subagent, or with a shell timeout shorter than the wait, wait in slices: add `--max-seconds 170`, and while the output has `waiting: true`, run it again with `--deadline <deadline>` from that output. The outcome is the same either way. It exits when the outcome is no longer `pending`, or with `timed_out: true`. With `merge.use_auto_merge`, skip the wait: `merge` enables auto-merge on pending checks.
 
 ### Interactive Merge
 
