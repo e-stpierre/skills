@@ -242,6 +242,89 @@ describe("scopeGates", () => {
   });
 });
 
+describe("ci scope", () => {
+  const gates = {
+    test: "pnpm test",
+    lint: null,
+    typecheck: "tsc",
+    build: null
+  };
+
+  test("a milestone runs only its heavy tests, and names what is skipped", () => {
+    const out = scopeGates({
+      gates,
+      scope: "ci",
+      always: ["typecheck"],
+      validation: ["pnpm test a", "pnpm e2e b"],
+      heavy: ["pnpm e2e b"],
+      target: { milestone: "M1" }
+    });
+    assert.equal(out.scope, "ci");
+    assert.deepEqual(out.commands, { "heavy-1": "pnpm e2e b" });
+    assert.deepEqual(out.skipped, ["pnpm test a"]);
+    assert.equal(out.select, 0);
+  });
+
+  test("a fix round runs nothing of its own; without a target, one is picked", () => {
+    const fix = scopeGates({
+      gates,
+      scope: "ci",
+      validation: ["pnpm test a"],
+      target: { files: ["a.js"], milestones: ["M1"] }
+    });
+    assert.deepEqual(fix.commands, {});
+    const before = scopeGates({ gates, scope: "ci" });
+    assert.deepEqual(before.commands, {});
+    assert.equal(before.select, 1);
+    assert.deepEqual(before.candidates, {
+      test: "pnpm test",
+      typecheck: "tsc"
+    });
+  });
+
+  test("without a CI, the milestone scope stays", () => {
+    const out = scopeGates({
+      gates,
+      scope: "ci",
+      ci: false,
+      validation: ["pnpm test a"]
+    });
+    assert.equal(out.scope, "milestone");
+    assert.deepEqual(out.commands, { "validate-1": "pnpm test a" });
+    assert.match(out.reason, /no CI found/);
+    assert.equal(scopeGates({ gates, scope: "ci", ci: false }).scope, "full");
+  });
+
+  test("the final gates pick one check, and a skip is recorded as one", () => {
+    writeConfig({ gates_scope: "ci" });
+    assert.equal(
+      cli(GATES, ["resolve", "--project-dir", repo]).json().scope,
+      "full"
+    );
+    mkdirSync(join(repo, ".github", "workflows"), { recursive: true });
+    writeFileSync(join(repo, ".github", "workflows", "ci.yml"), "on: push\n");
+    built();
+    const next = ok("next");
+    assert.equal(next.scope, "ci");
+    assert.deepEqual(next.commands, {});
+    assert.equal(next.select, 1);
+    const args = ["final-gates", "--result", "skipped"];
+    assert.equal(ship(...args).code, 2);
+    const out = ok(
+      ...args,
+      "--reason",
+      "left to CI",
+      "--gates",
+      '{"test":"skipped","lint":"pass"}'
+    );
+    assert.equal(out.action, "continue");
+    assert.equal(state().gates.test, "skipped");
+    const material = cli(RUNS, ["pr-material", "--run-dir", runDir]).json();
+    assert.deepEqual(material.skipped_checks, ["test"]);
+    assert.equal(ok("next").phase, "review");
+  });
+});
+
 describe("matchesRef", () => {
   test("paths, directories, globs and the whole tree", () => {
     assert.equal(matchesRef("src/a.js", "src/a.js"), true);

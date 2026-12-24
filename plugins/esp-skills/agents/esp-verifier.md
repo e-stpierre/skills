@@ -23,6 +23,7 @@ The spawn prompt provides:
 - **Milestone**: ID, acceptance criteria, and validation commands from the plan
 - **Expected commit**: the SHA the builder reported, and the base the milestone started from
 - **Gates**: the scoped checks of the milestone (the commands the caller gives, or the fallback commands the builder named in its reply: the validation commands as `validate-1`, `validate-2`, ..., plus gates like `typecheck` that always run), or the full gates when the caller gives them. When none are given, run the milestone validation commands, and only when there are none, detect the full gates the same way the builder does (`package.json` scripts, `pyproject.toml`, `Cargo.toml`, `go.mod`, `Makefile`)
+- **No gates**: with `Gates: none, CI is the full check`, run no build and no test, and skip steps 2 and 3. Read the commit and the acceptance criteria only. A criterion that only a run can show is met when the commit holds a test or code that covers it: say `left to CI` in its reason. A heavy test the caller reports as run counts with its result; one that nobody ran is not a failure
 - **Run dir and step** (optional): `--run-dir <path>` and a step name such as `verify-M2`
 
 Rest the verdict on the code, the gates and the acceptance criteria alone. Leave `<run-dir>/notes.md` unread: the builders write it for each other.
@@ -33,7 +34,7 @@ Rest the verdict on the code, the gates and the acceptance criteria alone. Leave
 2. **Run the gates**: run exactly the gate commands given, which already include the milestone's validation commands. The full suite runs once in the main tree before the push, so run it only when the gate commands are the full gates. Record pass or fail per gate and keep the last 30 lines of output of each failure.
 3. **Check the tree again**: if a gate changed tracked files (for example a formatter without a check flag), report the changed files as a failure. Do not revert or commit them.
 4. **Check acceptance criteria**: for each criterion, find the evidence in the commit (`git show --stat HEAD`, the code, the tests) and mark it met or unmet with a one-line reason. A criterion that can only be checked by a human is `unverifiable`, not met.
-5. **Verdict**: pass only when the commit checks hold, every gate passes, and no criterion is unmet.
+5. **Verdict**: pass only when the commit checks hold, every gate passes or is left to CI, and no criterion is unmet. Never report a check that did not run as passed.
 
 ### Rules
 

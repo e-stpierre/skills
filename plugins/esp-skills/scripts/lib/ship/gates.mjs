@@ -1,10 +1,10 @@
 // Gate commands: the configured ones, else detected from the project files.
 // On top of them: the scope of the checks a builder, a verifier or a fixer
-// runs (the validation commands of a milestone plus ship.gates.always, or the
-// full gates), and the final-gates phase that runs the full gates once in the
+// runs (the validation commands of a milestone plus ship.gates.always, the
+// full gates, or next to nothing when CI is the full check), and the final-gates phase that runs the full gates once in the
 // main tree after the build, before the internal review and the push.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   ConfigError,
@@ -27,8 +27,8 @@ import {
 } from "./state.mjs";
 
 export const GATE_NAMES = ["test", "lint", "typecheck", "build"];
-export const GATES_SCOPES = ["milestone", "full"];
-export const FINAL_GATES_RESULTS = ["pass", "fail"];
+export const GATES_SCOPES = ["milestone", "ci", "full"];
+export const FINAL_GATES_RESULTS = ["pass", "fail", "skipped"];
 /** Fixer rounds the final gates allow before they halt with gates-exhausted. */
 export const FINAL_GATES_FIX_ROUNDS = 1;
 
@@ -46,6 +46,27 @@ function packageManager(root) {
   if (existsSync(join(root, "bun.lockb")) || existsSync(join(root, "bun.lock")))
     return "bun";
   return "npm";
+}
+
+/** Files that configure a CI service, besides the GitHub workflows. */
+const CI_FILES = [
+  ".gitlab-ci.yml",
+  ".circleci/config.yml",
+  "azure-pipelines.yml",
+  "bitbucket-pipelines.yml",
+  "Jenkinsfile"
+];
+
+/** Whether the project at `root` configures a CI. */
+export function hasCi(root) {
+  if (CI_FILES.some((f) => existsSync(join(root, f)))) return true;
+  try {
+    return readdirSync(join(root, ".github", "workflows")).some((f) =>
+      /\.ya?ml$/.test(f)
+    );
+  } catch {
+    return false;
+  }
 }
 
 /** Detect gate commands from the project files at `root`. */
@@ -168,12 +189,18 @@ export function matchesRef(file, ref) {
  * `milestone` runs the validation commands (`validate-1`, `validate-2`, ...,
  * the names a verifier reports) plus the `always` gates, and falls back to
  * the full gates when there is no validation command. `full` runs every gate.
+ * `ci` leaves the checks to CI: a milestone runs only its `heavy` commands
+ * (`heavy-1`, ...), a fix round runs none, and without a target `select` says
+ * to pick at most one of `candidates` before the pull request opens. Without
+ * a CI (`ci: false`), `ci` is `milestone`.
  */
 export function scopeGates({
   gates,
   scope = "milestone",
   always = [],
   validation = null,
+  heavy = [],
+  ci = true,
   target = null
 }) {
   if (!GATES_SCOPES.includes(scope))
@@ -190,6 +217,27 @@ export function scopeGates({
     fallback,
     reason
   });
+  if (scope === "ci" && ci) {
+    const named = Object.fromEntries(
+      [...new Set(heavy)].map((c, i) => [`heavy-${i + 1}`, c])
+    );
+    const skipped = [
+      ...new Set((validation ?? []).filter((c) => !heavy.includes(c)))
+    ];
+    const reason = target?.milestone
+      ? "ship.gates_scope is ci: CI is the full check, and a milestone runs only the heavy tests its plan names"
+      : target?.files
+        ? "ship.gates_scope is ci: a fix round runs only the check that failed"
+        : "ship.gates_scope is ci: run at most one candidate, narrowed to the changed files";
+    return {
+      ...result("ci", target?.milestone ? named : {}, false, reason),
+      candidates: { ...full },
+      skipped,
+      select: target ? 0 : 1
+    };
+  }
+  const noCi =
+    scope === "ci" ? "no CI found, so ship.gates_scope ci is milestone: " : "";
   if (scope === "full")
     return result("full", full, false, "ship.gates_scope is full");
   if (validation === null)
@@ -197,7 +245,7 @@ export function scopeGates({
       "full",
       full,
       true,
-      "no milestone or files given: the full gates"
+      `${noCi}no milestone or files given: the full gates`
     );
   const commands = [...new Set(validation)];
   if (commands.length === 0)
@@ -205,9 +253,11 @@ export function scopeGates({
       "full",
       full,
       true,
-      target?.files
-        ? "no milestone of the plan covers the changed files: the full gates"
-        : "the milestone has no validation command: the full gates"
+      `${noCi}${
+        target?.files
+          ? "no milestone of the plan covers the changed files: the full gates"
+          : "the milestone has no validation command: the full gates"
+      }`
     );
   const scoped = Object.fromEntries(
     commands.map((c, i) => [`validate-${i + 1}`, c])
@@ -218,9 +268,7 @@ export function scopeGates({
     "milestone",
     scoped,
     false,
-    missing.length > 0
-      ? `validation commands plus ship.gates.always (no command for ${missing.join(", ")})`
-      : "validation commands plus ship.gates.always"
+    `${noCi}validation commands plus ship.gates.always${missing.length > 0 ? ` (no command for ${missing.join(", ")})` : ""}`
   );
 }
 
@@ -236,7 +284,7 @@ function planValidation(planPath, { milestone, files }) {
   if (milestone) {
     const m = milestones.find((x) => x.id === milestone);
     if (!m) return { error: `milestone ${milestone} is not in ${planPath}` };
-    return { validation: m.validation ?? [] };
+    return { validation: m.validation ?? [], heavy: m.heavy ?? [] };
   }
   const covering = milestones.filter((m) =>
     files.some((f) => (m.files ?? []).some((ref) => matchesRef(f, ref)))
@@ -267,7 +315,8 @@ export function gatesFor({
   scope,
   milestone,
   files,
-  planPath
+  planPath,
+  noChecks = false
 } = {}) {
   const root = resolve(expandHome(String(projectDir ?? process.cwd())));
   const config = loadConfig({ snapshot, projectDir: root }).config;
@@ -278,11 +327,13 @@ export function gatesFor({
   if (id && changed)
     throw new ShipError("gates: pass --milestone or --files, not both", 2);
   let validation = null;
+  let heavy = [];
   let target = null;
   if (id || changed) {
     const plan = planValidation(planPath, { milestone: id, files: changed });
     if (plan.error) throw new ShipError(`gates: ${plan.error}`);
     validation = plan.validation;
+    heavy = plan.heavy ?? [];
     target = id
       ? { milestone: id }
       : { files: changed, milestones: plan.milestones ?? [] };
@@ -294,6 +345,8 @@ export function gatesFor({
       scope: stringOption(scope) ?? settings.gates_scope,
       always: settings.gates_always,
       validation,
+      heavy,
+      ci: !noChecks && hasCi(root),
       target
     })
   };
@@ -319,6 +372,7 @@ export function gatesForOptions(options) {
   let snapshot;
   let planPath = stringOption(options.plan);
   planPath = planPath ? resolve(expandHome(planPath)) : null;
+  let noChecks = false;
   if (options["run-dir"]) {
     const dir = runDirOf(options);
     try {
@@ -329,6 +383,8 @@ export function gatesForOptions(options) {
       throw err;
     }
     planPath ??= recordedPlanPath(dir);
+    const ship = join(dir, "ship.json");
+    noChecks = existsSync(ship) && readJson(ship)?.checks === "none-expected";
   }
   try {
     return gatesFor({
@@ -337,7 +393,8 @@ export function gatesForOptions(options) {
       scope: options.scope,
       milestone: options.milestone,
       files: options.files,
-      planPath
+      planPath,
+      noChecks
     });
   } catch (err) {
     if (err instanceof ConfigError)
@@ -404,19 +461,20 @@ export const finalGatesState = (s) =>
   };
 
 /**
- * What follows a final-gates run: `continue` after a pass, `fix` for the one
+ * What follows a final-gates run: `continue` after a pass or a skip, `fix` for the one
  * fixer round, then `halt` (gates-exhausted in halt_on) or
  * `continue-failing` (the phase is recorded failed and the run goes on).
  */
 export function finalGatesAction(fg, result, haltOn) {
-  if (result === "pass") return "continue";
+  if (result !== "fail") return "continue";
   if (fg.fix_rounds < fg.max_fix_rounds) return "fix";
   return haltOn.includes("gates-exhausted") ? "halt" : "continue-failing";
 }
 
 /**
- * `ship.mjs final-gates --result pass|fail [--gates <json>] [--reason <text>]`:
- * record one run of the full gates in the main tree. With `--fixed`, record
+ * `ship.mjs final-gates --result pass|fail|skipped [--gates <json>]
+ * [--reason <text>]`: record one run of the full gates in the main tree, or
+ * the checks left to CI (`skipped`, with ship.gates_scope ci). With `--fixed`, record
  * instead that the automatic fix ran before it.
  */
 export function cmdFinalGates(options, env = process.env) {
@@ -434,8 +492,11 @@ export function cmdFinalGates(options, env = process.env) {
       2
     );
   const reason = stringOption(options.reason);
-  if (result === "fail" && !reason)
-    throw new ShipError("a failing final-gates run needs --reason <text>", 2);
+  if (result !== "pass" && !reason)
+    throw new ShipError(
+      `a ${result === "fail" ? "failing" : "skipped"} final-gates run needs --reason <text>`,
+      2
+    );
   const gates =
     options.gates === undefined
       ? null

@@ -727,8 +727,7 @@ export function cmdFinish(id, options, env = process.env) {
     },
     env
   );
-  if (verifier)
-    writeRunBudgets(dir, runBudgets(readMilestoneState(dir)), env);
+  if (verifier) writeRunBudgets(dir, runBudgets(readMilestoneState(dir)), env);
   return entry;
 }
 
@@ -1242,8 +1241,7 @@ export function cmdAgent(id, options, env = process.env) {
     },
     env
   );
-  if (usage)
-    writeRunBudgets(dir, runBudgets(readMilestoneState(dir)), env);
+  if (usage) writeRunBudgets(dir, runBudgets(readMilestoneState(dir)), env);
   return result;
 }
 

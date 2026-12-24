@@ -28,7 +28,8 @@ export const BASE_SYNC_RESULTS = [
   "conflict",
   "merged",
   "pass",
-  "fail"
+  "fail",
+  "skipped"
 ];
 
 /** Whether `last` is a conflict that was handed to the builder. */
@@ -99,7 +100,7 @@ function recordBaseSync(dir, options, env) {
       2
     );
   const reason = stringOption(options.reason);
-  if ((result === "conflict" || result === "fail") && !reason)
+  if (["conflict", "fail", "skipped"].includes(result) && !reason)
     throw new ShipError(`a ${result} result needs --reason <text>`, 2);
   const at = now(env).toISOString();
   const current = readState(dir);
@@ -110,7 +111,7 @@ function recordBaseSync(dir, options, env) {
   const fix = result === "conflict" && !inFix(previousResult);
   const moved =
     ["rebased", "merged"].includes(result) ||
-    (result === "pass" && inFix(previousResult));
+    (["pass", "skipped"].includes(result) && inFix(previousResult));
   const baseSha =
     moved && current.base
       ? git(["merge-base", "HEAD", `origin/${current.base}`], cwd).trim()
@@ -148,7 +149,7 @@ function recordBaseSync(dir, options, env) {
   );
   const out = { action: "recorded", result, base_sync: state.base_sync.last };
   if (baseSha) out.base_sha = baseSha;
-  if (result === "pass" || state.base_sync.last.gated)
+  if (["pass", "skipped"].includes(result) || state.base_sync.last.gated)
     out.force = rebased(state);
   if (fix) {
     out.decision = appendDecision(
@@ -182,7 +183,7 @@ function recordBaseSync(dir, options, env) {
 }
 
 /**
- * `ship.mjs base-sync [--record --result rebased|conflict|merged|pass|fail
+ * `ship.mjs base-sync [--record --result rebased|conflict|merged|pass|fail|skipped
  * [--reason]]`: without --record, fetch origin/<base> in the workspace and
  * print { action: none|merge|rebase|fix|gates|push, base, onto, behind }; with
  * it, record the outcome.
@@ -217,7 +218,7 @@ export function cmdBaseSync(options, env = process.env) {
  * contains origin/<base>, but the steps after its update may be unfinished.
  * `rebased` or `merged` with no gates recorded, and `fail` (the gates failed
  * and stopped the run), ask for the gates, like a conflict whose builder
- * committed the merge but never reported. `pass`, and a `merged` whose builder
+ * committed the merge but never reported. `pass`, `skipped` (left to CI), and a `merged` whose builder
  * ran the gates, ask for the push, a no-op when it already ran.
  */
 function resumeStep(check, last, force) {
@@ -231,7 +232,7 @@ function resumeStep(check, last, force) {
   if (last?.result === "merged" && !last.gated) return gates("the merge");
   if (last?.result === "fail")
     return gates("the gates failed on the updated branch");
-  if (["pass", "merged"].includes(last?.result))
+  if (["pass", "skipped", "merged"].includes(last?.result))
     return {
       ...check,
       action: "push",

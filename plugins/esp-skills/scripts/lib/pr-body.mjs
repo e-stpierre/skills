@@ -113,7 +113,9 @@ export function prMaterial(runDir) {
       followUps.push({ key, handled: handled.has(key), ...item });
     });
   }
+  const gates = readJson(join(runDir, "ship.json"))?.gates ?? {};
   return {
+    skipped_checks: Object.keys(gates).filter((g) => gates[g] === "skipped"),
     milestones: (build?.order ?? []).map((id) => {
       const m = build.milestones?.[id] ?? {};
       return {

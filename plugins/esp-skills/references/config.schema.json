@@ -525,8 +525,8 @@
           "type": "boolean"
         },
         "gates_scope": {
-          "description": "milestone: builders and verifiers run the validation commands of their milestone plus gates.always, and the full gates run once before the push. full: the full gates everywhere.",
-          "enum": ["milestone", "full"]
+          "description": "milestone: builders and verifiers run the validation commands of their milestone plus gates.always, and the full gates run once before the push. ci: CI is the full check, so builders and verifiers run no build or test (but for the heavy tests a milestone names), and one selected check runs before the pull request; a repository with no CI keeps milestone. full: the full gates everywhere.",
+          "enum": ["milestone", "ci", "full"]
         },
         "gates": {
           "description": "Gate commands (null auto-detects the command from the project), the gates that always run in scoped validation (always), and the command that fixes formatting and lint before the full gates (fix).",

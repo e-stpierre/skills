@@ -41,6 +41,7 @@ If the line above holds no arguments or an unreplaced placeholder, read them fro
 - Every milestone fits one builder: a target of 250k to 300k tokens of context, with one automatic compaction at most (see Milestone Size in [plan-format.md](../../../references/plan-format.md)). Layers are split, and a search is its own milestone with a limit and a fallback
 - Write plans to the run directory only: they stay outside the repository and out of git
 - Run every script as a shell command. Paths are relative to this skill's directory (a reference file's paths are relative to that file). Resolve a path to an absolute one before running a command with it: commands run from the user's repository. A bare script name (`plan.mjs`) or `scripts/<name>` is the plugin's script, `../../../scripts/<name>` from this directory. `run.json` and `decisions.jsonl` are written by `runs.mjs` only
+- A heavy test (end-to-end, browser playtest, long simulation) goes in a milestone's validation only when the milestone works on it or changes something important that only it covers, marked `(heavy)`
 - Plans size the work only as milestones and their complexity, with no time estimates or deadlines
 
 ## Skill-Specific Guidelines

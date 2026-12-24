@@ -835,15 +835,18 @@ export function dispatch(dir, state, at, config) {
   }
   if (phase === "final-gates") {
     const fg = finalGatesState(state);
-    const { gates, sources, commands, fix } = gatesFor({
-      projectDir: cwd,
-      snapshot: state.config_snapshot,
-      scope: "full"
-    });
+    const { gates, sources, commands, fix, scope, candidates, select, reason } =
+      gatesFor({
+        projectDir: cwd,
+        snapshot: state.config_snapshot,
+        noChecks: state.checks === "none-expected"
+      });
     Object.assign(base, {
       gates,
       sources,
       commands,
+      scope,
+      ...(select ? { candidates, select, scope_reason: reason } : {}),
       autofix: finalGatesAutofix(fg, fix, config),
       runs: fg.runs,
       fix_rounds: fg.fix_rounds,

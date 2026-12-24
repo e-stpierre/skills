@@ -89,8 +89,8 @@ Commands:
                        fix-review, merge, ...) in ship.json, from --json <object> or stdin: the JSON
                        a script printed ({ status, summary, commit, blockers, discovered_items,
                        outputs }; an outcome key is unwrapped). Recording a step again replaces it
-  final-gates          Record one run of the full gates in the main tree (--result pass|fail
-                       [--gates <json>] [--reason <text>]): continue, fix (one fixer round),
+  final-gates          Record one run of the full gates in the main tree (--result
+                       pass|fail|skipped [--gates <json>] [--reason <text>]): continue, fix (one fixer round),
                        halt (gates-exhausted) or continue-failing. --fixed [--commit <sha>]:
                        record that the automatic fix (ship.gates.fix) ran before the gates
   review-gate          After the build, review_mode auto: decide the internal review from the
@@ -112,7 +112,7 @@ Commands:
                        the pull request lands by rebase; fix, gates or push: a resume after an
                        unfinished sync, push with force: true after a rebase)
                        (an adopted pull request returns none with a reason). --record --result
-                       merged|rebased|conflict|pass|fail [--reason <text>] records the outcome in
+                       merged|rebased|conflict|pass|fail|skipped [--reason <text>] records the outcome in
                        base_sync: merged and rebased update base_sha, the first conflict returns
                        fix (one builder merges the base) and the next stops awaiting-human, fail
                        halts gates-exhausted (a failed stop when the key is not in halt_on)

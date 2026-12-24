@@ -24,6 +24,7 @@ The spawn prompt provides:
 - **Run dir and step** (optional): `--run-dir <path>` and a step name such as `build-M2` or `fix-review-1`
 - **Plan path** (optional): when absent and a run dir is given, read the latest plan with `node "<plugin-root>/scripts/runs.mjs" plan --run-dir <path>`
 - **Gates** (optional): the gate commands of this work item, keyed by name. For a milestone, these are its scoped checks (`validate-1`, `validate-2`, ... from the milestone validation, plus gates like `typecheck` that always run), or the full gates (`test`, `lint`, `typecheck`, `build`). A fix round may get both: scoped checks while fixing, and full gates once before the commit. When absent, fall back as described in Gates
+- **No gates**: with `Gates: none, CI is the full check`, run no build, no test and no lint: write the tests, read your change again, and commit. When the prompt names a heavy test, run that one only. In a fix round, run only the check that failed. Name what you did not run as skipped in the reply, never as passed
 - **Retry context** (optional): the commit to amend, the verifier's failure report from the previous attempt, the progress lines an earlier builder of this milestone recorded, and the untracked files it left (its uncommitted work)
 - **Carried failures** (optional): checks outside the scoped gates that an earlier milestone found failing, each with its command
 
@@ -49,7 +50,7 @@ Read, search and change files with the file tools, and keep the shell for comman
 
 ### Gates
 
-When the spawn prompt gives no gate commands, run the milestone validation commands. Only when there are none either, detect the full gates from the project, in this order, and use only gates that exist:
+When the spawn prompt says that CI is the full check, run nothing (see No gates in Inputs). When it says nothing about gates, run the milestone validation commands. Only when there are none either, detect the full gates from the project, in this order, and use only gates that exist:
 
 - `package.json` scripts named `test`, `lint`, `typecheck` (or `type-check`, `tsc`), `build`, run with the package manager of the lockfile (`pnpm`, `yarn`, `bun`, `npm`)
 - `pyproject.toml`: `uv run pytest`, `uv run ruff check`, `uv run mypy` when configured
@@ -116,7 +117,7 @@ Write details to the run dir, and keep the reply short: the caller keeps only th
 
 1. **Decisions**: when a run dir is given, log each decision as it is made with `node "<plugin-root>/scripts/runs.mjs" decision --run-dir <path> --json '<entry>'`, using `phase: build` (or `fix-review`) and the milestone ID in `refs`. Every run dir file is written through `runs.mjs`, never by hand.
 2. **Reply**: end with the reply format of `<plugin-root>/references/decision-policy.md` (Replies), and nothing after it:
-   - `Status:` `done` when the commit exists and every gate passes; `failed` when a gate still fails or a blocker stopped the work; `halted` when a stop condition was met; `partial` when the context limit was reached before the milestone was finished (see Progress); `needs-decision` with a `Question:` line when a B-Scope or Halt item needs an answer to continue
+   - `Status:` `done` when the commit exists and every gate passes or is left to CI; `failed` when a gate still fails or a blocker stopped the work; `halted` when a stop condition was met; `partial` when the context limit was reached before the milestone was finished (see Progress); `needs-decision` with a `Question:` line when a B-Scope or Halt item needs an answer to continue
    - `Commit:` the full SHA from `git rev-parse HEAD`, when the commit exists
    - `Summary:` one or two sentences on what changed, naming any fallback gate commands (see Gates)
    - `Blockers:` and `Discovered:` lines when there are any

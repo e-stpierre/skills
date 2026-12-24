@@ -40,7 +40,7 @@ If the line above holds no arguments or an unreplaced placeholder, read them fro
 - Unmet branch protection ends `awaiting-human`. Hard guardrail: no `--admin`, no disabling rules, no dismissing reviews
 - A halted task never merges. A Halt decision in the run blocks the merge until an operator decision references it
 - A branch that is behind gets the base merged into it, pushed with a plain `git push`. Only a pull request that lands with the `rebase` method is rebased, and then `git push --force-with-lease` of its own head branch is the only force-push. The base branch is never pushed
-- Re-run the gates after every update, and push only one whose gates pass
+- Re-run the gates after every update, and push only one whose gates pass (with `ship.gates_scope: ci`, CI runs them on the push)
 - The script waits, the session sleeps: wait for checks with the script (in the background when the harness supports it, otherwise in the foreground), never with polling or `sleep` loops in the session
 - Run every script as a shell command. Paths are relative to this skill's directory (a reference file's paths are relative to that file). Resolve a path to an absolute one before running a command with it: commands run from the user's repository. A bare script name (`merge-ready.mjs`) or `scripts/<name>` is the plugin's script, `../../../scripts/<name>` from this directory. The outcome always comes from the script
 
@@ -80,7 +80,7 @@ Every `merge-ready.mjs` call takes the `--pr` value as `<pr>` (omitted without i
 - **Wait for checks**: `merge-ready.mjs check [<pr>] --wait` (polls every `merge.poll_seconds` up to `merge.checks_timeout_minutes`)
 - **Merge**: `merge-ready.mjs merge [<pr>] [--method <m>] [--dry-run]` (prints the outcome JSON; read its `status`, not the exit code: it exits 0 for every status but `failed`)
 - **Halt**: `merge-ready.mjs merge [<pr>] --halt "<reason>"` (logs a Halt decision, never merges)
-- **Gates after an update**: `gates.mjs resolve --project-dir <repo>` (plus `--run-dir <path>` when given) prints the gate commands, configured (`ship.gates`) or detected from the project files, in `commands`; run each
+- **Gates after an update**: `gates.mjs resolve --project-dir <repo>` (plus `--run-dir <path>` when given) prints the gate commands, configured (`ship.gates`) or detected from the project files, in `commands`; run each. With `scope: ci`, run none: CI checks the push
 
 Each condition in the report is `pass`, `fail` or `pending`, with a reason. The outcomes:
 
@@ -101,7 +101,7 @@ When the outcome is `behind` or `conflict`, and the pull request is not from a f
 1. The working tree must be clean and on the pull request head branch (`gh pr checkout <pr>` otherwise; in a worktree, work there).
 2. `git fetch origin <base>`, then `git merge --no-edit origin/<base>`. With the `rebase` method, `git rebase origin/<base>`, unless the branch already holds a merge of the base (`git rev-list --merges origin/<base>..HEAD` prints a commit): then merge too, since a rebase drops that merge and brings back the conflicts it resolved.
 3. On conflicts: resolve them only when both sides are clear (for example a changelog or a lockfile, or independent edits) and you can explain the result. Otherwise abort (`git merge --abort` or `git rebase --abort`), then `merge-ready.mjs merge --halt "conflict with <base> in <files>"`, and go to the report.
-4. Run every gate command that `gates.mjs resolve` prints. If a gate fails because of the update and you cannot fix it, halt the same way with the failing gate as the reason. After a merge, the fix is part of the merge commit (`git commit --amend`, before the push); after a rebase, part of the rebased commits.
+4. Run every gate command that `gates.mjs resolve` prints (none with `scope: ci`). If a gate fails because of the update and you cannot fix it, halt the same way with the failing gate as the reason. After a merge, the fix is part of the merge commit (`git commit --amend`, before the push); after a rebase, part of the rebased commits.
 5. `git push` (after a rebase, `git push --force-with-lease`), then wait for the checks of the new head (see Waiting for Checks) and check again.
 
 Update at most 3 times per invocation: a base that keeps moving ends with the `behind` outcome of the last check. A fork pull request is never updated: the merge reports `behind` or `conflict`.

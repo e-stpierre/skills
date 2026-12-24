@@ -7,7 +7,7 @@ The `build` phase of the orchestrated track. `ship.mjs next` returns `phase: bui
 1. `phase build --status started`.
 2. `milestone init --base <git rev-parse HEAD>` (in the working directory `cwd` from `next`). It creates `state.json` from the plan, or syncs it with an amended plan and keeps the done milestones. It is safe to repeat, so a resume runs it too. Its `parallel` output (`mode`, `enabled`, `reason`, `max_parallel`, `worktrees_root`, `batches`) says whether `next` returns parallel batches (`ship.parallel`, see the `-l` argument). Log it once as a low-risk `policy` decision (`Build in parallel batches` or `Build one milestone at a time`, with the reason). When the harness cannot run subagents in parallel, log `Build one milestone at a time` with that reason, even with `enabled: true`: its batches then run one milestone after another (see Parallel Batches).
 3. Parse the plan once with `node "../../../../scripts/plan.mjs" parse <plan_path>` and keep the milestone blocks.
-4. `milestone gates --project-dir <cwd>` once for the full gates, then `milestone gates --milestone <id> --project-dir <cwd>` for each milestone: its `commands` are the scoped checks of its builder and verifier (see gates.md).
+4. `milestone gates --project-dir <cwd>` once for the full gates, then `milestone gates --milestone <id> --project-dir <cwd>` for each milestone: its `commands` are the scoped checks of its builder and verifier. With `scope: ci`, they run none but the heavy tests the plan names (see CI Scope in gates.md).
 
 ## Loop
 
@@ -27,7 +27,7 @@ For one milestone:
 4. **Builder outcome**: read the `Status:` line of its reply. `halted` or `needs-decision` follows Halting. `failed` with no commit runs `milestone finish <id> --status failed --reason <first blocker>`, then loop. `partial` (its context limit, see Builder Context Limit) runs `milestone finish <id> --status partial [--commit <commit>] --reason "<what is left>"`, with no verifier, then loop.
 5. **Verify**: spawn the verifier with the builder's commit.
 6. **Finish**: pass `--verifier-agent-id <agent-id>` to `milestone finish` when the harness returned one, so the verifier's usage is recorded. Verifier `Status: done` runs `milestone finish <id> --status done --commit <commit>`. Otherwise `milestone finish <id> --status failed --commit <commit> --reason <first blocker> --failures '<the Blockers lines as a JSON list of strings>'`: `milestone next` returns them as `failures` on the `retry`. In `all` mode, show the verifier's summary before continuing.
-7. **Carried failures**: `milestone finish` and `milestone next` return the open `carried_failures` (see Carried Failures). After a verified milestone, run the command of each one, with its output capped (`| tail -n 40`). One that passes runs `milestone carry --clear <C<n>>`.
+7. **Carried failures**: `milestone finish` and `milestone next` return the open `carried_failures` (see Carried Failures). After a verified milestone, run the command of each one, with its output capped (`| tail -n 40`). With `scope: ci`, run it only when the milestone touched its cause. One that passes runs `milestone carry --clear <C<n>>`.
 
 An attempt killed while `in-progress` (a session limit, a reboot, a closed terminal) comes back from `next` as a `retry` with `interrupted: true` and the same `attempt`: `milestone start` begins it again without using one of the milestone's attempts, at most three times per milestone. It counts as used when its builder had reported anything but `done`. Its `progress` lists the progress lines the interrupted builder recorded, one per task: pass them to the retry's builder, so it resumes after the last task done instead of rediscovering the work.
 
@@ -37,7 +37,7 @@ Off by default: `ship.builder.limit_tokens` is `null`, and the automatic compact
 
 ## Carried Failures
 
-A check that fails outside a milestone's scoped gates (for example a simulation test the change broke while only the unit tests ran) would otherwise ride unnoticed until the final gates. It is carried instead: the builder reports it as a discovered item of type `failing-check` with its `command` (`milestone finish` carries it from the `build-<id>` step), and this session adds one it sees itself, or one a verifier names, with `milestone carry --command <cmd> --reason <text> --milestone <id>`. Every later builder gets the open ones in its spawn prompt and fixes one its milestone touches. The final gates still run the full suite before the push.
+A check that fails outside a milestone's scoped gates (for example a simulation test the change broke while only the unit tests ran) would otherwise ride unnoticed until the final gates. It is carried instead: the builder reports it as a discovered item of type `failing-check` with its `command` (`milestone finish` carries it from the `build-<id>` step), and this session adds one it sees itself, or one a verifier names, with `milestone carry --command <cmd> --reason <text> --milestone <id>`. Every later builder gets the open ones in its spawn prompt and fixes one its milestone touches. The final gates still run the full suite before the push (or CI does, with `ship.gates_scope: ci`).
 
 ## Spawning
 
@@ -79,7 +79,7 @@ Otherwise each milestone of the batch is built on its own branch, `<branch>-<id>
    - **`landed`**: the milestone is done, and its branch and worktree are gone. `left` names one that could not be removed: the cleanup tries again
    - **`fix`**: it conflicts with a milestone that landed before it. Go to Task Conflict, and land nothing else until it is over
 4. **Unverified**: a milestone whose verifier failed is finished as `failed` as usual, with its `--commit`. Its worktree stays, for its retry.
-5. **Combined gates**: when the batch is over and two or more milestones landed, run `milestone gates --files <files of the landed milestones>` once in the main tree and run its `commands`. If one fails, halt the build with a Halt decision (`gates-exhausted`): the combination broke what each milestone passed alone. The full gates still run once in the `final-gates` phase.
+5. **Combined gates**: when the batch is over and two or more milestones landed, run `milestone gates --files <files of the landed milestones>` once in the main tree and run its `commands` (none with `scope: ci`). If one fails, halt the build with a Halt decision (`gates-exhausted`): the combination broke what each milestone passed alone. The full gates still run once in the `final-gates` phase.
 
 ### Task Conflict
 

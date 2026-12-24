@@ -133,7 +133,7 @@ An epic can ship milestones in more than one repository. This one is its home: i
 Settle these in the question rounds, recommending the repository's config values, and write them into the index's working rules and the loop prompt. The autonomy and the number of children of an orchestrator run are not among them:
 
 - **esp-ship options** of every milestone: the review mode (`--review`), the reviewers (`--reviewers`), the fix rounds (`--max-rounds`) and the merge policy (`--merge-policy`)
-- **Test scope**: what a task's validation runs, and what only the push gate, CI or the owner runs
+- **Test scope**: what a task's validation runs, and what only the push gate, CI or the owner runs. With `ship.gates_scope: ci`, CI runs everything but the heavy tests a task names with `(heavy)`: name one only when the task works on it or changes something important that only it covers
 - **Blocked milestones**: the queue they go to, the repository's ask-human document when it has one, else the epic's questions document
 
 ### Output Folder
