@@ -52,10 +52,14 @@ export function integrationMethod(config, { cwd, base, env = process.env }) {
     };
   try {
     const settings = repoSettings(cwd, env);
-    const rules = ghClient({ cwd, env }).rules(settings.repo, base);
-    const landing = resolveMethod(mergePolicy(settings, rules), {
-      preference: merge.preference
-    });
+    const client = ghClient({ cwd, env });
+    // The same facts as the merge check, so both pick the same method.
+    const policy = mergePolicy(
+      settings,
+      client.rules(settings.repo, base),
+      client.protection(settings.repo, base)
+    );
+    const landing = resolveMethod(policy, { preference: merge.preference });
     return {
       method: landing.method === "rebase" ? "rebase" : "merge",
       reason: `the pull request lands with ${landing.method} (${landing.reason})`
