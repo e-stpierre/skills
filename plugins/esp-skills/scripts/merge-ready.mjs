@@ -42,7 +42,7 @@ import {
   heldReason
 } from "./lib/checks.mjs";
 import { requireKnownOption } from "./lib/cli-options.mjs";
-import { knownWorktreesRoots } from "./lib/roots.mjs";
+import { knownWorktreesRoots, realPath } from "./lib/roots.mjs";
 import { appendDecision } from "./runs.mjs";
 import { prArgument, repoFromUrl } from "./wait-for-review.mjs";
 
@@ -946,7 +946,7 @@ function git(args, cwd) {
 }
 
 function isInside(child, parent) {
-  const rel = relative(resolve(parent), resolve(child));
+  const rel = relative(realPath(resolve(parent)), realPath(resolve(child)));
   return (
     rel === "" ||
     (!rel.startsWith("..") && !rel.startsWith(sep) && !/^[a-z]:/i.test(rel))

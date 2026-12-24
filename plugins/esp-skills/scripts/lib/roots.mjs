@@ -7,7 +7,7 @@
 // The config (and a frozen snapshot of it) keeps the raw placeholder.
 
 import { spawnSync } from "node:child_process";
-import { readdirSync, statSync } from "node:fs";
+import { readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, resolve, sep } from "node:path";
 import { expandHome } from "../config.mjs";
@@ -112,6 +112,28 @@ function listDir(path) {
   }
 }
 
+/** The path as the disk spells it, or the path itself when it cannot be read. */
+export function realPath(path) {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return path;
+  }
+}
+
+/**
+ * The first path of each directory: on a case-insensitive file system, two
+ * spellings can name the same one.
+ */
+function uniqueRoots(paths) {
+  const byRealPath = new Map();
+  for (const path of paths) {
+    const real = realPath(path);
+    if (!byRealPath.has(real)) byRealPath.set(real, path);
+  }
+  return [...byRealPath.values()];
+}
+
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
@@ -133,13 +155,13 @@ export function expandRoots(pattern, dir, home = homedir()) {
     .filter(Boolean)
     .map((name) => fill(raw, name, home))
     .filter(isDirectory);
-  return [...new Set([own, ...others])];
+  return uniqueRoots([own, ...others]);
 }
 
 function readRoots(patterns, old, dir, home) {
   const roots = patterns.flatMap((p) => expandRoots(p, dir, home));
   if (patterns.some(hasRepo)) roots.push(resolve(expandHome(old, home)));
-  return [...new Set(roots)];
+  return uniqueRoots(roots);
 }
 
 /** Every runs root to read: those of all repositories, and the old location. */

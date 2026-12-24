@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
@@ -139,6 +145,15 @@ describe("roots to read", () => {
       join(tmp, "all", "bakery", "runs"),
       join(tmp, "all", "zoo", "runs")
     ]);
+  });
+
+  test("expandRoots gives a directory with uppercase letters once", (t) => {
+    const dir = repo("checkout", "https://github.com/o/Shop.git");
+    mkdir("all", "Shop", "runs");
+    const own = join(tmp, "all", "shop", "runs");
+    if (!existsSync(own)) return t.skip("case-sensitive file system");
+    const pattern = join(tmp, "all", "{repo}", "runs");
+    assert.deepEqual(expandRoots(pattern, dir), [own]);
   });
 
   test("expandRoots matches the text around {repo}, and every occurrence", () => {
