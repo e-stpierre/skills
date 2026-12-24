@@ -6,7 +6,9 @@
 // they are written.
 //
 // Run location: --run-dir <path> when given (a parent skill owns the run),
-// otherwise <runs.root>/<YYYY-MM-DD>-<slug> from the resolved config.
+// otherwise <runs.root>/<YYYY-MM-DD>-<slug> from the resolved config, with
+// {repo} in runs.root replaced by the name of the repository (lib/roots.mjs).
+// `root` prints the resolved roots; `index` reads those of every repository.
 // Appends to *.jsonl files and run.json updates hold `<file>.lock`.
 // ESP_RUNS_NOW (ISO date-time) fixes the clock, for tests.
 //
@@ -22,6 +24,7 @@ import {
   statSync,
   writeFileSync
 } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expandHome, loadConfig } from "./config.mjs";
@@ -29,6 +32,14 @@ import { requireKnownOption } from "./lib/cli-options.mjs";
 import { parseFrontmatter } from "./lib/frontmatter.mjs";
 import { withLock } from "./lib/lock.mjs";
 import { RISK_ORDER, maxRisk } from "./lib/risk.mjs";
+import {
+  originRepo,
+  readRunsRoots,
+  realPath,
+  resolveRoot,
+  runsRootOf,
+  worktreesRootOf
+} from "./lib/roots.mjs";
 import { CHECKS, TERMINAL_RUN_STATUSES } from "./lib/run-files.mjs";
 import { checkPrBody, prMaterial } from "./lib/pr-body.mjs";
 
@@ -179,11 +190,24 @@ function configFor(options) {
   return loadConfig({ projectDir: options["project-dir"] }).config;
 }
 
-/** Runs root from --root, else runs.root in the config. */
+/**
+ * Runs root from --root, else runs.root in the config, for the repository of
+ * --project-dir (default: the current directory).
+ */
 export function runsRoot(options) {
-  if (options.root)
-    return resolve(expandHome(String([options.root].flat()[0])));
-  return resolve(expandHome(configFor(options).runs.root));
+  const dir = options["project-dir"];
+  if (options.root) return resolveRoot([options.root].flat()[0], dir);
+  return runsRootOf(configFor(options), dir);
+}
+
+/** The resolved roots of the repository of --project-dir. */
+export function cmdRoot(options) {
+  const config = configFor(options);
+  const dir = options["project-dir"];
+  return {
+    runs_root: runsRootOf(config, dir),
+    worktrees_root: worktreesRootOf(config, dir)
+  };
 }
 
 function splitList(value) {
@@ -283,6 +307,18 @@ export function linkParent(childDir, parentDir, env = process.env) {
   return { id: parentId, path: parent.dir };
 }
 
+/**
+ * The repository a new run records. The origin of its checkout wins over a
+ * given name when the caller names the checkout or the run directory: a
+ * session guesses the name wrong, or gives none.
+ */
+function repoOf(options) {
+  const given = options.repo ?? null;
+  const dir = options["project-dir"];
+  if (given && !dir && !options["run-dir"]) return given;
+  return originRepo(dir) ?? given;
+}
+
 export function cmdCreate(slugArg, options, env = process.env) {
   const at = now(env);
   let dir;
@@ -316,6 +352,7 @@ export function cmdCreate(slugArg, options, env = process.env) {
   };
   for (const field of RUN_LAYOUT)
     run[field] = field === "parent" ? null : (options[field] ?? null);
+  run.repo = repoOf(options);
   Object.assign(run, {
     status: "running",
     max_risk: null,
@@ -405,6 +442,63 @@ export function cmdUpdate(options, env = process.env) {
     writeJsonAtomic(path, next);
     return next;
   });
+}
+
+/**
+ * Mark a run merged whose pull request was merged after it ended. It keeps the
+ * time it ended. Returns false when there is no run, or it says so already.
+ */
+export function markRunMerged(dir, { pr } = {}, env = process.env) {
+  const path = join(dir, "run.json");
+  if (!existsSync(path)) return false;
+  return withLock(path, () => {
+    const run = readJsonFile(path);
+    if (run.status === "merged") return false;
+    const at = now(env).toISOString();
+    run.status = "merged";
+    run.pr = run.pr ?? pr ?? null;
+    run.ended_at = run.ended_at ?? at;
+    run.updated_at = at;
+    assertValid("run", run, path);
+    writeJsonAtomic(path, run);
+    return true;
+  });
+}
+
+/** The statuses a run keeps when a person merges its pull request later. */
+const LEFT_OPEN = ["awaiting-human", "halted", "failed"];
+/** The pull requests `index` looks up at most, the newest runs first. */
+const MAX_LOOKUPS = 20;
+
+/** Mark the runs left open whose pull request was merged since. */
+function refreshMerged(roots, filters, env) {
+  const asked = splitList(filters.status);
+  if (
+    asked.length > 0 &&
+    ![...LEFT_OPEN, "merged"].some((s) => asked.includes(s))
+  )
+    return;
+  const left = indexRuns(roots, {
+    ...filters,
+    status: LEFT_OPEN.join(","),
+    limit: undefined
+  }).runs.filter((r) => /^https?:\/\/\S+\/pull\/\d+/.test(r.pr ?? ""));
+  const [cmd, ...prefix] = env.ESP_GH_CMD ? JSON.parse(env.ESP_GH_CMD) : ["gh"];
+  for (const run of left.slice(-MAX_LOOKUPS)) {
+    const res = spawnSync(
+      cmd,
+      [...prefix, "pr", "view", run.pr, "--json", "state"],
+      { encoding: "utf8", timeout: 10_000, windowsHide: true }
+    );
+    // No gh, or no network: the index still lists what the files say.
+    if (res.error || res.status !== 0) return;
+    try {
+      if (JSON.parse(res.stdout).state === "MERGED")
+        markRunMerged(run.path, {}, env);
+    } catch {
+      return;
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -610,6 +704,8 @@ export function indexRuns(roots, filters = {}, fs = DEFAULT_FS) {
   }
   const runs = [];
   const errors = [];
+  // Both sets hold real paths: a root is spelled as on disk, and a child as
+  // its parent run.json gives it.
   const seen = new Set();
   // Dated run directories of the roots are listed at their own date, even
   // when another run lists them as children.
@@ -617,12 +713,13 @@ export function indexRuns(roots, filters = {}, fs = DEFAULT_FS) {
   for (const root of roots) {
     if (!fs.existsSync(root)) continue;
     for (const name of fs.readdirSync(root))
-      if (DATED_DIR.test(name)) dated.add(resolve(root, name));
+      if (DATED_DIR.test(name)) dated.add(realPath(resolve(root, name)));
   }
 
   const visit = (dir, date, parentId, parentPath) => {
-    if (seen.has(resolve(dir))) return;
-    seen.add(resolve(dir));
+    const real = realPath(resolve(dir));
+    if (seen.has(real)) return;
+    seen.add(real);
     const runPath = join(dir, "run.json");
     if (!fs.existsSync(runPath)) return;
     let run;
@@ -666,7 +763,7 @@ export function indexRuns(roots, filters = {}, fs = DEFAULT_FS) {
     for (const child of Array.isArray(run.children) ? run.children : []) {
       if (typeof child?.path !== "string" || child.path === "") continue;
       const path = resolve(expandHome(child.path));
-      if (!dated.has(path)) visit(path, date, run.id, dir);
+      if (!dated.has(realPath(path))) visit(path, date, run.id, dir);
     }
   };
 
@@ -696,7 +793,7 @@ export function cmdIndex(options, env = process.env) {
     const config = configFor(options);
     roots = [...(config.recap?.roots ?? []), config.runs.root];
   }
-  const resolved = [...new Set(roots.map((r) => resolve(expandHome(r))))];
+  const resolved = readRunsRoots(roots, options["project-dir"]);
   const filters = {
     since: options.since,
     until: options.until,
@@ -707,6 +804,7 @@ export function cmdIndex(options, env = process.env) {
     limit: options.limit
   };
   if (options.last) filters.since = sinceFromLast(options.last, now(env));
+  refreshMerged(resolved, filters, env);
   return { roots: resolved, ...indexRuns(resolved, filters) };
 }
 
@@ -829,6 +927,8 @@ Commands:
   create [slug]          Create a run dir (<runs.root>/<YYYY-MM-DD>-<slug>, or --run-dir) and run.json;
                          --parent <dir> links it to a parent run (child parent = parent ID, parent
                          children += { id, path }), also when the run already exists
+  root                   Print { runs_root, worktrees_root } for the repository of --project-dir
+                         (default: the current directory), with {repo} replaced by its name
   get                    Print run.json
   update                 Update run.json fields (--status, --pr, --branch, --max-risk, --model, --budget, ...)
   decision               Append to decisions.jsonl (--json <object> or stdin); fills id and at
@@ -837,7 +937,8 @@ Commands:
                          (one line, under the lock), or --show [--milestone <id>] (includes run-wide lines)
   index                  List runs (--root, --since, --until, --last 7d, --repo, --status, --workflow,
                          --risk, --limit), with the child runs of each run: units/<id>, tasks/<id>,
-                         and the run.json children outside its directory (epic units)
+                         and the run.json children outside its directory (epic units). A root
+                         with {repo} covers every repository and ~/.esp-skills/runs
   pr-material            What the pull request description is written from: plan, milestones,
                          medium and high risk decisions and follow-ups, with their coverage keys
   pr-check               Check <run-dir>/pr-body.md (or --body <file>) and pr-coverage.json; exits 1
@@ -846,10 +947,10 @@ Commands:
                          checks (--kind run|decision|summary when the file name does not tell)
 
 Options:
-  --run-dir <path>          Run directory (required by every command except create, index, check)
+  --run-dir <path>          Run directory (required by every command except create, root, index, check)
   --root <dir>              Runs root for create, or a root to index (repeatable)
   --parent <dir>            Parent run directory for create
-  --project-dir <dir>       Project root for config resolution
+  --project-dir <dir>       Project root for config resolution and the {repo} name
   --help                    Show this help`;
 
 // `all` is a flag of recap.mjs, which reuses this parser.
@@ -916,6 +1017,7 @@ export function parseArgs(argv, known = KNOWN_OPTIONS) {
 
 const COMMANDS = new Set([
   "create",
+  "root",
   "get",
   "update",
   "decision",
@@ -941,6 +1043,8 @@ export function run(argv, env = process.env) {
   switch (command) {
     case "create":
       return { output: cmdCreate(args[0], options, env) };
+    case "root":
+      return { output: cmdRoot(options) };
     case "get":
       return { output: cmdGet(options) };
     case "update":

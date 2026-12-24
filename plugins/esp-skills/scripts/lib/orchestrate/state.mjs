@@ -22,6 +22,7 @@ import {
   stringOption,
   writeJson
 } from "../ship/state.mjs";
+import { ownVersion } from "./plugin-version.mjs";
 
 export class OrchestrateError extends Error {
   constructor(message, exitCode = 1) {
@@ -301,6 +302,8 @@ export function cmdInit(options, env = process.env) {
   const state = {
     state_format: STATE_FORMAT,
     workflow: WORKFLOW,
+    // The version of this session: it stays the one of the run until a resume.
+    plugin_version: ownVersion(),
     request: opts.request,
     project_dir: projectDir,
     settings: {

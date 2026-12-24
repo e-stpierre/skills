@@ -22,7 +22,7 @@ Take one request to merged code from a session the owner starts on Claude Deskto
 - **`[-d|--run-dir <path>]`** (optional): The run directory to create, or to resume. Without it, a new run is created under `runs.root`.
 - **`[-a|--autonomy <level>]`** (optional): Who decides for this run: `ask-all` (every decision goes to the owner, and its unit waits), `ask-important` (the kinds in `orchestrate.ask_on` go to the owner, and the recommended default is applied meanwhile) or `full-auto` (nothing is asked; each decision is made and logged). Defaults to `orchestrate.autonomy` (`ask-important`).
 - **`[-l|--max-parallel <n>]`** (optional): Children running at once, `1` to `4`. Defaults to `orchestrate.max_parallel` (`3`).
-- **`[-L|--launcher <launcher>]`** (optional): How children run: `auto` (the pool of Desktop workers when this session has the Desktop session tools, else background sessions), `desktop` or `background`. Defaults to `orchestrate.launcher` (`auto`).
+- **`[-L|--launcher <launcher>]`** (optional): How children run: `background` (background sessions), `desktop` (a pool of Desktop workers) or `auto` (`desktop` when this session has the Desktop session tools, else `background`). Defaults to `orchestrate.launcher` (`background`).
 - **`[-O|--only <range>]`** (optional): The milestones of an epic this run takes, as IDs and ranges in checklist order, comma-separated (`03-05`, `M2-M4,M7`). The others never start, and the run ends when these are done. It applies to an epic: given with a request that is not one yet, it is kept for the epic the request leads to, and dropped with a warning when the request ends as one pull request.
 - **`[request]`** (required unless resuming or checking): What to take to merged code: the path of an epic index, a document or task list, a prompt, a GitHub issue or pull request URL.
 
@@ -78,17 +78,17 @@ Children and workers:
 
 - `child workers [--count <n>] [--orchestrator-model <model>]`: the pool, and the `calls` that open the missing workers
 - `child started <W<n>> --session-id <id> --worktree <path> --model <model>`: record an opened worker, with the model of its call
-- `child start <unit> --permission-mode <mode> [--session-tools] [--orchestrator-model <model>] [--model <model>] [--effort <effort>] [--launcher <launcher>]`: give the unit to a free worker (`calls`: set its model when it runs another one, then send the brief) or start a background child; `fallback` says why a unit got a background child
-- `child refused <unit> --call model|message|clear --reason <text> [--permission-mode <mode>]`: a session tool refused a call
+- `child start <unit> --permission-mode <mode> [--session-tools] [--orchestrator-model <model>] [--model <model>] [--effort <effort>] [--launcher <launcher>]`: start a background child, or give the unit to a free worker on its model (`calls`: send the brief). `open` gives the commands that show the child; `fallback` says why a unit got a background child
+- `child refused <unit> --call message|clear --reason <text> [--permission-mode <mode>]`: a session tool refused a call
 - `child release <unit>`, then `child cleared <unit>`: clear the worker of a unit recorded as finished, then record the clear
-- `child state <unit>`, `child stop <unit>`, `child open <unit>`: `working`, `needs-permission`, `idle` or `gone`; stop the child; the command that opens it in Desktop
+- `child state <unit>`, `child stop <unit>`, `child open <unit>`: `working`, `needs-permission`, `idle` or `gone`; stop the child; the commands that show it (`claude attach <id>`, `claude logs <id>`, and the one that opens it in Desktop)
 - `child archive`: the calls that archive the workers with nothing uncommitted, at the end of the run
 
 Events and recoveries:
 
 - `wait [--timeout-minutes <n>]`: sleep with no model until something happens, then print the events. Always in the background
 - `events list`, `events done <EV-n>...`: the events not handled yet; mark them handled
-- `record --unit <id> [--case <case>] [--until <time>]`: what the child of a unit came to: `{ case, status, response, recoveries, last_attempt, dependents }`, with `response.action` one of `none`, `resume`, `fix`, `investigate`, `decide`, `ask-owner`, `wait` or `critical-stop`. A unit that merged is housekept in the same call (its checkout fast-forwarded, its merged branch deleted, unless `--no-housekeeping`), and `housekeeping` gives the result
+- `record --unit <id> [--case <case>] [--until <time>]`: what the child of a unit came to: `{ case, status, response, recoveries, last_attempt, dependents }`, with `response.action` one of `none`, `resume`, `fix`, `investigate`, `decide`, `ask-owner`, `wait` or `critical-stop`. A unit that merged is housekept in the same call (its checkout fast-forwarded, its merged branch deleted, unless `--no-housekeeping`), and `housekeeping` gives the result. It is `deferred` while the child still works in its worktree: a `report` event then asks for the same `record` again. A `notice` says that a newer plugin version is installed: pass it on to the owner in the message of this turn
 - `unit add <id> --kind fix|investigate --brief <text> [--title <text>] [--blocks <id>] [--files <path>] [--branch <name>] [--repo <owner/name>]`: a fix or an investigation the blocked units wait for
 - `unit retry <id> [--by owner]`: send a stopped unit again once its cause is gone
 - `wait start <id>`, `wait record <id> --result <json|file>`: the wait of a `check` or `release` unit, or of an `await-pr` unit until its pull request appears
@@ -102,7 +102,7 @@ Queue and decisions:
 - `decide --item <id> --importance <kind> [--default <letter>]`: `apply`, `ask-and-apply` or `ask-and-wait`, from the autonomy level of the run
 - `answer --item <id> [--option <letter>] [--answer <text>]`: record the owner's answer, and where it goes (`note`, `message` or `correction`)
 
-Run files: `runs.mjs create <slug> --title <text> --workflow esp-orchestrate --repo <owner/name> --project-dir <repo-root>` (or `--run-dir <path>` in place of the slug), `runs.mjs index --workflow esp-orchestrate --status running --limit 1`, `runs.mjs decision --run-dir <run-dir> --json <entry>`, `runs.mjs notes --append <text> --from operator --run-dir <run-dir>`, `runs.mjs update --status <status> --run-dir <run-dir>`, `runs.mjs check <run-dir>/summary.md`.
+Run files: `runs.mjs create <slug> --title <text> --workflow esp-orchestrate --repo <owner/name> --project-dir <repo-root>` (or `--run-dir <path>` in place of the slug), `runs.mjs index --workflow esp-orchestrate --status running --limit 1`, `runs.mjs decision --run-dir <run-dir> --json <entry>`, `runs.mjs notes --append <text> --from operator --run-dir <run-dir>` (every child reads it in its brief; add `--milestone <unit>` for one unit, whose notes are never cut, or `--milestone orchestrator` for a note only this session needs), `runs.mjs update --status <status> --run-dir <run-dir>`, `runs.mjs check <run-dir>/summary.md`.
 
 ### Preflight
 
@@ -145,12 +145,12 @@ A message from the owner is handled at step 2 of the turn it starts: an answer, 
 
 ### Workers
 
-With the `desktop` launcher, or `auto` with the Desktop session tools, the children run in a pool of Desktop workers that the owner sees under this session. Desktop opens a session only on a turn the owner typed, and refuses over Remote Control on any other turn; it accepts messages, model changes and clears on any turn:
+With the `desktop` launcher, or `auto` with the Desktop session tools, the children run in a pool of Desktop workers that the owner sees under this session. Desktop opens a session only on a turn the owner typed, and refuses over Remote Control on any other turn; it accepts messages and clears on any turn. The model of a worker never changes: the app can stop on a model change to ask the owner, which holds the whole run. So the pool opens at least 2 Opus workers and 1 Sonnet worker, and a unit takes a free one on its model:
 
-- **Opening**: `child workers --orchestrator-model <model>` lists the `calls` that open the missing workers. Make each call (in Claude Code, `mcp__ccd_session__start_session` with its `input`), then the `child started` command of its `then`, with the session ID and the worktree the app made. Do it on the launch turn, and again on each later turn the owner types, so lost workers come back. A call with a `cwd` opens a worker in the checkout of another repository. When the app answers that the repository must be trusted first, it shows one request at a time: tell the owner, and make that call again once they accepted it
-- **Assigning**: `child start` picks a free worker and returns its `calls`: set the model (in Claude Code, `mcp__ccd_session_mgmt__set_session_model`), only when the worker runs another one, then send the brief (`SendMessage`). Make them in that order, and never add a model change it did not return: the app can stop on it to ask the owner, which holds the whole run. The last attempt of a unit whose worker still holds it gets a clear call first: when it is refused, record it with `child refused <unit> --call clear`, and make the others. A refused model or message: `child refused <unit> --call model|message --reason '<error>' --permission-mode <mode>`, which starts a background child for the unit
+- **Opening**: `child workers --orchestrator-model <model>` lists the `calls` that open the missing workers, each with its model. Make each call (in Claude Code, `mcp__ccd_session__start_session` with its `input`), then the `child started` command of its `then`, with the session ID and the worktree the app made. Do it on the launch turn, and again on each later turn the owner types, so lost workers come back. A call with a `cwd` opens a worker in the checkout of another repository. When the app answers that the repository must be trusted first, it shows one request at a time: tell the owner, and make that call again once they accepted it
+- **Assigning**: `child start` picks a free worker on the model of the unit and returns its `calls`: send the brief (`SendMessage`). Never add a model change. The last attempt of a unit whose worker still holds it gets a clear call first: when it is refused, record it with `child refused <unit> --call clear`, and make the others. A refused message: `child refused <unit> --call message --reason '<error>' --permission-mode <mode>`, which starts a background child for the unit
 - **Releasing**: once a unit is recorded as finished, `child release <unit>` returns the clear call (in Claude Code, `mcp__ccd_session_mgmt__clear_session`). Then `child cleared <unit>`, or `child refused <unit> --call clear --reason '<error>'`: a worker open on screen, pinned, busy or serving Remote Control cannot be cleared, and stays out of the pool until the next try. A paused unit keeps its worker
-- **No free worker**: `child start` gives the unit a background child and logs why. Ask the owner for a message when the pool should grow: their typed turn opens the missing workers
+- **No free worker on the model**: `child start` gives the unit a background child and logs why. Ask the owner for a message when the pool should grow: their typed turn opens the missing workers
 - **End of the run**: `child archive` returns the archive calls (in Claude Code, `mcp__ccd_session_mgmt__archive_session`) of the workers with nothing uncommitted
 
 With the `background` launcher, or `auto` without the session tools, `child start` starts each child itself, and there are no workers to open, release or archive.
@@ -159,10 +159,10 @@ With the `background` launcher, or `auto` without the session tools, `child star
 
 With `--check`, run `orchestrate.mjs health` and nothing else of this skill: no preflight, no lock, no resume.
 
-- For each run with `status: stalled` and `new: true`, send one push: what stalled, why (`reason`), and to resume it from the PC (`Orchestrator stopped: bakery-storefront, its session is gone. Resume it on the PC`). A stall already reported is not pushed again
-- Reply with one line per stalled or unknown run, with its `resume` command, or `Every orchestrator works`. A run `abandoned` for over a week is only listed
+- For each run with `status: stalled` and `new: true`, send one push: what stalled, why (`reason`), and to resume it from the PC (`Orchestrator stopped: bakery-storefront, its session is gone. Resume it on the PC`). A stall with an `open` command waits on a prompt in the app: the push says to answer it there (`Orchestrator held: bakery-storefront, a call waits for your answer since 02:10. Open it on the PC`) A stall already reported is not pushed again
+- Reply with one line per stalled or unknown run, with its `open` command when it has one, else its `resume` command, or `Every orchestrator works`. A run `abandoned` for over a week is only listed
 
-The owner decides whether to resume: never start the resume command.
+The owner decides whether to resume: never start the command.
 
 ### Starting a Unit
 
@@ -179,7 +179,7 @@ A `start` action marked `(wait start)` is a `check` unit, a `release` unit, or a
 1. **Parse arguments**: read each option by its short or long name (`-a full-auto` or `--autonomy full-auto`, `--only=03-05` too), and the trailing `[request]`. An unknown `--autonomy` or `--launcher` value, a `--max-parallel` outside `1` to `4`, or no `[request]` on a new run is a usage error: report it and stop. With `--check`, do the Stall Check, then stop: the other steps do not apply. Done when every argument is read.
 2. **Resume** (with `--resume` only): the run is `--run-dir`, else the `path` of `runs.mjs index --workflow esp-orchestrate --status running --limit 1`; none is a usage error. Run `orchestrate.mjs resume --session-id <id>` (in Claude Code, the session ID is `${CLAUDE_SESSION_ID}`). It takes the locks, keeps the children still alive and sends the others again. Tell the owner what it kept, restarted and lost in a few lines, then go to step 7: this turn is typed, so the lost workers are opened again. Each of its `restarted_waits` comes back as a `(wait start)` action of the brief: start it again as Starting a Unit says, with the same state file, so it keeps its deadline. Done when `resume` exits 0.
 3. **Preflight** (see Preflight): `<repo-root>` is the git root of the current directory (`git rev-parse --show-toplevel`). Done when the first three checks pass and the warnings are noted for the start message.
-4. **Run and intake**: create the run with `runs.mjs create`, write the request as given to `<run-dir>/request.md`, then `orchestrate.mjs init` with the long form of each option given (`--max-parallel`, `--autonomy`, `--launcher`, and `--only` only when the request is an epic index). For any other request, record the range for the follow-on run with `runs.mjs notes --append "--only <range> for the epic" --from operator --run-dir <run-dir>`. Then the graph:
+4. **Run and intake**: create the run with `runs.mjs create`, write the request as given to `<run-dir>/request.md`, then `orchestrate.mjs init` with the long form of each option given (`--max-parallel`, `--autonomy`, `--launcher`, and `--only` only when the request is an epic index). For any other request, record the range for the follow-on run with `runs.mjs notes --append "--only <range> for the epic" --from operator --milestone orchestrator --run-dir <run-dir>`. Then the graph:
    - **An epic index**: `intake --epic <index> --record`. Its `warnings` go into the start message
    - **Anything else**: write the graph as intake.md says (one `ship` unit for a request that fits one pull request, one `plan` unit for a larger one, `adopt`, `check` and `await-pr` units for open pull requests and other repositories), then `intake --graph <run-dir>/graph.draft.json`, fix every error it lists, and run it again with `--record`
 
@@ -189,10 +189,10 @@ A `start` action marked `(wait start)` is a `check` unit, a `release` unit, or a
 6. **Start message**: tell the owner, in a few short lines (see Templates):
    - What will run: the epic or request, its units (or their count), the `--only` range, and what already landed
    - The autonomy level, and what it sends to the owner
-   - The launcher, how many workers and why (the pool `reason`)
-   - That workers are cleared and reused from unit to unit, so a worker's history is short
-   - How to steer: write to this session (an answer, a correction, pause, stop, a new task), and open a worker on the PC for details. Pushes come only for the kinds in `orchestrate.notify`
-   - To leave no finished worker open on screen: an open worker cannot be cleared and reused
+   - The launcher, and how many units can run together and why (the pool `reason`)
+   - How to look at a child: for each unit that runs, the `open` commands of `child start` or of the brief (`claude attach <id>`, `claude logs <id>`, the Desktop command). A first unit starts after this message, so its commands come with the line that says it started
+   - With Desktop workers: they are cleared and reused from unit to unit, so a worker's history is short, and a finished worker left open on screen cannot be cleared and reused
+   - How to steer: write to this session (an answer, a correction, pause, stop, a new task), and open a child on the PC for details. Pushes come only for the kinds in `orchestrate.notify`
    - The preflight warnings. A missing merge rule comes with the setting to paste, in a code block, and what happens without it: each pull request waits for the owner
 
    Done when the message is sent.
@@ -204,19 +204,19 @@ A `start` action marked `(wait start)` is a `check` unit, a `release` unit, or a
 
 ## Output Guidance
 
-Each turn of the loop ends with one or two lines: what changed, what runs, what waits for the owner. The final report has one line per unit, then the reply of decision-policy.md (Replies), built from the outcome:
+Each turn of the loop ends with one or two lines: what changed, what runs, what waits for the owner. A child that just started comes with its `open` commands, in a code block. The final report has one line per unit, then the reply of decision-policy.md (Replies), built from the outcome:
 
 ```markdown
 ### Orchestrate: Bakery storefront (partial)
 
-- **Run**: 6 milestones, ask-important, 4 Desktop workers; 5 landed, 1 waits for the owner
+- **Run**: 6 milestones, ask-important, background sessions; 5 landed, 1 waits for the owner
 - **01** Menu data: merged https://github.com/acme/bakery/pull/21
 - **02** Order form: merged https://github.com/acme/bakery/pull/23, after a conflict fix
 - **04** Payments: awaiting the owner, Q2 (keep the sandbox keys or switch to live), default a applied
 - **Decisions on a default**: Q1 kept the old receipt layout (irreversible, high risk)
 - **Deferred**: AO-4 slow image resize (not blocking), AO-6 flaky date test
-- **Summary**: ~/.esp-skills/runs/2026-12-21-bakery-storefront/summary.md
-- **Next**: answer Q2, or run the esp-orchestrate skill with `--resume --run-dir ~/.esp-skills/runs/2026-12-21-bakery-storefront`
+- **Summary**: ~/.esp-skills/bakery/runs/2026-12-21-bakery-storefront/summary.md
+- **Next**: answer Q2, or run the esp-orchestrate skill with `--resume --run-dir ~/.esp-skills/bakery/runs/2026-12-21-bakery-storefront`
 ```
 
 ```markdown
@@ -233,7 +233,7 @@ The start message, short enough for a phone screen:
 
 ```markdown
 Orchestrating **Bakery storefront**: 6 milestones (01 already merged), at **ask-important**: scope, product, irreversible and repeated-failure decisions come to you, with a default applied meanwhile.
-**4 Desktop workers**: at most 2 milestones can run together (02 and 03 share src/cart.js), plus 2 spare for fixes and investigations. Each worker is cleared and reused from unit to unit.
-**Steer** by writing here: an answer (`Q1 b`), a correction, `pause`, `stop`, or a new task. Open a worker on the PC for details, and close it again: a worker left open on screen cannot be reused.
+**Background sessions**: at most 2 milestones can run together (02 and 03 share src/cart.js).
+**Steer** by writing here: an answer (`Q1 b`), a correction, `pause`, `stop`, or a new task. To look at a child on the PC, use the commands that come when it starts (`claude attach a1b2c3d4`).
 Warning: Remote Control is off, so no push reaches the phone.
 ```

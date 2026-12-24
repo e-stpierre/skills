@@ -4,7 +4,7 @@
 
 ## Source
 
-`/home/dev/.esp-skills/runs/2026-11-16-csv-export/plan.md`: the esp-plan plan of the feature (format 1, four milestones).
+`/home/dev/.esp-skills/reports-app/runs/2026-11-16-csv-export/plan.md`: the esp-plan plan of the feature (format 1, four milestones).
 
 ## Tracker
 

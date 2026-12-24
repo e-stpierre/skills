@@ -14,6 +14,8 @@ import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { expandHome } from "../../config.mjs";
 import { withLock } from "../lock.mjs";
+import { readOpenFailures, syncOpenFailures } from "../open-failures.mjs";
+import { worktreesRootOf } from "../roots.mjs";
 import { filesOverlap, planBatches, readPlan, wholeRepo } from "../../plan.mjs";
 import { appendDecision, latestPlan, now } from "../../runs.mjs";
 import { gatesForOptions } from "./gates.mjs";
@@ -22,7 +24,6 @@ import {
   builderRunUsage,
   cleanProbes,
   learnedCost,
-  recordSessionUsage,
   runBudgets,
   setAgentUsage,
   writeRunBudgets
@@ -161,7 +162,12 @@ export function cmdMilestoneInit(options, env = process.env) {
   });
   const config = configOf(snapshot);
   const settings = shipSettings(config);
-  const root = worktreeRoot(config);
+  const root = worktreesRootOf(
+    config,
+    shipJson(dir)?.repo_dir ??
+      stringOption(options["project-dir"]) ??
+      process.cwd()
+  );
 
   return withLock(path, () => {
     const at = now(env).toISOString();
@@ -202,6 +208,21 @@ export function cmdMilestoneInit(options, env = process.env) {
         changes.kept.push(m.id);
       }
     }
+    // What earlier runs of the repository left failing.
+    const repoDir = failuresDirOf(dir, options);
+    const imported = readOpenFailures(repoDir, env)
+      .filter(
+        (f) =>
+          !(state.carried_failures ?? []).some((c) => c.command === f.command)
+      )
+      .map((f) =>
+        addCarried(state, {
+          command: f.command,
+          reason: f.reason ?? "failing check",
+          from: `run ${f.run}`,
+          at
+        })
+      );
     const batches = planBatches(plan, {
       maxParallel: settings.max_parallel,
       done: Object.keys(state.milestones).filter(
@@ -239,6 +260,7 @@ export function cmdMilestoneInit(options, env = process.env) {
       created: !current,
       plan_version: plan.version,
       ...changes,
+      ...(imported.length > 0 ? { imported_failures: imported } : {}),
       config_snapshot: snapshot,
       parallel: {
         mode: settings.parallel,
@@ -257,11 +279,6 @@ export function cmdMilestoneInit(options, env = process.env) {
 // ---------------------------------------------------------------------------
 
 export const PARALLEL_MODES = ["auto", "on", "off"];
-
-export const worktreeRoot = (config) =>
-  resolve(
-    expandHome(String(config.worktrees?.root ?? "~/.esp-skills/worktrees"))
-  );
 
 /**
  * True when `root` is a writable directory, or can be created under its
@@ -439,28 +456,6 @@ export function cmdMilestoneNext(options, env = process.env) {
   // One that landed through a conflict is more than one commit.
   const expected = state.milestones[step.milestone]?.expected_commits;
   if (step.action === "retry" && expected) step.expected_commits = expected;
-  // The main session pauses before it starts another milestone when its own
-  // context would pass ship.session.limit_tokens (see budget.mjs).
-  const sessionId = stringOption(options["session-id"]);
-  if (sessionId && ["run", "retry"].includes(step.action)) {
-    const ship = shipJson(dir);
-    const session = recordSessionUsage(dir, {
-      config: configOf(state.config_snapshot),
-      sessionId,
-      projectDir: stringOption(options["project-dir"]) ?? ship?.project_dir,
-      milestones: state,
-      env
-    });
-    if (session.action === "pause")
-      return {
-        ...step,
-        action: "pause",
-        paused_before: step.milestone,
-        reason: session.reason,
-        session
-      };
-    step.session = session;
-  }
   return step;
 }
 
@@ -469,6 +464,13 @@ const taskWorktreeOf = (state, id) =>
   (state.task_worktrees ?? []).find(
     (e) => e.milestone === id && e.stage !== "landed"
   ) ?? null;
+
+/** The checkout whose repository keeps the open failures of a run. */
+const failuresDirOf = (dir, options) =>
+  shipJson(dir)?.repo_dir ??
+  shipJson(dir)?.project_dir ??
+  stringOption(options["project-dir"]) ??
+  process.cwd();
 
 const openCarried = (state) =>
   (state.carried_failures ?? []).filter((c) => c.status === "open");
@@ -749,8 +751,7 @@ export function cmdFinish(id, options, env = process.env) {
     },
     env
   );
-  if (verifier)
-    writeRunBudgets(dir, runBudgets(readMilestoneState(dir), ship), env);
+  if (verifier) writeRunBudgets(dir, runBudgets(readMilestoneState(dir)), env);
   return entry;
 }
 
@@ -796,7 +797,7 @@ export function cmdCarry(options, env = process.env) {
       )
     };
   }
-  return updateMilestones(
+  const out = updateMilestones(
     dir,
     (state) => {
       const at = now(env).toISOString();
@@ -819,6 +820,13 @@ export function cmdCarry(options, env = process.env) {
     },
     env
   );
+  if (clear)
+    syncOpenFailures(
+      failuresDirOf(dir, options),
+      { resolved: [out.entry.command], at: now(env).toISOString() },
+      env
+    );
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -1221,13 +1229,20 @@ export function cmdAgent(id, options, env = process.env) {
       const run = builderRunUsage(usage, {
         continued,
         previousEnd: builder.runs.at(-1)?.end_context,
+        previousTotals: builder.runs.at(-1)?.totals,
         complexity: m.complexity ?? "medium"
       });
       builder.runs.push({
         milestone: id,
         attempt: m.attempts,
         complexity: m.complexity,
-        ...(run ? { end_context: run.end_context, growth: run.growth } : {})
+        ...(run
+          ? {
+              end_context: run.end_context,
+              growth: run.growth,
+              totals: run.totals
+            }
+          : {})
       });
       if (run) setAgentUsage(m, "builder", run);
       if (tokens !== null) {
@@ -1257,8 +1272,7 @@ export function cmdAgent(id, options, env = process.env) {
     },
     env
   );
-  if (usage)
-    writeRunBudgets(dir, runBudgets(readMilestoneState(dir), ship), env);
+  if (usage) writeRunBudgets(dir, runBudgets(readMilestoneState(dir)), env);
   return result;
 }
 

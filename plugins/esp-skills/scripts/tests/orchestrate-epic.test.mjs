@@ -672,6 +672,21 @@ describe("several repositories", () => {
     assert.equal(graph.epic.repo, "o/shop");
   });
 
+  test("with a {repo} root, every milestone run is under the repository of the index", () => {
+    checkout("kitchen-lib", "acme/kitchen-lib");
+    writeFileSync(
+      join(home, "config.json"),
+      JSON.stringify({ runs: { root: join(tmp, "all", "{repo}", "runs") } })
+    );
+    const out = intake(four());
+    assert.deepEqual(
+      out.units.map((u) => u.run_dir),
+      ["01", "02", "03", "04"].map((id) =>
+        join(tmp, "all", "shop", "runs", `tea-room-${id}`)
+      )
+    );
+  });
+
   test("a repository that declares no release gets no release unit", () => {
     checkout("kitchen-lib", "acme/kitchen-lib");
     const out = intake(four());

@@ -13,7 +13,6 @@ import {
   linkParent,
   now
 } from "../../runs.mjs";
-import { recordSessionUsage } from "./budget.mjs";
 import { finalGatesAutofix, finalGatesState, gatesFor } from "./gates.mjs";
 import { grantRetry, readMilestoneState } from "./milestones.mjs";
 import {
@@ -821,7 +820,8 @@ export function dispatch(dir, state, at, config) {
     base.plan_source = state.plan_source ?? (latest ? "reuse" : "generate");
     base.latest_plan = latest;
     base.plan_mode = state.plan_mode ?? "auto";
-    // reuse and synthesize need no model; import converts on sonnet.
+    // reuse and synthesize need no model; import runs as a script, with a
+    // sonnet planner only for what the script could not convert.
     if (["reuse", "synthesize"].includes(base.plan_source))
       Object.assign(base, { role: null, model: null, skill: null });
     else if (base.plan_source === "import") {
@@ -836,15 +836,18 @@ export function dispatch(dir, state, at, config) {
   }
   if (phase === "final-gates") {
     const fg = finalGatesState(state);
-    const { gates, sources, commands, fix } = gatesFor({
-      projectDir: cwd,
-      snapshot: state.config_snapshot,
-      scope: "full"
-    });
+    const { gates, sources, commands, fix, scope, candidates, select, reason } =
+      gatesFor({
+        projectDir: cwd,
+        snapshot: state.config_snapshot,
+        noChecks: state.checks === "none-expected"
+      });
     Object.assign(base, {
       gates,
       sources,
       commands,
+      scope,
+      ...(select ? { candidates, select, scope_reason: reason } : {}),
       autofix: finalGatesAutofix(fg, fix, config),
       runs: fg.runs,
       fix_rounds: fg.fix_rounds,
@@ -872,29 +875,7 @@ export function dispatch(dir, state, at, config) {
 export function cmdNext(options, env = process.env) {
   const dir = runDirOf(options);
   const state = readState(dir);
-  const out = dispatch(dir, state, now(env), configOf(state.config_snapshot));
-  // The main session pauses at a phase boundary when its own context would
-  // pass ship.session.limit_tokens: a fresh session resumes the run.
-  const sessionId = stringOption(options["session-id"]);
-  if (!sessionId || out.action !== "run") return out;
-  const session = recordSessionUsage(dir, {
-    config: configOf(state.config_snapshot),
-    sessionId,
-    projectDir: stringOption(options["project-dir"]) ?? state.project_dir,
-    milestones: existsSync(join(dir, "state.json"))
-      ? readMilestoneState(dir)
-      : null,
-    env
-  });
-  if (session.action === "pause")
-    return {
-      ...out,
-      action: "pause",
-      paused_before: out.phase,
-      reason: session.reason,
-      session
-    };
-  return { ...out, session };
+  return dispatch(dir, state, now(env), configOf(state.config_snapshot));
 }
 
 // ---------------------------------------------------------------------------

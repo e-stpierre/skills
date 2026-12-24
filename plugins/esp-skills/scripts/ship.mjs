@@ -51,7 +51,12 @@ import { cmdCleanup } from "./lib/ship/cleanup.mjs";
 import { reviewLoop } from "./lib/ship/review-loop.mjs";
 import { readState, runDirOf, ShipError } from "./lib/ship/state.mjs";
 import { cmdRecord } from "./lib/ship/steps.mjs";
-import { cmdHalt, cmdOutcome, cmdPrLoop } from "./lib/ship/tail.mjs";
+import {
+  cmdHalt,
+  cmdOpenFailures,
+  cmdOutcome,
+  cmdPrLoop
+} from "./lib/ship/tail.mjs";
 import { cmdFinalGates } from "./lib/ship/gates.mjs";
 import { cmdReviewGate } from "./lib/ship/review-gate.mjs";
 import { cmdTriage } from "./lib/ship/triage.mjs";
@@ -81,9 +86,7 @@ Commands:
                        lost without a stop (interrupted), and takes --model, --parallel, --reviewers
   show                 Print ship.json
   next                 What to run now: { action, track, phase, sub, skill, role, model, effort, cwd, ... };
-                       action finish means every phase ended: go to the outcome. --session-id <id>
-                       measures the main session's context (its Claude Code transcript) and returns
-                       action pause when it would pass ship.session.limit_tokens
+                       action finish means every phase ended: go to the outcome
   phase <name>         Record a phase: --status started|done|skipped|failed, and its facts
                        (--plan <file>, --branch, --base, --base-sha, --commit, --pr, --summary,
                        --gates <json>, --reason)
@@ -91,8 +94,8 @@ Commands:
                        fix-review, merge, ...) in ship.json, from --json <object> or stdin: the JSON
                        a script printed ({ status, summary, commit, blockers, discovered_items,
                        outputs }; an outcome key is unwrapped). Recording a step again replaces it
-  final-gates          Record one run of the full gates in the main tree (--result pass|fail
-                       [--gates <json>] [--reason <text>]): continue, fix (one fixer round),
+  final-gates          Record one run of the full gates in the main tree (--result
+                       pass|fail|skipped [--gates <json>] [--reason <text>]): continue, fix (one fixer round),
                        halt (gates-exhausted) or continue-failing. --fixed [--commit <sha>]:
                        record that the automatic fix (ship.gates.fix) ran before the gates
   review-gate          After the build, review_mode auto: decide the internal review from the
@@ -102,6 +105,8 @@ Commands:
   review-loop          Internal review loop state: review, fix, done, stop or halt
   pr-loop              Pull request rounds after a step (--after wait|fix|merge): wait, fix, merge,
                        repair (a blocked merge: the fix rounds are open again), done or stop
+  open-failures        The checks earlier runs of the repository left failing; --clear <command>
+                       removes one that passes. milestone init imports them, outcome adds to them
   workspace            Branch phase: pick the workspace (checkout, existing-branch, worktree) from
                        --branch <name>, the current branch, the dirty files and ship.dirty_tree,
                        and apply it; without a branch name it may return action name-branch.
@@ -114,7 +119,7 @@ Commands:
                        the pull request lands by rebase; fix, gates or push: a resume after an
                        unfinished sync, push with force: true after a rebase)
                        (an adopted pull request returns none with a reason). --record --result
-                       merged|rebased|conflict|pass|fail [--reason <text>] records the outcome in
+                       merged|rebased|conflict|pass|fail|skipped [--reason <text>] records the outcome in
                        base_sync: merged and rebased update base_sha, the first conflict returns
                        fix (one builder merges the base) and the next stops awaiting-human, fail
                        halts gates-exhausted (a failed stop when the key is not in halt_on)
@@ -137,11 +142,9 @@ Commands:
   milestone <cmd>      Milestone state (state.json) of the orchestrated track:
     init               Create state.json from the latest plan (or --plan), or sync it with an
                        amended plan; uses the run's frozen config
-    next               What to run now: { action: run|retry|halt|done|blocked|pause, milestone, batch,
+    next               What to run now: { action: run|retry|halt|done|blocked, milestone, batch,
                        carried_failures } (--parallel for a batch; defaults to the one recorded
-                       by init); a retry returns the progress lines of earlier attempts;
-                       --session-id <id> returns pause before a milestone when the main session's
-                       context would pass ship.session.limit_tokens
+                       by init); a retry returns the progress lines of earlier attempts
     start <id>         Begin an attempt of a milestone (a killed one starts again without using an
                        attempt, at most 3 times: interrupted); removes untracked zz-* probe files from the
                        workspace first ({ removed_probes, untracked })
@@ -274,7 +277,6 @@ const KNOWN_OPTIONS = new Set([
   "reviewers",
   "run-dir",
   "scope",
-  "session-id",
   "status",
   "summary",
   "text",
@@ -392,7 +394,9 @@ export function run(argv, env = process.env) {
     case "halt":
       return { output: cmdHalt(options, env) };
     case "outcome":
-      return { output: cmdOutcome(options) };
+      return { output: cmdOutcome(options, env) };
+    case "open-failures":
+      return { output: cmdOpenFailures(options, env) };
     case "milestone":
       return runMilestone(args[0], args.slice(1), options, env);
     default:

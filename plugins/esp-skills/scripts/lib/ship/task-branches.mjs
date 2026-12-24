@@ -15,13 +15,13 @@ import { basename, dirname, join, resolve } from "node:path";
 import { canonical, parseWorktrees } from "../../housekeep.mjs";
 import { appendDecision } from "../../runs.mjs";
 import { removeWorktree } from "../../worktree-setup.mjs";
+import { worktreesRootOf } from "../roots.mjs";
 import { fixerModel } from "./gates.mjs";
 import { integrationMethod } from "./integration.mjs";
 import {
   cmdFinish,
   readMilestoneState,
-  updateMilestones,
-  worktreeRoot
+  updateMilestones
 } from "./milestones.mjs";
 import {
   configOf,
@@ -182,7 +182,11 @@ export function cmdTaskWorktree(id, options, env = process.env) {
   const branch = recorded?.branch ?? `${ship.branch}-${id}`;
   const path =
     recorded?.path ??
-    taskWorktreePath(worktreeRoot(configOf(ship.config_snapshot)), dir, id);
+    taskWorktreePath(
+      worktreesRootOf(configOf(ship.config_snapshot), repoOf(ship)),
+      dir,
+      id
+    );
   if (!recorded) {
     if (branchExists(cwd, branch))
       throw new ShipError(

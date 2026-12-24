@@ -6,7 +6,7 @@ How a session writes the pull request description of a run (`pr.body_from_run`).
 
 ## Writing Steps
 
-1. **Read the material**: `node "../scripts/runs.mjs" pr-material --run-dir <run-dir>` prints the plan path, the milestones, the medium and high risk decisions with their `rationale` and `alternatives`, and the follow-ups, each with a `key`. Read the plan (its overview, the milestone goals, `## Out of Scope`), and the commit messages with `git log origin/<base>..HEAD`.
+1. **Read the material**: `node "../scripts/runs.mjs" pr-material --run-dir <run-dir>` prints the plan path, the milestones, the medium and high risk decisions with their `rationale` and `alternatives`, the follow-ups, each with a `key`, and `skipped_checks`, the gates that did not run locally. Read the plan (its overview, the milestone goals, `## Out of Scope`), and the commit messages with `git log origin/<base>..HEAD`.
 2. **Reconcile it with the branch**: every entry was logged by one step, before the later commits. For each decision and follow-up you would list, check the later commits, and the code when they leave a doubt. Drop a follow-up the branch has since fixed and a decision it has since reversed. Merge entries about the same subject into one.
 3. **Write `<run-dir>/pr-body.md`** per Format, in `defaults.language`.
 4. **Write `<run-dir>/pr-coverage.json`**: which keys the description covers, and why the others are left out. A merged entry lists every key it covers. Every high-risk decision and every follow-up needs one of the two; a medium decision may be left out of the file.
@@ -97,6 +97,10 @@ Group the open items under sub-headers, in this order, with no type prefix on th
 | `other`         | `### Other`          |
 
 Deferred scope a reader would expect to find in this pull request goes under `### Follow-ups` too.
+
+### Checks
+
+When a check was skipped locally (`skipped_checks` of the material, or a heavy test of the plan that nobody ran), add one line at the end of the Summary that names what did not run and who runs it, for example `Not run locally: the build and the end-to-end tests. CI runs them.` For a heavy test that CI skips too, say that nothing ran it. Never describe a skipped check as passed.
 
 ### Style
 

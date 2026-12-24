@@ -73,10 +73,10 @@ graph TD
 
 Option 3. A child is either a Desktop worker or a background session, chosen by `--launcher`:
 
-- **Desktop workers** (`desktop`, or `auto` when the session has the Desktop session tools): a pool of sessions the owner sees under the orchestrator. Desktop opens a session only on a turn the owner typed, so the pool is opened on the launch turn and on each later typed turn. A worker gets a unit by a model change and a message; once its unit is recorded, it is cleared and reused. A worker open on screen cannot be cleared, and stays out of the pool until the next try
-- **Background sessions** (`background`, or `auto` without the session tools): `claude --bg` in a worktree of the unit's repository, started by the script itself on any turn. A unit gets a background child when no worker is free, logged as a decision
+- **Desktop workers** (`desktop`, or `auto` when the session has the Desktop session tools): a pool of sessions the owner sees under the orchestrator. Desktop opens a session only on a turn the owner typed, so the pool is opened on the launch turn and on each later typed turn. A worker gets a unit by a message. Its model never changes, since the app can hold the whole run on a question about it: the pool opens at least 2 Opus workers and 1 Sonnet worker, and a unit takes a free one on its model; once its unit is recorded, it is cleared and reused. A worker open on screen cannot be cleared, and stays out of the pool until the next try
+- **Background sessions** (`background`, the default, or `auto` without the session tools): `claude --bg` in a worktree of the unit's repository, started by the script itself on any turn. A unit gets a background child when no worker on its model is free, logged as a decision
 
-The pool size is `min(max_parallel, peak) + pool_spare`: the peak is the most units that can run together, given their dependencies, their files and their resources.
+The pool size is `min(max_parallel, peak) + pool_spare`, and at least 3: the peak is the most units that can run together, given their dependencies, their files and their resources.
 
 ### The Child Contract
 
@@ -178,7 +178,7 @@ The `orchestrate` section:
 - `repos` (`{}`): `owner/name` -> local path
 - `max_parallel` (`3`), `pool_spare` (`2`)
 - `autonomy` (`ask-important`), `ask_on` (`scope`, `product`, `irreversible`, `repeated-failure`)
-- `launcher` (`auto`), `models` (the model per child kind), `quiet_minutes` (`45`), `max_recoveries` (`2`)
+- `launcher` (`background`), `models` (the model per child kind), `quiet_minutes` (`45`), `max_recoveries` (`2`)
 - `notify` (`question`, `critical`, `finished`)
 - `wait.timeout_minutes` (`60`), `wait.interval_seconds` (`30`)
 - `housekeeping` (`true`): the steps of Git Housekeeping

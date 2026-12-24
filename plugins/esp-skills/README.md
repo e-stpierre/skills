@@ -20,13 +20,13 @@ Arguments work like a standard CLI: discrete values are named options with a sho
 - `/esp-skills:esp-plan --type feature Add OAuth login` - Plan a feature as parseable milestones in a run directory
 - `/esp-skills:esp-ship Fix the off-by-one in the pager` - Ship a small prompt to a merged PR in one session (the inline track), moving to milestones when it is not small
 - `/esp-skills:esp-ship https://github.com/o/r/issues/31` - Ship an issue: triage picks the inline track or a generated plan from its size
-- `/esp-skills:esp-ship ~/.esp-skills/runs/2026-11-10-add-oauth-login/plan.md` - Ship a plan: one verified commit per milestone, internal review, bot review and CI fixes, merge
+- `/esp-skills:esp-ship ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login/plan.md` - Ship a plan: one verified commit per milestone, internal review, bot review and CI fixes, merge
 - `/esp-skills:esp-ship docs/backlog.md` - Ship the unchecked packages of a task list (checkbox list plus one heading per package), imported as a plan and built in parallel batches where their files do not overlap
 - `/esp-skills:esp-orchestrate docs/epics/bakery/index.md` - Take an epic or a change that spans several PRs or repositories to merged code: one child session per unit, steered from Desktop or the phone, with local cleanup after each merge
 - `/esp-skills:esp-ralph docs/tasks/improvements.md` - Work through a task list (an improvement backlog, a findings document) as a ralph loop: one fresh agent and one task per iteration, run as a background workflow and steered by a message in the same session
 - `/esp-skills:esp-codex Explain why the export test is flaky` - Delegate a task to Codex in a read-only sandbox and report its answer; `--review` runs a Codex review instead
 - `/esp-skills:esp-recap --last 7d` - Recap the runs of the last week; `--risks` lists high-risk decisions and critical findings, and a question gets an answer with sources
-- `/esp-skills:esp-retro --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login` - Retro of a run: context of every session and subagent against a 300k/400k budget, tokens, durations, kills, errors and improvement tasks
+- `/esp-skills:esp-retro --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login` - Retro of a run: context of every session and subagent against a 300k/400k budget, tokens, durations, kills, errors and improvement tasks
 - `/esp-skills:esp-analyze --type security` - Analyze the codebase for security issues
 - `/esp-skills:esp-qna How does OAuth 2.0 work?` - Get a concise answer without code changes
 - `/esp-skills:esp-config set --key pr.draft true` - Change a configuration default
@@ -95,20 +95,28 @@ codex plugin marketplace add e-stpierre/skills --ref v0.12.5
 
 <!-- esp-install:end -->
 
+### Recommended Settings
+
+**Set `autoCompactWindow` to `400000`** in `~/.claude/settings.json` (Claude Code). It is highly recommended: the skills size a milestone for a builder of 250k to 300k tokens, set no limit on the main session, and leave a longer context to automatic compaction. A smaller window compacts ordinary milestones.
+
+```json
+{ "autoCompactWindow": 400000 }
+```
+
 ### Harness Support
 
 How each skill group runs in each harness: `Full`, `Degraded` (runs with a limit, named in parentheses) or `Unsupported`.
 
-| Skills                                                                | Claude Code | Codex                                  | Claude cloud               | claude.ai chat      |
-| --------------------------------------------------------------------- | ----------- | -------------------------------------- | -------------------------- | ------------------- |
-| esp-branch, esp-commit, esp-pr, esp-markdown, esp-qna, esp-rubberduck | Full        | Full                                   | Full                       | Degraded (no shell) |
-| esp-config, esp-analyze, esp-create-skill, esp-plan, esp-recap        | Full        | Full                                   | Full                       | Unsupported         |
-| esp-retro                                                             | Full        | Degraded (run directories only)        | Full                       | Unsupported         |
-| esp-review, esp-fix-review, esp-merge                                 | Full        | Full (inline review without subagents) | Degraded (GraphQL)         | Unsupported         |
-| esp-ship                                                              | Full        | Degraded (sequential)                  | Degraded (GraphQL, waits)  | Unsupported         |
-| esp-orchestrate                                                       | Full        | Unsupported (refused)                  | Unsupported (no children)  | Unsupported         |
-| esp-ralph                                                             | Full        | Unsupported (refused)                  | Full                       | Unsupported         |
-| esp-codex                                                             | Full        | Unsupported (refused inside Codex)     | Unsupported (no Codex CLI) | Unsupported         |
+| Skills                                                                      | Claude Code | Codex                                  | Claude cloud               | claude.ai chat      |
+| --------------------------------------------------------------------------- | ----------- | -------------------------------------- | -------------------------- | ------------------- |
+| esp-branch, esp-commit, esp-pr, esp-markdown, esp-qna, esp-rubberduck       | Full        | Full                                   | Full                       | Degraded (no shell) |
+| esp-config, esp-analyze, esp-create-skill, esp-plan, esp-recap, esp-cleanup | Full        | Full                                   | Full                       | Unsupported         |
+| esp-retro                                                                   | Full        | Degraded (run directories only)        | Full                       | Unsupported         |
+| esp-review, esp-fix-review, esp-merge                                       | Full        | Full (inline review without subagents) | Degraded (GraphQL)         | Unsupported         |
+| esp-ship                                                                    | Full        | Degraded (sequential)                  | Degraded (GraphQL, waits)  | Unsupported         |
+| esp-orchestrate                                                             | Full        | Unsupported (refused)                  | Unsupported (no children)  | Unsupported         |
+| esp-ralph                                                                   | Full        | Unsupported (refused)                  | Full                       | Unsupported         |
+| esp-codex                                                                   | Full        | Unsupported (refused inside Codex)     | Unsupported (no Codex CLI) | Unsupported         |
 
 Codex shipping stays `Degraded` until the pause-and-resume check of a later release. The Claude cloud cells come from research, not from a run: `gh` calls backed by GraphQL (PR threads, merge readiness) are expected to fail there.
 
@@ -170,6 +178,7 @@ Subagents spawned by the workflow skills. Each ends with a short markdown reply 
 | `/esp-skills:esp-ralph`       | **Beta** - Run a task list as a ralph loop workflow, one task per iteration               |
 | `/esp-skills:esp-recap`       | **Beta** - Recap runs, report their risks, or answer with sources                         |
 | `/esp-skills:esp-retro`       | **Beta** - Retro of runs and sessions: context budget, tokens, durations, errors          |
+| `/esp-skills:esp-cleanup`     | **Beta** - Delete the old files of finished runs, by hand or as a scheduled job           |
 | `/esp-skills:esp-analyze`     | **Beta** - Analyze codebase for bugs, debt, docs, security, or style                      |
 
 ### Runtime
@@ -253,7 +262,7 @@ Keys read by the current skills:
 | `plan.explore_agents`                        | `feature: 3, bug: 2, chore: 2`                             | `esp-plan`                                | Explore subagents per plan type                                                                                                                          |
 | `defaults.interactive`                       | `off`                                                      | `esp-plan`, `esp-review`, `esp-ship`      | When skills stop to ask (`off`, `plan`, `all`)                                                                                                           |
 | `defaults.models`                            | see `references/model-selection.md`                        | `esp-plan`, `esp-review`, `esp-ship`      | Model and effort per subagent role                                                                                                                       |
-| `worktrees.root`                             | `~/.esp-skills/worktrees`                                  | `esp-ship`                                | Where the worktrees of runs and of parallel milestones are created                                                                                       |
+| `worktrees.root`                             | `~/.esp-skills/{repo}/worktrees`                           | `esp-ship`                                | Where the worktrees of runs and of parallel milestones are created; `{repo}` is the repository name                                                      |
 | `worktrees.setup.link`                       | `[]`                                                       | `esp-ship`                                | Paths of the main checkout (git-ignored) linked into each new task worktree                                                                              |
 | `worktrees.setup.run`                        | `[]`                                                       | `esp-ship`                                | Shell commands run in order inside each new task worktree (an install)                                                                                   |
 | `worktrees.setup.timeout_minutes`            | `15`                                                       | `esp-ship`                                | Minutes allowed for the whole setup, all commands together                                                                                               |
@@ -306,12 +315,10 @@ Keys read by the current skills:
 | `ship.max_parallel`                          | `3`                                                        | `esp-ship`                                | Most milestones built at the same time                                                                                                                   |
 | `ship.commit_per_milestone`                  | `true`                                                     | `esp-ship`                                | `false` squashes milestone commits at the end                                                                                                            |
 | `ship.gates`                                 | all `null` (auto-detect), `always: []`                     | `esp-ship`, `esp-merge`, `esp-fix-review` | Gate commands: `test`, `lint`, `typecheck`, `build`; `always` runs in every scope; `fix` (e.g., `npm run lint -- --fix`) runs once before the full gates |
-| `ship.gates_scope`                           | `milestone`                                                | `esp-ship`                                | Builders and verifiers run the milestone's validation commands (`full`: all gates)                                                                       |
+| `ship.gates_scope`                           | `milestone`                                                | `esp-ship`                                | Local checks: the milestone's validation, `ci` (leave them to CI) or `full` (all gates)                                                                  |
 | `ship.builder.limit_tokens`                  | `null`                                                     | `esp-ship`                                | Optional context limit of a builder: past it, a fresh one continues the milestone (`null`: automatic compaction; Claude Code)                            |
 | `ship.reuse.limit_tokens`                    | `300000`                                                   | `esp-ship`                                | Context budget of a builder continued with the next milestone                                                                                            |
 | `ship.reuse.cost`                            | `trivial: 50000, low: 90000, medium: 170000, high: 250000` | `esp-ship`                                | Context a milestone adds to a builder, per complexity; raised to the run's measured median when higher                                                   |
-| `ship.session.limit_tokens`                  | `350000`                                                   | `esp-ship`                                | Main session context budget: past it, the run pauses and a fresh session resumes it (Claude Code)                                                        |
-| `ship.session.step_tokens`                   | `25000`                                                    | `esp-ship`                                | Context the main session adds per milestone or phase, kept free below the limit                                                                          |
 | `pr.body_from_run`                           | `true`                                                     | `esp-ship`, `esp-pr`                      | Write the PR body from the run, not the diff                                                                                                             |
 | `pr.body_sections`                           | `summary, changes, decisions, follow-ups`                  | `esp-ship`, `esp-pr`                      | Sections of that body, in order                                                                                                                          |
 | `ralph.max_iterations`                       | `25`                                                       | `esp-ralph`                               | Iterations of one loop launch when `--max-iterations` is not given                                                                                       |
@@ -326,7 +333,7 @@ Keys read by the current skills:
 | `orchestrate.max_parallel`                   | `3`                                                        | `esp-orchestrate`                         | `--max-parallel` default: children running at once (`1` to `4`)                                                                                          |
 | `orchestrate.autonomy`                       | `ask-important`                                            | `esp-orchestrate`                         | `--autonomy` default: `ask-all`, `ask-important` or `full-auto`                                                                                          |
 | `orchestrate.ask_on`                         | `scope, product, irreversible, repeated-failure`           | `esp-orchestrate`                         | Decision kinds that go to the owner at `ask-important`                                                                                                   |
-| `orchestrate.launcher`                       | `auto`                                                     | `esp-orchestrate`                         | `--launcher` default: `auto`, `desktop` (a pool of Desktop workers) or `background` (background sessions)                                                |
+| `orchestrate.launcher`                       | `background`                                               | `esp-orchestrate`                         | `--launcher` default: `background` (background sessions), `desktop` (a pool of Desktop workers) or `auto` (`desktop` with the session tools)             |
 | `orchestrate.pool_spare`                     | `2`                                                        | `esp-orchestrate`                         | Workers opened on top of those the plan needs, for fixes and investigations                                                                              |
 | `orchestrate.max_recoveries`                 | `2`                                                        | `esp-orchestrate`                         | Recoveries of one unit before its last attempt; the count restarts when the unit advances                                                                |
 | `orchestrate.models`                         | `{ ship: { model: opus } }`                                | `esp-orchestrate`                         | Model of the children per unit kind; a child never gets a model above the orchestrator's                                                                 |
@@ -336,16 +343,12 @@ Keys read by the current skills:
 | `orchestrate.wait.timeout_minutes`           | `60`                                                       | `esp-orchestrate`, `wait-for.mjs`         | Minutes before a `check` or `await-pr` wait hands the unit to a human                                                                                    |
 | `orchestrate.wait.interval_seconds`          | `30`                                                       | `esp-orchestrate`, `wait-for.mjs`         | Seconds between two polls of a wait                                                                                                                      |
 | `orchestrate.housekeeping`                   | `true`                                                     | `esp-orchestrate`                         | Tidy the local checkout after each merge                                                                                                                 |
-| `recap.roots`                                | `["~/.esp-skills/runs"]`                                   | `esp-recap`                               | Runs roots read by the recap, besides `runs.root` (add any other runs root)                                                                              |
+| `recap.roots`                                | `["~/.esp-skills/{repo}/runs"]`                            | `esp-recap`                               | Runs roots read by the recap, besides `runs.root` (add any other runs root); `{repo}` reads every repository                                             |
 | `recap.default_range_days`                   | `7`                                                        | `esp-recap`                               | Days covered when no date option is given                                                                                                                |
 | `recap.fan_out_threshold`                    | `5`                                                        | `esp-recap`                               | Above this many runs, digest them in parallel subagents                                                                                                  |
-| `runs.root`                                  | `~/.esp-skills/runs`                                       | `scripts/runs.mjs`                        | Where standalone run directories are created                                                                                                             |
-
-Reserved keys are accepted and validated, but belong to skills that are not shipped yet. Their defaults are in `references/config-defaults.json`:
-
-| Key                   | Planned use                |
-| --------------------- | -------------------------- |
-| `runs.retention_days` | Days to keep finished runs |
+| `runs.root`                                  | `~/.esp-skills/{repo}/runs`                                | `scripts/runs.mjs`                        | Where standalone run directories are created; `{repo}` is the repository name                                                                            |
+| `runs.heavy_retention_days`                  | `14`                                                       | `esp-cleanup`                             | Days after its end to keep the heavy files of a run (scratch, screenshots, logs, diffs); `0` keeps them. User config only                                |
+| `runs.retention_days`                        | `365`                                                      | `esp-cleanup`                             | Days after its end to keep a run directory, base files included; `0` keeps it. User config only                                                          |
 
 ## Architecture
 
@@ -366,12 +369,12 @@ The `esp-review` skill produces markdown and an outcome and performs no write-si
 `esp-plan` writes plans in plan format 1 (`references/plan-format.md`): frontmatter, fixed sections, and milestones with an ID, goal, complexity, dependencies, files, tasks, acceptance criteria and validation commands. Each milestone is one commit. `scripts/plan.mjs` parses a plan into JSON, lints it, and checks an amendment against the previous version:
 
 ```bash
-node scripts/plan.mjs parse ~/.esp-skills/runs/2026-11-10-add-oauth-login/plan.md
-node scripts/plan.mjs lint ~/.esp-skills/runs/2026-11-10-add-oauth-login/plan.md
-node scripts/plan.mjs lint ~/.esp-skills/runs/2026-11-10-add-oauth-login/plan.md --max-milestones 12
-node scripts/plan.mjs diff plan.md plan.v2.md --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
-node scripts/plan.mjs batches ~/.esp-skills/runs/2026-11-10-add-oauth-login/plan.md
-node scripts/plan.mjs import docs/backlog.md --run-dir ~/.esp-skills/runs/2026-11-10-backlog
+node scripts/plan.mjs parse ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login/plan.md
+node scripts/plan.mjs lint ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login/plan.md
+node scripts/plan.mjs lint ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login/plan.md --max-milestones 12
+node scripts/plan.mjs diff plan.md plan.v2.md --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login
+node scripts/plan.mjs batches ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login/plan.md
+node scripts/plan.mjs import docs/backlog.md --run-dir ~/.esp-skills/my-app/runs/2026-11-10-backlog
 ```
 
 - Plans live in the run directory, never in the repository, and are never edited once written
@@ -457,20 +460,21 @@ In this example, `.env` is copied into the worktree, `assets/` (a large folder o
 On the orchestrated track, the main session runs the plan milestone by milestone: an `esp-builder` subagent implements the milestone and commits, then an `esp-verifier` subagent re-runs the milestone's checks and the acceptance criteria. A failed verification retries the builder, which amends the milestone commit; exhausted retries halt the build. `ship.mjs milestone` keeps the loop state in `<run-dir>/state.json`:
 
 ```bash
-node scripts/ship.mjs milestone init --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
-node scripts/ship.mjs milestone next --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
-node scripts/ship.mjs milestone gates --milestone M2 --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
-node scripts/ship.mjs milestone reuse M3 --agent-id <id> --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
+node scripts/ship.mjs milestone init --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login
+node scripts/ship.mjs milestone next --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login
+node scripts/ship.mjs milestone gates --milestone M2 --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login
+node scripts/ship.mjs milestone reuse M3 --agent-id <id> --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login
 ```
 
 - **Parallel batches**: `plan.mjs batches` groups milestones whose dependencies are done and whose files do not overlap; with `ship.parallel: auto`, a batch of two or more is built at once (up to `ship.max_parallel`), each milestone on its own branch and worktree (`milestone worktree`). `milestone integrate` merges each one into the branch of the run as soon as it is verified, with no PR, and a conflict goes to one builder, then to a fresh verifier. An interrupted or failed one continues in its worktree
 - **Scoped gates**: builders and verifiers run the milestone's validation commands plus `ship.gates.always`; the full gates run once after the build, with one fixer round before the task halts
+- **Light local checks**: with `ship.gates_scope: ci`, CI is the full check. Builders and verifiers run no build or test, one selected check runs before the PR, a fix round runs only what failed, and a check that did not run is recorded as `skipped` and named in the PR. Heavy tests run only when the plan names them (`(heavy)`). A repository with no CI keeps the `milestone` scope
 - **Builder reuse**: a builder whose milestone the next one depends on, or shares files with, continues with it while the same model and effort apply and its context plus the milestone's cost stays within `ship.reuse.limit_tokens`. The context is measured from the builder's Claude Code transcript, and the cost is `ship.reuse.cost.<complexity>`, raised to the median growth the run measured. Verifiers are always fresh
 - **Builder context limit** (off by default): with `ship.builder.limit_tokens`, in Claude Code, a builder that finishes a task past the limit commits what passes and replies `partial`, and a fresh builder amends that commit and finishes the milestone, without using a retry. Without it, the automatic compaction handles a long context
-- **Session budget**: in Claude Code, the main session measures its own context before each phase and milestone; past `ship.session.limit_tokens` the run stops as `paused`, and `--resume` continues it in a fresh session
 - **Telemetry**: each builder's context growth and tokens, and each verifier's, go to `state.json` (`milestones.<id>.usage`), and their peaks and totals to `run.json` `budgets_used`, for esp-retro
 - **Interruptions**: builders record one progress line per task (`milestone progress`), which the builder of a retry reads; `milestone start` deletes untracked `zz-*` probe files an interrupted builder left
 - **Carried failures**: a check a builder sees failing outside its scope (`failing-check` discovered item, or `milestone carry`) is re-run after every later milestone until it passes
+- **Open failures**: a check still failing when a run ends goes to `~/.esp-skills/<repo>/open-failures.json`. The next run of the repository imports it, its builders fix one in the code they touch, and clearing it removes it (`ship.mjs open-failures` lists them)
 - **Run notes**: builders read `<run-dir>/notes.md` before they start and append short facts for later milestones (`runs.mjs notes`). A message you send while esp-ship runs is recorded there as an operator line (`runs.mjs notes --append <text> --from operator`), so the next builder applies it
 - An amended plan (`esp-plan --amend`) is picked up by `milestone init`, with done milestones kept
 
@@ -479,7 +483,7 @@ node scripts/ship.mjs milestone reuse M3 --agent-id <id> --run-dir ~/.esp-skills
 `esp-review` reviews a diff in a fresh-context `esp-reviewer` (or inline on a runtime without subagents) across the dimensions `correctness`, `security`, `plan-conformance`, `tests`, `conventions`, `simplification` and `performance`. A find pass collects candidates and a verify pass tries to prove each one wrong; survivors get a severity and a class from the decision policy (A, B-Decide, B-Scope) with a fix. `scripts/review.mjs` resolves the target into a diff file and parses the review into findings and an outcome, which esp-ship records with `ship.mjs record`:
 
 ```bash
-node scripts/review.mjs target main --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
+node scripts/review.mjs target main --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login
 node scripts/review.mjs parse review-1.md --min-severity medium --md-out review-1.md --out review-1.json
 ```
 
@@ -557,7 +561,7 @@ node scripts/orchestrate.mjs outcome --run-dir <run>
 
 - **Intake**: an epic index becomes a graph of its milestones, with the state of each read from GitHub and its run. Anything else (a prompt, a document, a task list, an issue or an open pull request) becomes a graph the session writes and `intake --graph` validates (IDs, kinds, dependencies, cycles, files, settings); each repository resolves from `orchestrate.repos`, the project or a sibling directory whose `origin` matches
 - **Units**: `ship` (one milestone or one request through esp-ship), `plan` (a request first planned as an epic by esp-epic), `fix` and `investigate` (added during the run for a blocker), `adopt` (`esp-ship --pr <url>`), `await-pr` (a wait for a PR someone else opens, then adopted by a child), `check` (a command polled until it exits 0, such as a deployment), `release` (a library published before what needs it, see [Releasing a Library](#releasing-a-library)) and `gate` (an owner checkbox of the epic). Each unit has its own `settings`: merge policy, review mode, reviewers, fix rounds, draft, branch, checks mode and wait timeout
-- **Children**: a unit is ready when its dependencies landed and no running unit shares its files or resources. Up to `--max-parallel` children run at once, in a pool of Desktop workers that are cleared and reused from unit to unit, or as background sessions (`--launcher`). Each child gets a short brief and its own run under `<run>/units/<id>`, and reports its end with `orchestrate.mjs report`
+- **Children**: a unit is ready when its dependencies landed and no running unit shares its files or resources. Up to `--max-parallel` children run at once, as background sessions, or in a pool of Desktop workers that are cleared and reused from unit to unit, and never change model (`--launcher`). The start, each brief and each status reply give the commands that show a running child (`claude attach <id>`, `claude logs <id>`, or the Desktop one). Each child gets a short brief and its own run under `<run>/units/<id>`, and reports its end with `orchestrate.mjs report`
 - **Waking**: `orchestrate.mjs wait` sleeps in the background with no tokens spent until something happens: a report, a dead or quiet child, a permission prompt, a usage limit, a merged or closed pull request, a raised item, a finished wait
 - **Recovery and decisions**: `record` reads what a child came to and returns the response: resume, a fix or an investigation, a decision, a question to the owner, or a critical stop. A merge that auto mode refused goes to the owner, with the ways to unblock it (see [Set Up Once per Computer](#set-up-once-per-computer)). `--autonomy` picks who decides; at `ask-important`, a question never holds work: its default is applied and a later answer is applied where the work stands. A stopped unit blocks only its dependents, the run ends `partial`, and a merged unit is never reverted
 - **Waits**: `scripts/wait-for.mjs` polls in the background with no tokens spent: `command --run <cmd>` until it exits 0, or `pr --repo <owner/name> --head <branch>` (or `--author`, with `--base` and a `--title` regex) until a matching PR exists. `--state <file>` keeps the deadline across restarts, and a reached deadline hands the unit to the owner
@@ -637,12 +641,31 @@ node scripts/release.mjs --repo acme/kitchen-lib --project-dir ../kitchen-lib --
 
 Workflow skills record their work in a run directory: `run.json`, `decisions.jsonl`, `ship.json` (the esp-ship state and its step records), `notes.md` (builder facts and operator corrections) and plan versions. Standalone runs go to `<runs.root>/<YYYY-MM-DD>-<slug>`; a parent skill (esp-ship) passes `--run-dir <path>` instead. A parent run and its child runs are linked both ways (`runs.mjs create --parent <dir>`, or `esp-ship --parent-run`): an esp-orchestrate run keeps one full esp-ship run per unit under `units/<id>/`, and `runs.mjs index` lists those child runs with their `parent`. An esp-orchestrate run that landed some units and stopped others ends `partial`. Skills never write these files by hand: `scripts/runs.mjs` creates, updates, checks and indexes them. `references/run-directory.md` describes each file, who writes it, its field checks and the append lock.
 
+Runs and worktrees are grouped per repository, `~/.esp-skills/<repo>/runs` and `~/.esp-skills/<repo>/worktrees`, and the config file stays at `~/.esp-skills/config.json`. `<repo>` comes from the `origin` URL, else from the folder of the main checkout; `runs.mjs root` prints both resolved roots of a repository. Runs and worktrees in the old `~/.esp-skills/runs` and `~/.esp-skills/worktrees` are not moved and still work.
+
 ```bash
+node scripts/runs.mjs root --project-dir ../my-app
 node scripts/runs.mjs create fix-login-timeout --workflow esp-ship
-node scripts/runs.mjs create --run-dir ~/.esp-skills/runs/2026-11-24-shared-presets/units/app-presets --parent ~/.esp-skills/runs/2026-11-24-shared-presets
+node scripts/runs.mjs create --run-dir ~/.esp-skills/my-app/runs/2026-11-24-shared-presets/units/app-presets --parent ~/.esp-skills/my-app/runs/2026-11-24-shared-presets
 node scripts/runs.mjs index --last 7d --status merged,done --risk medium
-node scripts/runs.mjs notes --append "Keep the public API unchanged" --from operator --run-dir ~/.esp-skills/runs/2026-11-10-fix-login-timeout
-node scripts/runs.mjs check ~/.esp-skills/runs/2026-11-10-fix-login-timeout/decisions.jsonl
+node scripts/runs.mjs notes --append "Keep the public API unchanged" --from operator --run-dir ~/.esp-skills/my-app/runs/2026-11-10-fix-login-timeout
+node scripts/runs.mjs check ~/.esp-skills/my-app/runs/2026-11-10-fix-login-timeout/decisions.jsonl
+```
+
+### Run Cleanup
+
+A run keeps everything it wrote until `esp-cleanup` runs: no other skill deletes run files. It covers the runs of every repository, by age since the end of the run:
+
+- **Past `runs.heavy_retention_days` (14)**: everything but the base files goes: scratch files, screenshots, logs, diffs. The base files (`run.json`, plans, decisions, summary, notes, state, review findings) stay, so `esp-recap` still explains the run
+- **Past `runs.retention_days` (365)**: the whole run directory goes
+
+A run that is not finished (`running`, `paused`, `awaiting-human`) is never touched, and is listed once it is old. The extra roots of `recap.roots` are left alone too. Both settings come from `~/.esp-skills/config.json`: the config of a repository cannot change them. Deletion is permanent.
+
+To run it by itself, register it once per computer as a scheduled job with `/esp-skills:esp-cleanup --schedule`. In the Claude desktop app this creates a scheduled task, which runs while the app is open and the computer is awake; one missed while the app was closed runs at the next launch. Elsewhere, schedule the script itself with cron or the Windows Task Scheduler, with no model involved:
+
+```bash
+node scripts/cleanup.mjs --dry-run
+node scripts/cleanup.mjs
 ```
 
 ### Recaps
@@ -661,7 +684,7 @@ node scripts/recap.mjs show 2026-11-24-shared-presets/app-presets
 `esp-retro` looks at how runs performed rather than what they delivered. `scripts/retro.mjs collect` reads the Claude Code transcripts of the sessions in scope (a run directory's time window, a date range, session IDs, or a prompt marker with `--match`) and their subagents, with the run directory facts esp-ship records (milestone usage, reuse decisions, `budgets_used`, carried failures, leftover probes). It returns peaks against a soft and a hard budget (`--soft 300000 --hard 400000`), stats per group and agent type, and flags (above budget, cut agents, usage limits, milestone growth above the reuse cost). The skill investigates every flag in the transcripts and writes `<run-dir>/retro.md` with improvement tasks:
 
 ```bash
-node scripts/retro.mjs collect --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login --errors
+node scripts/retro.mjs collect --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login --errors
 node scripts/retro.mjs collect --since 2026-11-29 --match "Ralph Task" --format md
 ```
 
@@ -780,10 +803,10 @@ sandbox_mode = "workspace-write"
 
 [sandbox_workspace_write]
 network_access = true
-writable_roots = ["/home/<you>/.esp-skills/runs", "/home/<you>/.esp-skills/worktrees"]
+writable_roots = ["/home/<you>/.esp-skills"]
 ```
 
-`approval_policy = "never"` fails a command the sandbox blocks instead of asking. `workspace-write` limits writes to the repository: `network_access = true` lets `git push` and `gh` reach GitHub, and `writable_roots` adds the esp-skills runs root (`~/.esp-skills/runs` by default) and the worktrees root (`worktrees.root`, `~/.esp-skills/worktrees` by default), each written as an absolute path: both sit outside the workspace, and esp-ship puts a dirty-tree or `--worktree` task, and parallel milestones, in worktrees under the second. The repository's own gate commands need nothing more inside the sandbox, but a gate that writes outside the repository or downloads packages needs its path in `writable_roots` or the network setting above.
+`approval_policy = "never"` fails a command the sandbox blocks instead of asking. `workspace-write` limits writes to the repository: `network_access = true` lets `git push` and `gh` reach GitHub, and `writable_roots` adds `~/.esp-skills`, written as an absolute path, since the runs and worktrees directories inside it depend on the repository (this also makes `config.json` writable). They sit outside the workspace, and esp-ship puts a dirty-tree or `--worktree` task, and parallel milestones, in worktrees there. A `runs.root` or `worktrees.root` outside it needs its own entry. The repository's own gate commands need nothing more inside the sandbox, but a gate that writes outside the repository or downloads packages needs its path in `writable_roots` or the network setting above.
 
 The `workspace-write` sandbox may keep the top-level `.git` of a writable root read-only, so `git commit` and `git push` in an esp-ship run may fail under these settings. If they do, set `sandbox_mode = "danger-full-access"` or use an `approval_policy` that asks, and approve those commands one by one. This is not yet confirmed against a Codex run.
 
@@ -851,6 +874,7 @@ Arguments follow CLI conventions: every discrete value is a named option with a 
 
 - `[-D|--draft]` - Create the PR as a draft
 - `[-b|--base <branch>]` - Target branch for the PR (defaults to `pr.base`, or the repository default branch)
+- `[-t|--title <title>]` - Title of the PR, used as given (defaults to the title of the run, or one written from the diff)
 - `[-d|--run-dir <path>]` - Run directory: the body is its `pr-body.md`, written from the run when missing (`pr.body_from_run`) and the PR URL is recorded
 
 **Examples:**
@@ -866,7 +890,7 @@ Arguments follow CLI conventions: every discrete value is a named option with a 
 /esp-skills:esp-pr -D -b develop
 
 # Build the body from a run's plan, decisions and review resolution
-/esp-skills:esp-pr --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
+/esp-skills:esp-pr --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login
 ```
 
 ### /esp-skills:esp-config
@@ -907,7 +931,7 @@ Arguments follow CLI conventions: every discrete value is a named option with a 
 /esp-skills:esp-config sources
 
 # Show the config an esp-ship run is frozen with
-/esp-skills:esp-config get --key merge --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
+/esp-skills:esp-config get --key merge --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login
 ```
 
 ### /esp-skills:esp-fix-review
@@ -942,7 +966,7 @@ Arguments follow CLI conventions: every discrete value is a named option with a 
 /esp-skills:esp-fix-review --interactive all --pr https://github.com/o/r/pull/42
 
 # Apply the latest esp-review findings of a run, or a given findings file
-/esp-skills:esp-fix-review --internal --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
+/esp-skills:esp-fix-review --internal --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login
 /esp-skills:esp-fix-review --internal --findings /tmp/esp-review-x1/review-1.json
 ```
 
@@ -971,7 +995,7 @@ Arguments follow CLI conventions: every discrete value is a named option with a 
 /esp-skills:esp-merge --method rebase --interactive all --pr https://github.com/o/r/pull/42
 
 # Merge as a workflow step: halts in the run block the merge
-/esp-skills:esp-merge --pr 42 --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
+/esp-skills:esp-merge --pr 42 --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login
 
 # Merge a PR that runs no checks, without waiting for checks to register
 /esp-skills:esp-merge --checks none-expected --pr 42
@@ -1011,7 +1035,7 @@ Arguments follow CLI conventions: every discrete value is a named option with a 
 /esp-skills:esp-review --focus "token refresh" --target "PR 123"
 
 # Check the build of a run against its plan, saving the review in the run
-/esp-skills:esp-review --target main --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
+/esp-skills:esp-review --target main --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login
 
 # Settle B-Decide and B-Scope findings interactively
 /esp-skills:esp-review --interactive all
@@ -1082,7 +1106,7 @@ node scripts/codex.mjs doctor
 /esp-skills:esp-plan --import docs/backlog.md
 
 # Amend the remaining milestones of an existing plan
-/esp-skills:esp-plan --amend --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login Also support GitHub OAuth
+/esp-skills:esp-plan --amend --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login Also support GitHub OAuth
 ```
 
 ### /esp-skills:esp-ship
@@ -1121,7 +1145,7 @@ node scripts/codex.mjs doctor
 /esp-skills:esp-ship --worktree --interactive plan https://github.com/o/r/issues/31
 
 # A plan from esp-plan, with sonnet as the builder and milestones built in parallel
-/esp-skills:esp-ship --model sonnet --parallel ~/.esp-skills/runs/2026-11-10-add-oauth-login/plan.md
+/esp-skills:esp-ship --model sonnet --parallel ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login/plan.md
 
 # A task list: import the unchecked packages, stop before the PR
 /esp-skills:esp-ship --no-pr docs/backlog.md
@@ -1143,10 +1167,10 @@ node scripts/codex.mjs doctor
 /esp-skills:esp-ship -D Add a JSON output option to the status command
 
 # Ship the plan of a run started by esp-plan
-/esp-skills:esp-ship --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
+/esp-skills:esp-ship --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login
 
 # Continue an interrupted run
-/esp-skills:esp-ship --resume --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
+/esp-skills:esp-ship --resume --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login
 
 # Adopt an open PR: wait for the reviews, fix them, then let a person merge it
 /esp-skills:esp-ship --pr https://github.com/o/r/pull/42 --merge-policy human
@@ -1157,8 +1181,8 @@ node scripts/codex.mjs doctor
 /esp-skills:esp-ship -c none-expected -g none Update the release notes
 
 # One unit of a larger change, in a sibling repository, under a parent run
-/esp-skills:esp-ship --parent-run ~/.esp-skills/runs/2026-11-10-orchestrate-auth --project-dir ../api Add the token endpoint
-/esp-skills:esp-ship -T ~/.esp-skills/runs/2026-11-10-orchestrate-auth -C ../api Add the token endpoint
+/esp-skills:esp-ship --parent-run ~/.esp-skills/my-app/runs/2026-11-10-orchestrate-auth --project-dir ../api Add the token endpoint
+/esp-skills:esp-ship -T ~/.esp-skills/my-app/runs/2026-11-10-orchestrate-auth -C ../api Add the token endpoint
 
 ```
 
@@ -1171,7 +1195,7 @@ node scripts/codex.mjs doctor
 - `[-d|--run-dir <path>]` - Run directory to create or to resume (default: a new run under `runs.root`)
 - `[-a|--autonomy <level>]` - `ask-all`, `ask-important` (the kinds in `orchestrate.ask_on` go to the owner, with the default applied meanwhile) or `full-auto` (default: `orchestrate.autonomy`)
 - `[-l|--max-parallel <n>]` - Children running at once, `1` to `4` (default: `orchestrate.max_parallel`)
-- `[-L|--launcher <launcher>]` - `auto`, `desktop` (a pool of Desktop workers) or `background` (background sessions) (default: `orchestrate.launcher`)
+- `[-L|--launcher <launcher>]` - `background` (background sessions), `desktop` (a pool of Desktop workers) or `auto` (default: `orchestrate.launcher`)
 - `[-O|--only <range>]` - The milestones of an epic this run takes, as IDs and ranges in checklist order, comma-separated (`03-05`, `M2-M4,M7`); the others never start. Kept for the epic a request leads to, dropped with a warning when the request ends as one pull request
 - `[request]` - What to take to merged code: an epic index, a document or task list, a prompt, a GitHub issue or pull request URL (required unless resuming)
 
@@ -1194,8 +1218,8 @@ node scripts/codex.mjs doctor
 /esp-skills:esp-orchestrate -L background -a ask-all https://github.com/acme/app/pull/77
 
 # Continue an interrupted run
-/esp-skills:esp-orchestrate --resume --run-dir ~/.esp-skills/runs/2026-12-21-bakery-storefront
-/esp-skills:esp-orchestrate -u -d ~/.esp-skills/runs/2026-12-21-bakery-storefront
+/esp-skills:esp-orchestrate --resume --run-dir ~/.esp-skills/bakery/runs/2026-12-21-bakery-storefront
+/esp-skills:esp-orchestrate -u -d ~/.esp-skills/bakery/runs/2026-12-21-bakery-storefront
 
 # Alert when an orchestrator stopped, from a scheduled task
 /esp-skills:esp-orchestrate --check
@@ -1295,7 +1319,7 @@ af run ralph-loop --var "max_iterations=8" --var "completion_promise=COMPLETED" 
 /esp-skills:esp-ralph docs/tasks/improvements.md
 
 # A plan: one milestone per iteration, finishing with the PR
-/esp-skills:esp-ralph ~/.esp-skills/runs/2026-11-10-add-oauth-login/plan.md
+/esp-skills:esp-ralph ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login/plan.md
 
 # A findings document with one status line per item, at most 10 iterations on sonnet
 /esp-skills:esp-ralph --max-iterations 10 --model sonnet docs/audit-findings.md
@@ -1307,7 +1331,7 @@ af run ralph-loop --var "max_iterations=8" --var "completion_promise=COMPLETED" 
 /esp-skills:esp-ralph --prompt prompts/ralph.md --yes
 
 # Relaunch a stopped loop where it left off
-/esp-skills:esp-ralph --run-dir ~/.esp-skills/runs/2026-11-16-csv-export
+/esp-skills:esp-ralph --run-dir ~/.esp-skills/my-app/runs/2026-11-16-csv-export
 
 # While it runs, steer it with a plain message in the same session
 Skip IMP-014, it was fixed by hand
@@ -1372,13 +1396,39 @@ Workflow(esp-skills:esp-ralph-loop, args: { task: "<run-dir>/prompt.md", run_dir
 
 ```bash
 # Retro of one esp-ship run
-/esp-skills:esp-retro --run-dir ~/.esp-skills/runs/2026-11-10-add-oauth-login
+/esp-skills:esp-retro --run-dir ~/.esp-skills/my-app/runs/2026-11-10-add-oauth-login
 
 # Context budget of every ralph iteration since a date
 /esp-skills:esp-retro --since 2026-11-29 --match "Ralph Task" --focus budget
 
 # Why was an iteration killed?
 /esp-skills:esp-retro -S 3f238f47-0c1e-4d4b-9f5e-1a2b3c4d5e6f why did this session end?
+```
+
+### /esp-skills:esp-cleanup
+
+**Arguments:**
+
+- `[-n|--dry-run]` - Show what would be deleted, and delete nothing
+- `[-s|--schedule]` - Register the cleanup as a scheduled job instead of running it
+- `[context]` - With `--schedule`, when to run it (default: every day at 12:00)
+
+**Examples:**
+
+```bash
+# See what a cleanup would delete
+/esp-skills:esp-cleanup --dry-run
+
+# Clean up now
+/esp-skills:esp-cleanup
+
+# Register the daily job, or pick its time
+/esp-skills:esp-cleanup --schedule
+/esp-skills:esp-cleanup -s every Monday at 9:00
+
+# Change how long files are kept (0 keeps them forever)
+/esp-skills:esp-config set --key runs.heavy_retention_days 7
+/esp-skills:esp-config set --key runs.retention_days 180
 ```
 
 ### /esp-skills:esp-analyze

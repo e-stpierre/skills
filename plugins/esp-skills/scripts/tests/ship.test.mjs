@@ -1014,6 +1014,40 @@ describe("loops", () => {
     assert.equal(last.exhausted, true);
   });
 
+  test("reviewLoop targets only the fix from round 2 on", () => {
+    const first = step("review-1", {
+      ...done({ findings: 1, findings_path: "review-1.json" }),
+      head: "a".repeat(40)
+    });
+    assert.equal(reviewLoop(null, base, []).target, undefined);
+    const next = reviewLoop(null, base, [
+      first,
+      step("fix-review-1", done({ fixed: 1 }))
+    ]);
+    assert.equal(next.step, "review-2");
+    assert.equal(next.target, `${"a".repeat(40)}..HEAD`);
+    assert.equal(next.answered_findings, "review-1.json");
+  });
+
+  test("reviewLoop reviews the whole branch again after a fix that left items", () => {
+    const first = step("review-1", {
+      ...done({
+        findings: 2,
+        findings_path: "review-1.json",
+        by_severity: { critical: 1 }
+      }),
+      head: "a".repeat(40)
+    });
+    const next = reviewLoop(null, base, [
+      first,
+      step("fix-review-1", done({ fixed: 1, remaining: 1 }))
+    ]);
+    assert.equal(next.step, "review-2");
+    assert.equal(next.target, undefined);
+    assert.equal(next.answered_findings, undefined);
+    assert.equal(next.open_findings, "review-1.json");
+  });
+
   test("reviewLoop reruns an unfinished round recorded before a resume", () => {
     const entry = {
       ...step("review-1", { status: "awaiting-human", summary: "q" }),
@@ -1882,6 +1916,7 @@ describe("record", () => {
     );
     assert.equal(first.code, 0, first.stderr);
     assert.equal(first.json().name, "review-1");
+    assert.equal(first.json().head, git("rev-parse", "HEAD"));
     assert.equal(first.json().outputs.findings, 1);
     writeStep("fix-review-1", done({ fixed: 1 }));
     writeStep("review-1", done({ findings: 0 }, { max_risk: "medium" }));
@@ -2629,6 +2664,23 @@ describe("parallel milestones", () => {
     assert.deepEqual(ship("milestone", "next").json().batch, ["M1"]);
   });
 
+  test("with no ship.json, --project-dir gives the {repo} of worktrees.root", () => {
+    plan(milestone("M1"));
+    const other = join(tmp, "Other Shop");
+    mkdirSync(other);
+    git("init", "-q", other);
+    userConfig({ worktrees: { root: join(tmp, "{repo}", "worktrees") } });
+    assert.equal(existsSync(join(runDir, "ship.json")), false);
+    const r = ship(
+      ...["milestone", "init", "--base", SHA1, "--project-dir", other]
+    );
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(
+      r.json().parallel.worktrees_root,
+      join(tmp, "other-shop", "worktrees")
+    );
+  });
+
   test("off and on are taken as they are, and --parallel forces a batch", () => {
     plan(milestone("M1"), milestone("M2"));
     assert.equal(
@@ -3316,10 +3368,6 @@ describe("budgets, progress, carried failures and probes", () => {
     mkdirSync(sub, { recursive: true });
     writeFileSync(join(sub, `agent-${id}.jsonl`), lines.join("\n"));
   };
-  const sessionTranscript = (id, lines) => {
-    mkdirSync(projects(), { recursive: true });
-    writeFileSync(join(projects(), `${id}.jsonl`), lines.join("\n"));
-  };
   /** The builder of the current attempt recorded its reply. */
   const built = (id, facts = {}) =>
     writeStep(`build-${id}`, { status: "done", commit: SHA2, ...facts });
@@ -3519,6 +3567,39 @@ describe("budgets, progress, carried failures and probes", () => {
     assert.equal(ship("milestone", "next").json().carried_failures, undefined);
   });
 
+  test("a failure still open at the end reaches the next run of the repository", () => {
+    const open = () =>
+      ship("open-failures", "--project-dir", repo).json().failures;
+    setup(milestone("M1"));
+    ship(
+      "milestone",
+      "carry",
+      "--command",
+      "pnpm test sim",
+      "--reason",
+      "sim trial fails"
+    );
+    const left = ship("outcome").json().outputs.open_failures;
+    assert.deepEqual(
+      left.map((f) => [f.command, f.reason, f.runs]),
+      [["pnpm test sim", "sim trial fails", 1]]
+    );
+    ship("outcome");
+    assert.equal(open()[0].runs, 1, "one run counts once");
+
+    // The next run: a fresh state of the same repository.
+    rmSync(join(runDir, "state.json"));
+    const init = ship("milestone", "init").json();
+    assert.equal(init.imported_failures[0].command, "pnpm test sim");
+    assert.match(init.imported_failures[0].from, /^run /);
+    const id = init.imported_failures[0].id;
+    assert.equal(
+      ship("milestone", "carry", "--clear", id).json().open.length,
+      0
+    );
+    assert.deepEqual(open(), []);
+  });
+
   test("start removes untracked zz- probes and lists other untracked files", () => {
     setup(milestone("M1"));
     mkdirSync(join(repo, "e2e"), { recursive: true });
@@ -3545,25 +3626,38 @@ describe("budgets, progress, carried failures and probes", () => {
     assert.equal(existsSync(join(repo, "zz-debug.json")), true);
   });
 
-  test("the session budget pauses before a milestone and a phase, and resume lifts it", () => {
-    setup(milestone("M1"));
-    sessionTranscript("s1", [prompt("ship"), call(340000)]);
-    const m = ship("milestone", "next", "--session-id", "s1").json();
-    assert.equal(m.action, "pause");
-    assert.equal(m.paused_before, "M1");
-    assert.equal(state().session_usage.peak_context, 340500);
-    assert.equal(runJson().budgets_used["peak_context.session"], 340500);
-    const n = ship("next", "--session-id", "s1").json();
-    assert.equal(n.action, "pause");
-    // Without a session ID, or with an unknown one, nothing pauses.
+  test("growth counts what a compaction dropped, per milestone", () => {
+    setup(milestone("M1"), milestone("M2", { depends: "M1" }));
+    const boundary = { type: "system", subtype: "compact_boundary" };
+    const first = [
+      prompt("M1"),
+      call(14000),
+      call(360000),
+      JSON.stringify(boundary),
+      call(40000),
+      call(90000)
+    ];
+    agentTranscript("a1", first);
+    ship("milestone", "start", "M1", "--base", SHA1);
+    built("M1");
+    const m1 = ship("milestone", "agent", "M1", "--agent-id", "a1").json();
+    assert.equal(m1.usage.compactions, 1);
+    // 360500 before the compaction, 40000 after it.
+    assert.equal(m1.usage.dropped_tokens, 320500);
+    assert.equal(m1.usage.growth, 90500 - 14000 + 320500);
+    ship("milestone", "finish", "M1", "--status", "done", "--commit", SHA2);
+    // The next milestone of the same builder does not count it again.
+    agentTranscript("a1", [...first, call(120000)]);
+    ship("milestone", "start", "M2", "--base", SHA2);
+    built("M2");
+    const m2 = ship("milestone", "agent", "M2", "--agent-id", "a1").json();
+    assert.equal(m2.continued, true);
+    assert.equal(m2.usage.compactions, 0);
+    assert.equal(m2.usage.growth, 30000);
+  });
+
+  test("a frozen config that still holds ship.session is read without it", () => {
+    init({ ship: { session: { limit_tokens: 1, step_tokens: 1 } } });
     assert.equal(ship("next").json().action, "run");
-    assert.equal(ship("next", "--session-id", "nope").json().action, "run");
-    const stop = ship("stop", "--status", "paused", "--reason", n.reason);
-    assert.equal(stop.code, 0, stop.stderr);
-    assert.equal(ship("outcome").json().status, "paused");
-    const resumed = ship("init", "--resume").json();
-    assert.equal(resumed.resumed, true);
-    sessionTranscript("s2", [prompt("ship"), call(70000)]);
-    assert.equal(ship("next", "--session-id", "s2").json().action, "run");
   });
 });

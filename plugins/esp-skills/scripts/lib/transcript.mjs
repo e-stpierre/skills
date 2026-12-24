@@ -74,6 +74,36 @@ export function findSessionTranscript(
   return null;
 }
 
+/**
+ * The oldest tool call of the last message of a session that has no result
+ * yet, as `{ name, at }`, or null. A later message ends the calls before it.
+ */
+export function pendingToolCall(path) {
+  if (!path || !existsSync(path)) return null;
+  let message = null;
+  const calls = new Map();
+  for (const line of readFileSync(path, "utf8").split("\n")) {
+    if (!line.includes('"tool_') && !line.includes('"assistant"')) continue;
+    let entry;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (entry.isSidechain) continue;
+    const content = entry.message?.content;
+    if (entry.type === "assistant" && entry.message?.id !== message) {
+      message = entry.message?.id;
+      calls.clear();
+    }
+    for (const block of Array.isArray(content) ? content : [])
+      if (block.type === "tool_use")
+        calls.set(block.id, { name: block.name, at: entry.timestamp });
+      else if (block.type === "tool_result") calls.delete(block.tool_use_id);
+  }
+  return calls.values().next().value ?? null;
+}
+
 const int = (n) => (Number.isInteger(n) ? n : 0);
 
 /** Context tokens of one model call's usage. */
@@ -118,16 +148,10 @@ export function measuredContext(agentId, options = {}) {
   return tokens === null ? null : { tokens, path };
 }
 
-/** `{ tokens, path }` measured from the transcript of main session `sessionId`, or null. */
-export function measuredSessionContext(sessionId, options = {}) {
-  const path = findSessionTranscript(sessionId, options);
-  if (!path) return null;
-  const tokens = transcriptContext(path);
-  return tokens === null ? null : { tokens, path };
-}
-
 /** The tool a subagent delivers its report with. */
 const HANDBACK = "SubagentHandback";
+/** A notice of the harness, delivered as a user message: not new work. */
+const NOTICE = /^<task-notification>/;
 /** How a message sent to a subagent (SendMessage) opens in its transcript. */
 const HAND_OVER = /^The coordinator sent a message\b/;
 
@@ -153,7 +177,8 @@ const textOf = (content) =>
 /**
  * Usage of one transcript: model calls, context (first, last, peak), output,
  * cache reads and writes, tool calls by name, tool errors, API errors,
- * compactions, time span, the last model, the first user prompt, and the
+ * compactions, the context they dropped (`dropped_tokens`, so the growth of an
+ * agent is its last context minus its first one, plus this), time span, the last model, the first user prompt, and the
  * points where a finished agent was handed new work (`continuations`, the
  * context at hand-over), and the last event (`last_event`: `answer`,
  * `handback`, `tool`, `tool_result`, `prompt` or `error`).
@@ -186,6 +211,7 @@ export function transcriptUsage(
     tool_errors: [],
     api_errors: [],
     compactions: 0,
+    dropped_tokens: 0,
     start: null,
     end: null,
     minutes: 0,
@@ -200,6 +226,8 @@ export function transcriptUsage(
   const toolNames = new Map();
   let assistantSeen = false;
   let last = null;
+  // The context before a compaction, until the next call shows what is left.
+  let compacted = null;
   // null: no report delivered yet; true: work handed over since the last one.
   let unreported = null;
   for (const line of lines) {
@@ -215,8 +243,10 @@ export function transcriptUsage(
       if (!subagent || assistantSeen || r.type === "assistant") u.start ??= at;
       u.end = at;
     }
-    if (r.type === "system" && r.subtype === "compact_boundary")
+    if (r.type === "system" && r.subtype === "compact_boundary") {
       u.compactions += 1;
+      compacted ??= u.last_context;
+    }
     if (r.type === "assistant") {
       assistantSeen = true;
       if (r.isApiErrorMessage)
@@ -237,6 +267,9 @@ export function transcriptUsage(
           int(usage.cache_creation_input_tokens) +
           int(usage.cache_read_input_tokens);
         if (input > 0) {
+          if (compacted !== null)
+            u.dropped_tokens += Math.max(0, compacted - input);
+          compacted = null;
           u.turns += 1;
           u.first_context ??= input;
           u.model = m.model ?? u.model;
@@ -299,7 +332,8 @@ export function transcriptUsage(
       // New work for an agent that reported: Claude Code marks it as meta.
       const handedOver =
         r.isMeta && unreported === false && HAND_OVER.test(text);
-      if (!isToolResult && (!r.isMeta || handedOver)) {
+      const automatic = r.isCompactSummary === true || NOTICE.test(text);
+      if (!isToolResult && !automatic && (!r.isMeta || handedOver)) {
         if (text) last = "prompt";
         if (text && u.first_prompt === null)
           u.first_prompt = text.slice(0, 2000);

@@ -17,7 +17,7 @@ Look back at how a workflow performed, not at what it delivered: how large each 
 
 ### Definitions
 
-- **`[-d|--run-dir <path>...]`** (optional): An esp-skills run directory to review: its window (`started_at` to `ended_at` or `updated_at`) and project select the sessions, and its esp-ship files add the milestone facts. Repeat the option or pass a comma-separated list.
+- **`[-d|--run-dir <path>...]`** (optional): An esp-skills run directory to review: the sessions of its project and window (`started_at` to `ended_at` or `updated_at`) that worked on it are selected, and its esp-ship files add the milestone facts. The other sessions of that window are listed apart (`other_sessions`) and counted nowhere. Repeat the option or pass a comma-separated list.
 - **`[-s|--since <date>]`** (optional): First day, `YYYY-MM-DD`, or an ISO date-time. Without any scope option, the retro covers the last 7 days of the current project.
 - **`[-e|--until <date>]`** (optional): Last day, `YYYY-MM-DD`, or an ISO date-time.
 - **`[-S|--session <id>...]`** (optional): A Claude Code main session ID to include. Repeatable.
@@ -63,7 +63,7 @@ For the options, run `node "../../../scripts/retro.mjs" --help`. What the help d
 
 ### Scope Without Transcripts
 
-In a harness that writes no Claude Code transcripts, `collect` returns no sessions. Review the run directories only: milestone `usage`, `budgets_used`, `session_usage`, decisions and probe files, and say in the report that agent context was not measured.
+In a harness that writes no Claude Code transcripts, `collect` returns no sessions. Review the run directories only: milestone `usage`, `budgets_used`, decisions and probe files, and say in the report that agent context was not measured.
 
 ## Instructions
 

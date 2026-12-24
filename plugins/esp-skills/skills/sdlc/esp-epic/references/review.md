@@ -33,8 +33,9 @@ Read every file in full, then the code each plan cites. Look for:
   criterion or a scoped validation command, a plan whose required reading misses what its tasks need
 - Wrong premises: a plan that cites code that does not exist or already does what the task asks
 - Sizing: a milestone too large for one esp-ship run (more tasks than the budget, several unrelated areas), or so
-  small it should merge into its neighbor. A task too large for one builder's context: it crosses the rules, the
-  protocol, the server and the client, or it holds a search (a look, a fit, a tuning) beside other work
+  small it should merge into its neighbor. A task whose builder is likely to compact twice: the target is 250k to
+  300k tokens of context and one compaction is fine, so refuse only a very large task (it crosses the rules, the
+  protocol, the server and the client, or it holds a search with no limit beside other work). Propose no finer split
 - Searches: a task that finds its result by trying, with no most tries or no fallback, or with a reviewer's score as an
   acceptance criterion (that score is a step of the orchestrating session)
 - Run risks: a validation command the build rules forbid, a step that needs the owner (a secret, a manual release,

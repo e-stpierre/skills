@@ -18,7 +18,8 @@
 //     and the local tip is in that pull request, never the base branch, never
 //     a branch checked out in another worktree
 //   - A worktree is removed only when it is a linked worktree of this
-//     repository under worktrees.root, without --force
+//     repository under worktrees.root, without --force. With {repo} in the root,
+//     that is the one of any repository name, or the old ~/.esp-skills location
 //   - A conflicting rebase is aborted, and the base branch checked out again
 //   - Nothing is ever pushed
 //
@@ -30,6 +31,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ConfigError, expandHome, loadConfig } from "./config.mjs";
+import { knownWorktreesRoots } from "./lib/roots.mjs";
 import { removeWorktree as removeLinkedWorktree } from "./worktree-setup.mjs";
 
 export class HousekeepError extends Error {
@@ -42,7 +44,6 @@ export class HousekeepError extends Error {
 
 /** Step results that leave something in place: the run is `partial`. */
 const PARTIAL_RESULTS = new Set(["kept", "conflict", "diverged"]);
-const DEFAULT_WORKTREES_ROOT = "~/.esp-skills/worktrees";
 
 // ---------------------------------------------------------------------------
 // git and gh
@@ -381,9 +382,14 @@ function removeWorktree(ctx, path) {
       "kept",
       "the main worktree is never removed"
     );
-  const root = ctx.worktreesRoot();
-  if (!isInside(target, root))
-    return step("worktree", target, "kept", `outside worktrees.root (${root})`);
+  const roots = ctx.worktreesRoots();
+  if (!roots.some((root) => isInside(target, root)))
+    return step(
+      "worktree",
+      target,
+      "kept",
+      `outside worktrees.root (${roots[0]})`
+    );
   if (dryRun) {
     ctx.planned.add(wanted);
     return step("worktree", target, "planned", `git worktree remove ${target}`);
@@ -477,7 +483,7 @@ export function housekeep(options, env = process.env) {
   const files = dirtyFiles(repoDir);
   const dirty = files.length > 0;
 
-  let root = null;
+  let roots = null;
   const ctx = {
     repoDir,
     base,
@@ -489,18 +495,16 @@ export function housekeep(options, env = process.env) {
     dryRun,
     env,
     planned: new Set(),
-    worktreesRoot() {
-      if (root) return root;
+    worktreesRoots() {
+      if (roots) return roots;
       try {
         const { config } = loadConfig({ projectDir: repoDir, env });
-        root = resolve(
-          expandHome(String(config.worktrees?.root ?? DEFAULT_WORKTREES_ROOT))
-        );
+        roots = knownWorktreesRoots(config, repoDir);
       } catch (err) {
         if (err instanceof ConfigError) throw new HousekeepError(err.message);
         throw err;
       }
-      return root;
+      return roots;
     }
   };
 

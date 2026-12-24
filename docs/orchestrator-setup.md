@@ -91,20 +91,20 @@ A restart ends the orchestrator session and its workers. The run keeps all its s
 
 ### An Alert When It Stops
 
-An orchestrator that died or waits on a permission prompt cannot tell you so itself. A scheduled task can: in Claude Desktop, create a local scheduled task that runs every hour in the repository, with the prompt `/esp-skills:esp-orchestrate --check`. It looks at every run still `running` under `runs.root`, pushes once for each one that stalled, and starts nothing: you resume it with the command it gives.
+An orchestrator that died or waits on a permission prompt cannot tell you so itself. A scheduled task can: in Claude Desktop, create a local scheduled task that runs every hour in the repository, with the prompt `/esp-skills:esp-orchestrate --check`. It looks at every run still `running` under `runs.root`, pushes once for each one that stalled, and starts nothing: you resume it with the command it gives. A run whose session has a tool call pending for over 10 minutes counts as stalled: a prompt in the app likely holds it, and you answer it there. Run the task more often than every hour to learn of it sooner.
 
 The task runs on the same PC, so it says nothing while the PC is off, asleep or without Claude Desktop open. It alerts at its next run after that.
 
 ## A First Run
 
-Use a small request that fits one or two pull requests in a repository you can afford to change, with nothing urgent in it. These steps use the config defaults: `ask-important` autonomy, up to 3 children, and the `auto` launcher.
+Use a small request that fits one or two pull requests in a repository you can afford to change, with nothing urgent in it. These steps use the config defaults: `ask-important` autonomy, up to 3 children, and the `background` launcher.
 
 ### From the PC
 
 1. In Claude Desktop, open the Code tab, and start a session in the repository. Check the model (Opus) and the permission mode (Auto) in the row under the prompt box, and that Remote Control is on in the details of the session
 2. Type `/esp-skills:esp-orchestrate -l 2 "Add a contact page to the bakery site"`, with your own request. `-l 2` keeps two children at most for this first try
-3. You see a start message in a few short lines: what will run, the autonomy level, the launcher and the number of workers, and the warnings of the preflight check. A failed check (no `gh` login, a folder that is not trusted) stops the run here with the fix
-4. Worker sessions open under the orchestrator in the sidebar, and each starts on a unit. You can open one to read it. The orchestrator then ends its turn: it does nothing until something happens
+3. You see a start message in a few short lines: what will run, the autonomy level, the launcher, and the warnings of the preflight check. A failed check (no `gh` login, a folder that is not trusted) stops the run here with the fix
+4. Each unit starts in a background session, and the orchestrator gives the commands that show it: `claude attach <id>`, `claude logs <id>` and `claude --desktop --resume <session>`. With `--launcher desktop`, worker sessions open under the orchestrator in the sidebar instead. The orchestrator then ends its turn: it does nothing until something happens
 5. A question comes as plain text, numbered (`Q1`), with lettered options and the default already applied. At `ask-important`, work does not stop for it. Answer in one line, such as `Q1: b`
 6. When a unit merges, the orchestrator says so in one or two lines. At the end, it prints the report with one line per unit, and a summary in the run directory
 
@@ -112,18 +112,18 @@ Use a small request that fits one or two pull requests in a repository you can a
 
 1. Check the settings above, leave Desktop open on the PC, and keep the PC awake
 2. In the Claude app, open the Code tab, tap the PC in the list of devices, and choose the repository folder
-3. Send the same `/esp-skills:esp-orchestrate` message. The orchestrator starts its workers, since the message is a turn you typed
-4. You see the same start message. The workers do not show on the phone: ask the orchestrator for the status in plain words ("where are we?") and it answers from its brief
+3. Send the same `/esp-skills:esp-orchestrate` message. The orchestrator starts its children
+4. You see the same start message. The children do not show on the phone: ask the orchestrator for the status in plain words ("where are we?") and it answers from its brief
 5. A push arrives for a question, a critical stop and the end of the run (the `orchestrate.notify` kinds). Answer in the same session
-6. To add a worker or to bring lost ones back, send any message: workers open only on a turn you typed
+6. With `--launcher desktop`, send any message to add a worker or to bring lost ones back: workers open only on a turn you typed
 
 ### Settings of a Run
 
-The options of a run are the arguments `-a|--autonomy` (`ask-all`, `ask-important`, `full-auto`), `-l|--max-parallel` (1 to 4), `-L|--launcher` (`auto`, `desktop`, `background`) and `-O|--only <range>`. Their defaults come from the `orchestrate` section of `~/.esp-skills/config.json` (`autonomy`, `max_parallel`, `launcher`, `notify`). The run folders are under `runs.root`, which defaults to `~/.esp-skills/runs`.
+The options of a run are the arguments `-a|--autonomy` (`ask-all`, `ask-important`, `full-auto`), `-l|--max-parallel` (1 to 4), `-L|--launcher` (`background`, `desktop`, `auto`) and `-O|--only <range>`. Their defaults come from the `orchestrate` section of `~/.esp-skills/config.json` (`autonomy`, `max_parallel`, `launcher`, `notify`). The run folders are under `runs.root`, which defaults to `~/.esp-skills/{repo}/runs`, a directory per repository.
 
 ## Versioning the Run Files
 
-`~/.esp-skills` holds your configuration, the run directories (`runs/`), and the checkouts of the units (`worktrees/`). Putting it under git gives you a history of queues, decisions, plans and summaries, and a way to restore them.
+`~/.esp-skills` holds your configuration (`config.json`) and, for each repository, its run directories (`<repo>/runs/`) and the checkouts of its units (`<repo>/worktrees/`). Runs and checkouts from earlier versions stay in `runs/` and `worktrees/` at the root. Putting it under git gives you a history of queues, decisions, plans and summaries, and a way to restore them.
 
 Run folders may hold command output, error text and file excerpts from the repositories you work on. Keep this repository private: never push it to a public remote, and do not share it with people who cannot read your projects.
 
@@ -139,6 +139,7 @@ Run folders may hold command output, error text and file excerpts from the repos
    ```gitignore
    # Checkouts of the units: large, and rebuilt on demand
    /worktrees/
+   /*/worktrees/
 
    # Live locks and wait state: stale after a restart
    .locks/

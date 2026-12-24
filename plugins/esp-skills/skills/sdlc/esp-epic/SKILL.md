@@ -72,7 +72,7 @@ Read these once at the start, from the repository the epic plans (`--project-dir
 node "../../../scripts/config.mjs" get defaults --project-dir <repo-root>
 node "../../../scripts/config.mjs" get ship --project-dir <repo-root>
 node "../../../scripts/config.mjs" get fix-review --project-dir <repo-root>
-node "../../../scripts/config.mjs" get runs.root --project-dir <repo-root>
+node "../../../scripts/runs.mjs" root --project-dir <repo-root>
 node "../../../scripts/config.mjs" get pr.base --project-dir <repo-root>
 ```
 
@@ -80,7 +80,7 @@ If a command exits with code 1 (invalid config), report its error and stop. If i
 
 - `ship.budgets.orchestrated.max_milestones` (default `12`): most tasks in one milestone plan, since esp-ship builds each task as one of its milestones and halts past this number
 - `ship.review_mode`, `ship.merge_policy`, `fix-review.max_rounds`, `fix-review.wait.default_reviewers`: the defaults of the loop settings
-- `runs.root` (default `~/.esp-skills/runs`): the root of the fixed esp-ship run directory of each milestone
+- `runs_root` of `runs.mjs root` (`runs.root`, default `~/.esp-skills/{repo}/runs`, with the repository filled in): the absolute root of the fixed esp-ship run directory of each milestone
 - `pr.base` (default `null`: the repository's default branch): the branch every milestone starts from and merges into
 - `defaults.models.explorer` (default the `low` tier): model and effort of each explorer
 - `defaults.language` (default `en-US`): language of the documents
@@ -133,7 +133,7 @@ An epic can ship milestones in more than one repository. This one is its home: i
 Settle these in the question rounds, recommending the repository's config values, and write them into the index's working rules and the loop prompt. The autonomy and the number of children of an orchestrator run are not among them:
 
 - **esp-ship options** of every milestone: the review mode (`--review`), the reviewers (`--reviewers`), the fix rounds (`--max-rounds`) and the merge policy (`--merge-policy`)
-- **Test scope**: what a task's validation runs, and what only the push gate, CI or the owner runs
+- **Test scope**: what a task's validation runs, and what only the push gate, CI or the owner runs. With `ship.gates_scope: ci`, CI runs everything but the heavy tests a task names with `(heavy)`: name one only when the task works on it or changes something important that only it covers
 - **Blocked milestones**: the queue they go to, the repository's ask-human document when it has one, else the epic's questions document
 
 ### Output Folder
@@ -171,7 +171,7 @@ Update the loop prompt when a setting changed, and its `max_iterations` for the 
 5. **Align with the user**: run question rounds (see Question Rounds). With a design given as `[context]`, its decisions are settled like a PRD's. Done when no open point would change the design or a plan, or every one is in the questions document, or recorded as assumed in a non-interactive session.
 6. **Write the design**: read [design-template.md](references/design-template.md) and write `design-<slug>.md`, or update the design given as `[context]` or found in the folder. Remove every question the rounds answered from `questions-<slug>.md`, and add the ones left open (create the document when the folder has none). Done when every technical answer of the question rounds is in the design, every PRD requirement is covered, deferred or decided against in its Requirement Coverage, and every open point is in the questions document. With `--design-only`, validate the design as step 10 does for the design, review it (step 11, design only), and report (step 12).
 7. **Outline**: split the work into milestones: one pull request each, in one area of the code, with at most `max_milestones` tasks (about eight is the target), ordered so each one leaves the project working, with real dependencies only. Put shared groundwork in an early milestone, and a milestone that waits on an open question last or behind its spike. Find what can run together at both levels (see Parallel Analysis).
-   - **Size**: each task becomes one milestone of the esp-ship run and one builder, so apply Milestone Size of [plan-format.md](../../../references/plan-format.md) to the tasks and to the split of the epic: rules and content before the wiring, a search on its own for one item or one set with its most tries and its fallback, and no reviewer score as an acceptance criterion.
+   - **Size**: each task becomes one milestone of the esp-ship run and one builder, so apply Milestone Size of [plan-format.md](../../../references/plan-format.md) to the tasks and to the split of the epic: a target of 250k to 300k tokens of context per builder, one automatic compaction at most, rules and content before the wiring, a search on its own for one item or one set with its most tries and its fallback, and no reviewer score as an acceptance criterion.
    - **Worktree setup**: when the repository has none and the answers show the work needs one (see Ignored files), the first milestone adds it (`.worktreeinclude` and `worktrees.setup`, see [Worktree Setup](../../../README.md#worktree-setup)) and every later one needs it: the orchestrator reads the setup from the base branch for each new worktree. A repository that has a setup, or needs none, gets no such milestone.
    - **Owner gates**: a gate holds every milestone below it in the checklist, so place it as low as its dependents allow.
    - Present the outline (number, title, branch, dependencies, exclusive resources, task count, the requirements each covers, the gates), then what can run together at each level, the milestones and the tasks inside each one, and what stays in sequence by choice with its reason, and ask the user to approve or adjust it, unless the request already fixed the split. Done when the outline is approved or fixed by the request.

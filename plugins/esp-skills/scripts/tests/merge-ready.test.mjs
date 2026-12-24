@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   writeFileSync
 } from "node:fs";
@@ -28,7 +29,8 @@ import {
   run,
   waitForChecks,
   waitForMerge,
-  waitSettings
+  waitSettings,
+  worktreeCleanup
 } from "../merge-ready.mjs";
 import { appendDecision, checkFile } from "../runs.mjs";
 
@@ -754,6 +756,47 @@ describe("check", () => {
     assert.equal(out.polls, 2);
   });
 
+  test("--max-seconds returns a wait in slices, with one deadline for all", async () => {
+    const client = fakeClient(
+      facts({ checks: [{ name: "ci", bucket: "pending" }] })
+    );
+    let at = Date.parse(NOW);
+    const c = ctx(client, {
+      io: {
+        now: () => new Date(at),
+        sleep: async (ms) => {
+          at += ms;
+        }
+      }
+    });
+    const settings = (extra) =>
+      waitSettings(
+        { "wait-minutes": "5", "max-seconds": "170", ...extra },
+        { poll_seconds: 60 }
+      );
+    const first = await waitForChecks(c, "9", settings());
+    assert.equal(first.waiting, true);
+    assert.equal(at - Date.parse(NOW), 170_000);
+    assert.equal(first.deadline, "2026-11-08T12:05:00.000Z");
+    const again = () =>
+      waitForChecks(c, "9", settings({ deadline: first.deadline }));
+    const second = await again();
+    assert.equal(second.timed_out, true);
+    assert.equal(second.waiting, undefined);
+    assert.equal(at, Date.parse(first.deadline));
+    assert.throws(
+      () => waitSettings({ deadline: "soon" }, {}),
+      /--deadline must be/
+    );
+    const merge = await waitForMerge(c, "9", {
+      timeoutMinutes: 60,
+      pollSeconds: 60,
+      maxSeconds: 90
+    });
+    assert.equal(merge.status, "waiting");
+    assert.match(merge.summary, /run the same command again/);
+  });
+
   test("--wait reads merge.poll_seconds unless --poll-seconds is given", () => {
     assert.deepEqual(waitSettings({}, {}), {
       timeoutMinutes: 30,
@@ -950,6 +993,58 @@ describe("wait-merge", () => {
       ),
       { timeoutMinutes: 5, pollSeconds: 2 }
     );
+  });
+});
+
+describe("worktree cleanup", () => {
+  test("a worktree under the root, or the old one with {repo}, is removed", () => {
+    // git prints real paths: compare from one.
+    const base = realpathSync.native(tmp);
+    const repo = join(base, "Shop");
+    const user = join(base, "user");
+    const git = (...args) => {
+      const r = spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+      assert.equal(r.status, 0, r.stderr);
+    };
+    mkdirSync(repo);
+    git("init", "-q", "-b", "main");
+    const id = ["-c", "user.name=T", "-c", "user.email=t@example.com"];
+    git(...id, "commit", "-q", "--allow-empty", "-m", "init");
+    const add = (...parts) => {
+      const path = join(base, ...parts);
+      git("worktree", "add", "-q", "--detach", path);
+      return path;
+    };
+    const current = add("all", "shop", "worktrees", "run-1");
+    const old = add("user", ".esp-skills", "worktrees", "run-2");
+    const elsewhere = add("elsewhere");
+    const pattern = join(base, "all", "{repo}", "worktrees");
+    const literal = join(base, "all", "shop", "worktrees");
+
+    const saved = [process.env.HOME, process.env.USERPROFILE];
+    process.env.HOME = process.env.USERPROFILE = user;
+    try {
+      const remove = (path, worktrees) =>
+        worktreeCleanup(path, worktrees).remove;
+      assert.equal(remove(current, { root: pattern }), true);
+      assert.equal(remove(old, { root: pattern }), true);
+      assert.equal(remove(elsewhere, { root: pattern }), false);
+      assert.match(
+        worktreeCleanup(elsewhere, { root: pattern }).reason,
+        /not under worktrees.root/
+      );
+      assert.equal(remove(current, { root: literal }), true);
+      assert.equal(remove(old, { root: literal }), false);
+      assert.equal(remove(current, {}), false);
+      assert.equal(remove(old, {}), false);
+      assert.equal(remove(current, { root: pattern, cleanup: "never" }), false);
+      assert.equal(remove(repo, { root: pattern }), false);
+    } finally {
+      ["HOME", "USERPROFILE"].forEach((key, i) => {
+        if (saved[i] === undefined) delete process.env[key];
+        else process.env[key] = saved[i];
+      });
+    }
   });
 });
 

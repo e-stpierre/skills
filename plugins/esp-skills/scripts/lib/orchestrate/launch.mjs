@@ -2,12 +2,13 @@
 // entry of the `child` commands. The rest of the orchestrator never knows how
 // a child was launched.
 //
-// `orchestrate.launcher` (or --launcher) chooses: `auto` uses the pool of
+// `orchestrate.launcher` (or --launcher) chooses: `background` (the default)
+// or `desktop` force one; `auto` uses the pool of
 // Desktop workers (launch-desktop.mjs) when the session has the Desktop
 // session tools (--session-tools), else background children
-// (launch-background.mjs); `desktop` and `background` force one. With no free
-// worker, or after a refused call, the unit gets a background child, and the
-// reason is logged as a decision.
+// (launch-background.mjs). With no free worker on the model of the unit, or
+// after a refused call, the unit gets a background child, and the reason is
+// logged as a decision.
 
 import { appendDecision } from "../../runs.mjs";
 import { configOf, runDirOf, stringOption } from "../ship/state.mjs";
@@ -65,13 +66,13 @@ export const CHILD_FLAGS = ["session-tools"];
 
 /**
  * The launcher of a start: `{ launcher, why }`. --launcher, else the launcher
- * of the run (init --launcher), else orchestrate.launcher, else auto; auto is
- * desktop with --session-tools.
+ * of the run (init --launcher), else orchestrate.launcher, else background;
+ * auto is desktop with --session-tools.
  */
 export function launcherOf(config, options, runLauncher = null) {
   const forced = stringOption(options.launcher);
   const setting =
-    forced ?? runLauncher ?? config.orchestrate?.launcher ?? "auto";
+    forced ?? runLauncher ?? config.orchestrate?.launcher ?? BACKGROUND;
   if (!LAUNCHERS.includes(setting))
     throw new OrchestrateError(
       `--launcher must be one of ${LAUNCHERS.join(", ")}`,
@@ -150,8 +151,8 @@ export function start(options, env = process.env) {
 
 /**
  * `child refused <unit> --call <call> --reason <text>`: a refused clear keeps
- * the worker out of the pool; a refused model or message gives the unit a
- * background child.
+ * the worker out of the pool; a refused message gives the unit a background
+ * child.
  */
 function refused(options, env) {
   const out = refusedCall(options, env);

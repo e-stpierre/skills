@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
@@ -347,6 +353,53 @@ describe("collect", () => {
     assert.equal(data.fan_out, false);
   });
 
+  test("a {repo} root gives the runs of every repository and the old location", () => {
+    const root = join(tmp, "all", "{repo}", "runs");
+    writeFileSync(
+      join(home, "config.json"),
+      JSON.stringify({ version: 1, runs: { root }, recap: { roots: [root] } })
+    );
+    const user = join(tmp, "user");
+    for (const [name, dir] of [
+      ["tea", join(tmp, "all", "shop", "runs")],
+      ["oven", join(tmp, "all", "lib", "runs")],
+      ["before", join(user, ".esp-skills", "runs")]
+    ])
+      makeRun(dir, {
+        date: "2026-11-09",
+        slug: name,
+        title: name,
+        workflow: "esp-ship",
+        repo: "o/shop",
+        status: "done"
+      });
+    const read = (...args) => {
+      const r = spawnSync(
+        process.execPath,
+        [RECAP, ...args, "--project-dir", tmp],
+        {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            ESP_SKILLS_HOME: home,
+            ESP_RUNS_NOW: NOW,
+            HOME: user,
+            USERPROFILE: user
+          }
+        }
+      );
+      assert.equal(r.status, 0, r.stderr);
+      return JSON.parse(r.stdout);
+    };
+    assert.deepEqual(
+      read("collect")
+        .runs.map((r) => r.title)
+        .sort(),
+      ["before", "oven", "tea"]
+    );
+    assert.equal(read("show", "2026-11-09-oven").run.title, "oven");
+  });
+
   test("filters by --since, --until, --last, --repo, --status and --risk", () => {
     seed();
     const ids = (...args) =>
@@ -668,6 +721,21 @@ describe("parent and child runs", () => {
     assert.equal(
       data.units[0].outcome,
       "The presets are published as a minor version."
+    );
+  });
+
+  test("show gives a unit once when the runs root has uppercase letters", (t) => {
+    mkdirSync(join(tmp, "Shop"));
+    const root = join(tmp, "shop");
+    if (!existsSync(root)) return t.skip("case-sensitive file system");
+    const { run_dir: parent } = runs(["create", "epic", "--root", root], NOW);
+    const unit = join(parent, "units", "u1");
+    runs(["create", "--run-dir", unit, "--parent", parent], NOW);
+    const out = recap("show", join(tmp, "Shop", "2026-11-10-epic"));
+    assert.equal(out.code, 0, out.stderr);
+    assert.deepEqual(
+      out.json().units.map((u) => u.id),
+      ["u1"]
     );
   });
 

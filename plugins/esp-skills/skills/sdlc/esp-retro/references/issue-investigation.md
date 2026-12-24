@@ -6,6 +6,7 @@ How to find the cause of each flag kind. Read the transcript behind a flag in sl
 
 - **`above_soft`, `above_hard`**: find what grew the context. List the agent's tool calls with the size of each result; large Bash outputs, whole-file reads and repeated reads of the same file are the usual causes. Check whether the agent was continued (`continuations`): a reused builder starts high
 - **`growth_above_cost`**: compare the milestone's growth with the other milestones of the same complexity. When most exceed the estimate, the estimate is wrong (see [context-budget.md](context-budget.md)); when one does, read what that builder did differently
+- **`compacted_again`**: the agent compacted twice or more. Find what filled its context (a search with no limit, several layers in one milestone, whole-file reads) and recommend the split. One compaction raises no flag
 - **`cut_subagent`**: find what ended it. When the main session ended at the same minute, the session was killed and took the agent with it. When the main session went on, look for a hand-over (`SendMessage` to an agent that had returned) or a stop. Report the minutes and context lost
 - **`usage_limit`, `api_error`**: read the error text (`--errors`). A usage limit names its reset time: count the iterations or sessions that started before it and failed at once. An overload is transient: check whether the session retried or ended
 - **`short_session`**: read its only lines. Usually an API error on the first call, or an iteration that found nothing to do

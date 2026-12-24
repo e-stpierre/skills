@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { flagsOf } from "../retro.mjs";
 import { projectSlug, transcriptUsage } from "../lib/transcript.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -177,6 +178,54 @@ describe("transcript usage", () => {
   });
 });
 
+describe("compactions", () => {
+  const compacted = (at) => ({
+    type: "system",
+    subtype: "compact_boundary",
+    timestamp: at
+  });
+  const records = [
+    user("2026-11-01T10:00:00Z", "Build M1"),
+    assistant("2026-11-01T10:01:00Z", "k1", usage(10000, 0, 0)),
+    assistant("2026-11-01T10:02:00Z", "k2", usage(350000, 0, 0)),
+    compacted("2026-11-01T10:03:00Z"),
+    {
+      ...user("2026-11-01T10:03:01Z", "This session is being continued"),
+      isCompactSummary: true
+    },
+    assistant("2026-11-01T10:04:00Z", "k3", usage(50000, 0, 0)),
+    user(
+      "2026-11-01T10:05:00Z",
+      "<task-notification>\n<status>completed</status>"
+    ),
+    assistant("2026-11-01T10:06:00Z", "k4", usage(70000, 0, 0))
+  ];
+
+  test("the dropped context counts, and a summary or a notice is no new work", () => {
+    const path = join(tmp, "compacted.jsonl");
+    jsonl(path, records);
+    const u = transcriptUsage(path, { subagent: true });
+    assert.equal(u.compactions, 1);
+    assert.equal(u.dropped_tokens, 300000);
+    assert.deepEqual(u.continuations, []);
+  });
+
+  test("only a second compaction is flagged", () => {
+    const agent = (compactions) => ({
+      session_id: "s",
+      peak_context: 1,
+      minutes: 5,
+      compactions,
+      dropped_tokens: 9,
+      subagents: []
+    });
+    const kinds = (n) =>
+      flagsOf([agent(n)], [], 300000, 400000).map((f) => f.kind);
+    assert.deepEqual(kinds(1), []);
+    assert.deepEqual(kinds(2), ["compacted_again"]);
+  });
+});
+
 describe("subagent transcripts", () => {
   const report = (at, id) => [
     assistant(
@@ -281,6 +330,52 @@ describe("collect", () => {
       "growth_above_cost",
       "probe_files"
     ]);
+  });
+
+  test("a run keeps the sessions that worked on it, and lists the others apart", () => {
+    const prompt = (id, minute, text, content) =>
+      jsonl(join(sessions, `${id}.jsonl`), [
+        user(`2026-11-02T10:0${minute}:00Z`, text),
+        assistant(
+          `2026-11-02T10:0${minute}:30Z`,
+          `${id}-m`,
+          usage(1, 1, 1),
+          content
+        )
+      ]);
+    const dir = join(tmp, "runs", "2026-11-02-tea");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "run.json"),
+      JSON.stringify({
+        id: "2026-11-02-tea",
+        type: "skill",
+        status: "done",
+        started_at: "2026-11-02T10:00:00Z",
+        ended_at: "2026-11-02T10:20:00Z"
+      })
+    );
+    prompt("t1", 1, "ship the tea", [
+      {
+        type: "tool_use",
+        id: "x",
+        name: "Bash",
+        input: { command: `node ship.mjs next --run-dir "${dir}"` }
+      }
+    ]);
+    prompt("t2", 2, "a question about something else");
+    prompt("t3", 3, `look at ${dir}-2`);
+    const out = collect("--run-dir", dir);
+    assert.deepEqual(
+      out.sessions.map((s) => s.session_id),
+      ["t1"]
+    );
+    assert.deepEqual(out.other_sessions.map((s) => s.session_id).sort(), [
+      "t2",
+      "t3"
+    ]);
+    assert.equal(out.runs[0].sessions_by, "run");
+    for (const id of ["t1", "t2", "t3"]) rmSync(join(sessions, `${id}.jsonl`));
   });
 
   test("--since and --until narrow the window of a run", () => {
@@ -469,10 +564,13 @@ describe("collect", () => {
     );
     assert.deepEqual(roles, {
       "orch-1": "orchestrator",
-      "other-1": null,
       "child-1": "child",
       "worker-1": "child"
     });
+    assert.deepEqual(
+      out.other_sessions.map((s) => s.session_id),
+      ["other-1"]
+    );
     const [run] = out.runs;
     const o = run.orchestrate;
     assert.equal(run.project, repo);

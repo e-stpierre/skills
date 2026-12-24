@@ -80,7 +80,13 @@ function cli(args, { input, now = NOW } = {}) {
     process.execPath,
     [SCRIPT, ...args, "--project-dir", project],
     {
-      env: { ...process.env, ESP_SKILLS_HOME: home, ESP_RUNS_NOW: now },
+      env: {
+        ...process.env,
+        ESP_SKILLS_HOME: home,
+        ESP_RUNS_NOW: now,
+        // Never the network: gh fails unless a test writes gh.mjs.
+        ESP_GH_CMD: JSON.stringify([process.execPath, join(root, "gh.mjs")])
+      },
       encoding: "utf8",
       input: input ?? ""
     }
@@ -1133,6 +1139,157 @@ describe("index", () => {
       ["2026-11-08-gamma", "2026-11-09-epic", "T01-child"]
     );
     assert.equal(cli(["index", "--root", runs, "--risk", "extreme"]).code, 2);
+  });
+});
+
+describe("a {repo} root", () => {
+  /** The CLI for a repository, with the user home in <root>/user. */
+  const inRepo = (name, args) => {
+    const dir = join(root, "src", name);
+    if (!existsSync(dir)) {
+      mkdirSync(dir, { recursive: true });
+      for (const git of [
+        ["init", "-q"],
+        ["remote", "add", "origin", `https://github.com/o/${name}.git`]
+      ])
+        assert.equal(spawnSync("git", git, { cwd: dir }).status, 0);
+    }
+    const user = join(root, "user");
+    const r = spawnSync(process.execPath, [SCRIPT, ...args], {
+      cwd: dir,
+      env: {
+        ...process.env,
+        ESP_SKILLS_HOME: home,
+        ESP_RUNS_NOW: NOW,
+        HOME: user,
+        USERPROFILE: user
+      },
+      encoding: "utf8"
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  };
+
+  beforeEach(() =>
+    writeFileSync(
+      join(home, "config.json"),
+      JSON.stringify({
+        runs: { root: join(root, "all", "{repo}", "runs") },
+        worktrees: { root: join(root, "all", "{repo}", "worktrees") },
+        recap: { roots: [join(root, "all", "{repo}", "runs")] }
+      })
+    )
+  );
+
+  test("create writes under the name of the repository, and root prints it", () => {
+    const runs = join(root, "all", "shop", "runs");
+    assert.equal(
+      inRepo("shop", ["create", "tea"]).run_dir,
+      join(runs, "2026-11-10-tea")
+    );
+    assert.deepEqual(inRepo("shop", ["root"]), {
+      runs_root: runs,
+      worktrees_root: join(root, "all", "shop", "worktrees")
+    });
+    const other = join(root, "src", "shop");
+    assert.equal(
+      inRepo("lib", ["root", "--project-dir", other]).runs_root,
+      runs
+    );
+  });
+
+  test("create records the origin over a wrong or missing name", () => {
+    const repoOf = (dir) => readJson(join(dir, "run.json")).repo;
+    const shop = join(root, "src", "shop");
+    assert.equal(repoOf(inRepo("shop", ["create", "a"]).run_dir), "o/shop");
+    assert.equal(
+      repoOf(
+        inRepo("shop", [
+          "create",
+          "b",
+          "--repo",
+          "wrong/name",
+          "--project-dir",
+          shop
+        ]).run_dir
+      ),
+      "o/shop"
+    );
+  });
+
+  test("with no user config, create writes to ~/.esp-skills/<repo>/runs", () => {
+    rmSync(join(home, "config.json"));
+    assert.equal(
+      inRepo("shop", ["create", "tea"]).run_dir,
+      join(root, "user", ".esp-skills", "shop", "runs", "2026-11-10-tea")
+    );
+  });
+
+  test("index lists the runs of every repository and the old location, once", () => {
+    const old = join(root, "user", ".esp-skills", "runs");
+    inRepo("shop", ["create", "tea"]);
+    inRepo("lib", ["create", "oven"]);
+    inRepo("lib", ["create", "before", "--root", old]);
+    const names = (out) => out.runs.map((r) => r.id).sort();
+    const all = ["2026-11-10-before", "2026-11-10-oven", "2026-11-10-tea"];
+    assert.deepEqual(names(inRepo("shop", ["index"])), all);
+    const pattern = join(root, "all", "{repo}", "runs");
+    assert.deepEqual(names(inRepo("lib", ["index", "--root", pattern])), all);
+  });
+
+  test("index lists a child run once when the repository directory has uppercase letters", (t) => {
+    mkdirSync(join(root, "all", "Shop"), { recursive: true });
+    if (!existsSync(join(root, "all", "shop")))
+      return t.skip("case-sensitive file system");
+    const parent = inRepo("shop", ["create", "epic"]).run_dir;
+    const unit = join(parent, "units", "u1");
+    inRepo("shop", ["create", "u1", "--run-dir", unit, "--parent", parent]);
+    for (const name of ["shop", "lib"])
+      assert.equal(inRepo(name, ["index"]).runs.length, 2, name);
+  });
+});
+
+describe("index of a run merged by a person", () => {
+  const PR = "https://github.com/o/shop/pull/7";
+  const gh = (state) =>
+    writeFileSync(
+      join(root, "gh.mjs"),
+      `process.stdout.write(JSON.stringify({ state: "${state}" }))`
+    );
+  const left = () => {
+    const dir = createRun();
+    const out = cli([
+      "update",
+      "--run-dir",
+      dir,
+      "--status",
+      "awaiting-human",
+      "--pr",
+      PR
+    ]);
+    assert.equal(out.code, 0, out.stderr);
+    return dir;
+  };
+  const index = () =>
+    cli(["index", "--root", join(root, "runs")], {
+      now: "2026-11-12T12:00:00.000Z"
+    }).json().runs[0].status;
+
+  test("marks it merged and keeps the time it ended", () => {
+    const dir = left();
+    const ended = readJson(join(dir, "run.json")).ended_at;
+    gh("MERGED");
+    assert.equal(index(), "merged");
+    const run = readJson(join(dir, "run.json"));
+    assert.equal(run.status, "merged");
+    assert.equal(run.ended_at, ended ?? "2026-11-12T12:00:00.000Z");
+  });
+
+  test("an open pull request, or no gh, changes nothing", () => {
+    left();
+    assert.equal(index(), "awaiting-human");
+    gh("OPEN");
+    assert.equal(index(), "awaiting-human");
   });
 });
 

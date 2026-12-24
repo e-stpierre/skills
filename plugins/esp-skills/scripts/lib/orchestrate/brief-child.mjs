@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readNotes } from "../../runs.mjs";
 import { replaceFile } from "../replace-file.mjs";
+import { originRepo } from "../roots.mjs";
 import { QUEUE_KINDS, readQueue } from "./queue.mjs";
 import { OrchestrateError } from "./state.mjs";
 import { quoteArg, SCRIPTS_DIR, unitRunDir } from "./units.mjs";
@@ -30,7 +31,7 @@ export const CHILD_KINDS = [
   "fix",
   "investigate"
 ];
-/** No brief is longer than this many lines. */
+/** No brief is longer than this many lines, the notes of its unit apart. */
 export const CHILD_BRIEF_MAX_LINES = 60;
 /** The statuses a child of each kind may report. */
 export const REPORT_STATUSES = {
@@ -53,6 +54,9 @@ export const SKILLS = {
   ship: "esp-skills:esp-ship",
   epic: "esp-skills:esp-epic"
 };
+
+/** The `--milestone` of a note that only the orchestrator reads. */
+export const ORCHESTRATOR_SCOPE = "orchestrator";
 
 const TASK_MAX_LINES = 10;
 const TASK_LINE_MAX = 300;
@@ -107,18 +111,18 @@ function readJsonl(path) {
 
 /**
  * The decisions and notes of the run that concern a unit: the decisions that
- * name it in their refs, the run-wide notes and its own, and the answers or
- * defaults of the queue items it raised or that block it. Newest last.
+ * name it in their refs, the run-wide notes, its `own` notes, and the answers
+ * or defaults of the queue items it raised or that block it. Newest last. A
+ * note for the orchestrator alone (ORCHESTRATOR_SCOPE) reaches no child.
  */
 export function relevantContext(runDir, unitId) {
   const decisions = readJsonl(join(runDir, "decisions.jsonl"))
     .filter((d) => Array.isArray(d.refs) && d.refs.includes(unitId))
     .map((d) => short(d.decision, 200));
-  const notes = readNotes(runDir)
-    .filter((n) => n.milestone === null || n.milestone === unitId)
-    .map((n) =>
-      short(`${n.from === "operator" ? "(owner) " : ""}${n.text}`, 300)
-    );
+  const all = readNotes(runDir);
+  const text = (n) => `${n.from === "operator" ? "(owner) " : ""}${n.text}`;
+  const notes = all.filter((n) => n.milestone === null).map(text);
+  const own = all.filter((n) => n.milestone === unitId).map(text);
   for (const item of readQueue(runDir)) {
     if (item.unit !== unitId && !item.blocks?.includes(unitId)) continue;
     if (item.status === "resolved" && item.answer) {
@@ -140,7 +144,7 @@ export function relevantContext(runDir, unitId) {
       );
     }
   }
-  return { decisions, notes };
+  return { decisions, notes, own };
 }
 
 /** The esp-ship arguments of a child, without its request. */
@@ -344,7 +348,10 @@ function render(unit, ctx, cap) {
   const context = [
     rules,
     ...listed("Decisions", ctx.decisions),
-    ...listed("Notes", ctx.notes)
+    ...listed("Notes", ctx.notes),
+    ...(ctx.own.length > 0
+      ? ["Notes for this unit:", ...ctx.own.map((t) => `- ${t}`)]
+      : [])
   ];
   const where = ctx.worktree
     ? `Work in ${pathArg(ctx.worktree)}${unit.settings?.branch ? `, on branch ${arg(unit.settings.branch)}` : ""}, made from the latest ${arg(ctx.base)} and set up.`
@@ -352,7 +359,7 @@ function render(unit, ctx, cap) {
   return [
     `# Brief: ${unit.id} ${short(unit.title, 100)}`,
     "",
-    `Kind ${unit.kind}, attempt ${ctx.attempt}${ctx.resume ? ", resumed" : ""}. ${where}`,
+    `Kind ${unit.kind}, attempt ${ctx.attempt}${ctx.resume ? ", resumed" : ""}. ${where}${ctx.repo ? ` Repository: ${ctx.repo}.` : ""}`,
     "",
     ...(ctx.prelude.length > 0 ? [...ctx.prelude, ""] : []),
     ...TEMPLATES[unit.kind](unit, ctx),
@@ -379,7 +386,8 @@ function render(unit, ctx, cap) {
  * `attempt` the number of this child for the unit; `epic` the epic of the
  * graph (its `index` holds the decisions and build rules); `alone` whether no
  * other unit runs beside it (D4), `away` whether the index is in another
- * repository, `merged` the milestones already merged; `decisions` and `notes` lists of lines;
+ * repository, `merged` the milestones already merged; `decisions`, `notes` and
+ * `own` (the notes of the unit, never cut) lists of lines; `repo` the owner/name;
  * `prelude` the lines of a first section, run before the work.
  */
 export function childBrief(unit, options) {
@@ -395,6 +403,7 @@ export function childBrief(unit, options) {
     attempt: options.attempt ?? 1,
     base: options.base ?? "main",
     epic: options.epic ?? null,
+    repo: options.repo ?? unit.repo ?? null,
     alone: options.alone ?? true,
     away: options.away ?? false,
     merged: options.merged ?? [],
@@ -407,13 +416,16 @@ export function childBrief(unit, options) {
       options.timeoutMinutes ?? unit.settings?.timeout_minutes ?? null,
     decisions: options.decisions ?? [],
     notes: options.notes ?? [],
+    own: options.own ?? [],
     // Lines the child runs before anything else (the worktree steps of a
     // Desktop worker), counted in the line budget
     prelude: options.prelude ?? []
   };
   for (let cap = FIRST_CAP; cap >= 0; cap--) {
     const lines = render(unit, ctx, cap);
-    if (lines.length <= CHILD_BRIEF_MAX_LINES) return `${lines.join("\n")}\n`;
+    // The notes of the unit are never cut, so they count for nothing here.
+    if (lines.length - ctx.own.length <= CHILD_BRIEF_MAX_LINES)
+      return `${lines.join("\n")}\n`;
   }
   throw new OrchestrateError(
     `The brief of ${unit.id} is longer than ${CHILD_BRIEF_MAX_LINES} lines`
@@ -433,7 +445,12 @@ export function writeChildBrief(unit, options) {
   const context = relevantContext(options.runDir, unit.id);
   const text = childBrief(unit, {
     ...options,
+    repo:
+      options.repo ??
+      unit.repo ??
+      (options.worktree ? originRepo(options.worktree) : null),
     decisions: options.decisions ?? context.decisions,
+    own: options.own ?? context.own,
     // Last, so a long list never cuts them.
     notes: [...(options.notes ?? context.notes), ...(options.released ?? [])]
   });

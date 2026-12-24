@@ -199,14 +199,17 @@ function parseMilestone(block, errors) {
     else if (milestone[key].length === 0)
       errors.push(`${where}: "#### ${label}" has no list items`);
   }
+  const heavy = [];
   milestone.validation = milestone.validation.map((item) => {
     const m = /^`([^`]+)`/.exec(item);
+    if (m && /^\s*\(heavy\)/i.test(item.slice(m[0].length))) heavy.push(m[1]);
     if (!m)
       errors.push(
         `${where}: validation item must start with a command in backticks: ${item}`
       );
     return m ? m[1] : item;
   });
+  if (heavy.length > 0) milestone.heavy = heavy;
   return milestone;
 }
 
@@ -1046,7 +1049,9 @@ export function importTaskList(text, { source = null, type, created } = {}) {
     // so an empty Validation is named by lint.
     validation: p.validation.flatMap((v) => {
       const m = /`([^`]+)`/.exec(v);
-      return m ? [m[1]] : [];
+      if (!m) return [];
+      const rest = v.slice(m.index + m[0].length);
+      return [/^\s*\(heavy\)/i.test(rest) ? `\`${m[1]}\` (heavy)` : m[1]];
     })
   }));
   const title = list.title || (source ? basename(source) : "Imported tasks");

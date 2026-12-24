@@ -4,6 +4,11 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { heldReason } from "../checks.mjs";
+import {
+  openFailuresPath,
+  readOpenFailures,
+  syncOpenFailures
+} from "../open-failures.mjs";
 import { collectRunArtifacts, readStepResults } from "../pr-body.mjs";
 import { appendDecision, now } from "../../runs.mjs";
 import { reviewLoop } from "./review-loop.mjs";
@@ -533,7 +538,54 @@ function defaultSummary(status, state, merge, built) {
   }
 }
 
-export function cmdOutcome(options) {
+/**
+ * Hand the checks still failing at the end of a run to the next run of the
+ * repository (open-failures.mjs): the carried ones, and on the inline track
+ * the `failing-check` items of the steps.
+ */
+function handOverFailures(dir, state, env) {
+  const path = join(dir, "state.json");
+  const milestones = existsSync(path) ? readJson(path) : {};
+  const carried = milestones.carried_failures ?? [];
+  const seen = new Set(carried.map((c) => c.command));
+  const found = (state.steps ?? [])
+    .flatMap((s) => s.discovered_items ?? [])
+    .filter(
+      (d) =>
+        d?.type === "failing-check" &&
+        typeof d.command === "string" &&
+        !seen.has(d.command)
+    )
+    .map((d) => ({ command: d.command, reason: d.title ?? d.evidence }));
+  return syncOpenFailures(
+    state.repo_dir ?? state.project_dir,
+    {
+      open: [...carried.filter((c) => c.status === "open"), ...found],
+      resolved: carried
+        .filter((c) => c.status !== "open")
+        .map((c) => c.command),
+      run: runJson(dir).id ?? null,
+      at: now(env).toISOString()
+    },
+    env
+  );
+}
+
+/** `open-failures [--clear <command>]`: what earlier runs left failing. */
+export function cmdOpenFailures(options, env = process.env) {
+  const dir = projectDirOf(options, null);
+  const clear = stringOption(options.clear);
+  const failures = clear
+    ? syncOpenFailures(
+        dir,
+        { resolved: [clear], at: now(env).toISOString() },
+        env
+      )
+    : readOpenFailures(dir, env);
+  return { path: openFailuresPath(dir, env), failures };
+}
+
+export function cmdOutcome(options, env = process.env) {
   const dir = runDirOf(options);
   const state = readState(dir);
   if (
@@ -544,10 +596,14 @@ export function cmdOutcome(options) {
       `--status must be one of ${OUTCOME_STATUSES.join(", ")}`,
       2
     );
-  return buildOutcome(dir, state, {
+  const left = handOverFailures(dir, state, env);
+  const outcome = buildOutcome(dir, state, {
     status: options.status,
     summary: stringOption(options.summary) ?? undefined,
     projectDir: projectDirOf(options, state),
     runRisk: runJson(dir).max_risk ?? null
   });
+  if (left.length > 0)
+    outcome.outputs = { ...outcome.outputs, open_failures: left };
+  return outcome;
 }

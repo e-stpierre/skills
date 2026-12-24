@@ -19,8 +19,8 @@
 // (status, summary, outputs) to the state file.
 //
 // The last stdout line is the outcome as JSON ({ status, summary, outputs }).
-// Exit codes: 0 done, awaiting-human (deadline reached) or waiting (--once),
-// 1 failed, 2 usage error.
+// Exit codes: 0 done, awaiting-human (deadline reached) or waiting (--once,
+// --max-seconds), 1 failed, 2 usage error.
 
 import { spawnSync } from "node:child_process";
 import {
@@ -296,16 +296,18 @@ function checkOnce(ctx, kind, spec, state) {
 /**
  * Poll until the condition is met (`done`), cannot be met (`failed`), or the
  * deadline passes (`awaiting-human`). With `once`, a single check that is not
- * met returns `waiting`. `ctx` carries `exec`, `client`, `now`, `sleep`, `log`
+ * met returns `waiting`; so does a wait still going after `maxSeconds`. `ctx` carries `exec`, `client`, `now`, `sleep`, `log`
  * and the optional `statePath`.
  */
 export async function waitFor(
   ctx,
   kind,
   spec,
-  { timeoutMinutes, intervalSeconds, once = false }
+  { timeoutMinutes, intervalSeconds, maxSeconds = null, once = false }
 ) {
   const { now, sleep, log = () => {}, statePath = null } = ctx;
+  const slice =
+    maxSeconds === null ? Infinity : now().getTime() + maxSeconds * 1000;
   const target = waitTarget(kind, spec);
   const state = openState(readJson(statePath), {
     kind,
@@ -369,7 +371,7 @@ export async function waitFor(
         `No success for ${subject} at the deadline (${state.deadline}), last: ${check.detail}. Check it, then wait again: a rerun starts a new deadline.`,
         { timed_out: true, ...check.extra }
       );
-    if (once)
+    if (once || now().getTime() >= slice)
       return outcome(
         "waiting",
         `Not yet: ${check.detail}. The deadline is ${state.deadline}.`,
@@ -379,7 +381,9 @@ export async function waitFor(
     log(
       `poll ${state.polls}: ${check.detail}, waiting until ${state.deadline}`
     );
-    await sleep(Math.min(intervalSeconds * 1000, remaining));
+    await sleep(
+      Math.min(intervalSeconds * 1000, remaining, slice - now().getTime())
+    );
   }
 }
 
@@ -401,6 +405,8 @@ Options:
                           deadline until the wait ends
   --timeout-minutes <n>   Deadline (default: orchestrate.wait.timeout_minutes, 60)
   --interval-seconds <n>  Poll interval (default: orchestrate.wait.interval_seconds, 30)
+  --max-seconds <n>       Return after n seconds even when not met, with status waiting:
+                          run it again with the same --state, which keeps the deadline
   --run-dir <path>        Read the config from the run snapshot
   --once                  Check once; status waiting when not met
 
@@ -408,7 +414,8 @@ Output (last stdout line, JSON): { status: done|awaiting-human|failed|waiting,
 summary, outputs: { kind, target, deadline, polls, exit_code?, output_tail?,
 pr?: { number, url, head } } }
 
-Exit codes: 0 done, awaiting-human (deadline reached) or waiting (--once);
+Exit codes: 0 done, awaiting-human (deadline reached) or waiting (--once,
+--max-seconds);
 1 failed; 2 usage error.
 
 Environment:
@@ -420,6 +427,7 @@ const COMMON = [
   "state",
   "timeout-minutes",
   "interval-seconds",
+  "max-seconds",
   "run-dir",
   "once",
   "help"
@@ -471,7 +479,10 @@ export function waitSettings(options, wait = {}) {
     intervalSeconds:
       options["interval-seconds"] !== undefined
         ? numberOption(options["interval-seconds"], "interval-seconds", 1)
-        : (wait.interval_seconds ?? DEFAULT_INTERVAL_SECONDS)
+        : (wait.interval_seconds ?? DEFAULT_INTERVAL_SECONDS),
+    ...(options["max-seconds"] !== undefined
+      ? { maxSeconds: numberOption(options["max-seconds"], "max-seconds", 1) }
+      : {})
   };
 }
 

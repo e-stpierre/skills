@@ -16,26 +16,26 @@ Take any task (a one-line fix, a feature prompt, a GitHub issue, a plan from `es
 
 ### Definitions
 
-- **`[-u|--resume]`** (optional): Continue the run in `--run-dir` from `ship.json`, with the flags recorded at its start. Retries what blocked the run: it lifts any stop or halt (for the merge guard too) and restores the phases it skipped, gives one more try to what exhausted its tries (the milestone, the inline gates, the final-gates fixer rounds, the gates after a base sync), tries again a cleanup that left something, reviews the branch again after a `critical-security` halt, and restarts the wall-time budget. `init --resume` logs each change as an operator decision. Fix the cause before resuming: the retry reads the last failures. `--model`, `--parallel` and `--reviewers` given with it replace the recorded ones. Fails when the run has no `ship.json`.
-- **`[-w|--worktree]`** (optional): Work in a task worktree under `worktrees.root`, so the current checkout stays untouched. Defaults to `ship.worktree` (`false`). A dirty working tree also runs in a task worktree, per `ship.dirty_tree` (`worktree`).
-- **`[-b|--branch <name>]`** (optional): Work on this branch: checked out when it exists locally, tracked when it exists on `origin`, else created from `origin/<base>`. Defaults to the current branch when it is not the base or the default branch and the working tree is clean (after the open pull request check, see [workspace.md](references/workspace.md)). Otherwise a new branch named per `branch.pattern`, in a task worktree when the tree is dirty or with `--worktree`.
+- **`[-u|--resume]`** (optional): Continue the run in `--run-dir` from `ship.json`, with the flags recorded at its start. It lifts any stop or halt and gives one more try to what exhausted its tries, so fix the cause first: the retry reads the last failures. `init --resume` logs each change as an operator decision. `--model`, `--parallel` and `--reviewers` given with it replace the recorded ones. Fails when the run has no `ship.json`.
+- **`[-w|--worktree]`** (optional): Work in a task worktree under `worktrees.root`, so the current checkout stays untouched. Defaults to `ship.worktree` (`false`); a dirty tree uses one too, per `ship.dirty_tree`.
+- **`[-b|--branch <name>]`** (optional): Work on this branch, created from `origin/<base>` when it does not exist. Defaults to the current branch when it is a clean task branch, else to a new one named per `branch.pattern` (see [workspace.md](references/workspace.md)).
 - **`[-P|--no-pr]`** (optional): Stop after the last commit and the internal review: no push, no pull request.
 - **`[-M|--no-merge]`** (optional): Stop after the pull request review fixes, with the pull request left open.
-- **`[-D|--draft]`** (optional): Open the pull request as a draft. Defaults to `pr.draft` (`false`). The pull request stays as opened: esp-ship never marks it ready, so a draft ends the task before the merge (esp-merge never merges a draft), with `awaiting-human` and the pull request left open.
-- **`[-l|--parallel]`** (optional): Build milestones whose dependencies are done and whose files do not overlap at the same time, each on its own branch and worktree, merged into the branch of the run once verified, even when `ship.parallel` would not. Without the flag, `ship.parallel` decides (`auto`: on when the plan has a batch of two or more such milestones and `worktrees.root` is usable). Recorded in `ship.json`, so a resume keeps it. In a harness without parallel subagents, the milestones of a batch are built one after another in the main tree, with the same gates (see [milestones.md](references/milestones.md)).
+- **`[-D|--draft]`** (optional): Open the pull request as a draft. Defaults to `pr.draft` (`false`). esp-ship never marks it ready, so a draft ends the task before the merge, with `awaiting-human`.
+- **`[-l|--parallel]`** (optional): Build independent milestones at the same time, each on its own branch and worktree, even when `ship.parallel` would not (`auto`: on when the plan has such a batch and `worktrees.root` is usable). Recorded, so a resume keeps it. See [parallel.md](references/parallel.md).
 - **`[-t|--track <track>]`** (optional): `inline` or `orchestrated`. Pins the track instead of letting triage pick it.
-- **`[-L|--plan-mode <mode>]`** (optional): `auto`, `skip` or `always`. `skip` uses no planning model: a plan file is reused, a task list imported, a small request runs inline, and a larger one gets a synthesized one-milestone plan. `always` generates a plan even for a small prompt. Defaults to `ship.plan_mode` (`auto`).
-- **`[-R|--review <mode>]`** (optional): `auto`, `internal`, `pr`, `both` or `none`. `internal` keeps only the internal review, `pr` only the bot review rounds, `none` drops both (the merge still needs green checks). `auto` keeps the bot review and decides the internal review after the build from the real diff (see review.md). Defaults to `ship.review_mode` (`auto`).
-- **`[-a|--model <model>]`** (optional): Builder model for every milestone: a tier (`trivial`, `low`, `medium` or `high`, resolved through `defaults.models.builder.<tier>`), a Claude Code alias (`opus`, `sonnet`, `haiku` or `fable`) or a harness model name (`gpt-5.5-codex`), see [model-selection.md](../../../references/model-selection.md). Overrides the complexity-based choice. The verifier keeps its role model. Recorded in `ship.json`, so a resume keeps it.
+- **`[-L|--plan-mode <mode>]`** (optional): `auto`, `skip` or `always`. `skip` uses no planning model (a larger request gets a synthesized one-milestone plan), `always` plans even a small prompt. Defaults to `ship.plan_mode` (`auto`).
+- **`[-R|--review <mode>]`** (optional): `auto`, `internal`, `pr`, `both` or `none`: the internal review, the bot review rounds, or both (the merge still needs green checks with `none`). `auto` keeps the bot review and decides the internal one from the real diff after the build. Defaults to `ship.review_mode` (`auto`).
+- **`[-a|--model <model>]`** (optional): Builder model for every milestone, in place of the complexity-based choice: a tier (`trivial`, `low`, `medium`, `high`), a Claude Code alias (`opus`, `sonnet`, `haiku`, `fable`) or a harness model name (`gpt-5.5-codex`). The verifier keeps its role model. Recorded, so a resume keeps it.
 - **`[-m|--max-rounds <n>]`** (optional): Pull request fix rounds. Defaults to `fix-review.max_rounds` (`3`).
 - **`[-r|--reviewers <name>...]`** (optional): Reviewer names from `fix-review.wait.reviewers` (`claude`, `codex`) or GitHub logins, repeated (`-r claude -r codex`) or comma-separated. Defaults to `fix-review.wait.default_reviewers`. Recorded in `ship.json`; given with `--resume`, it replaces the recorded reviewers.
-- **`[-i|--interactive <mode>]`** (optional): `off`, `plan` or `all`. `plan` approves the plan (or the inline approach), then runs on its own. `all` also stops at the internal review findings, before and after each pull request fix round, and before the merge. Defaults to `defaults.interactive` (`off`). Non-interactive sessions and subagents always use `off`.
+- **`[-i|--interactive <mode>]`** (optional): `off`, `plan` or `all`. `plan` approves the plan (or the inline approach), then runs on its own. `all` also stops at the review findings, around each fix round and before the merge. Defaults to `defaults.interactive` (`off`). Always `off` in non-interactive sessions and subagents.
 - **`[-d|--run-dir <path>]`** (optional): Run directory to use or to resume. Without it, the skill creates its run under `runs.root`. The config is frozen in `ship.json` on the first call.
-- **`[-p|--pr <url>]`** (optional): Adopt an open pull request (`https://<host>/<owner>/<repo>/pull/<n>`) instead of starting from a task: no triage, the inline track, its head branch checked out, then the review wait, the fix rounds and the merge. Context, implement and the pull request phase are skipped. Cannot be combined with `--no-pr` or `--track orchestrated`.
-- **`[-g|--merge-policy <policy>]`** (optional): Who merges the pull request: `auto` (esp-merge merges it), `human` (wait for a person to merge it, up to `merge.human_wait_minutes`) or `none` (skip the merge phase, with the pull request left open). Defaults to `ship.merge_policy` (`auto`).
-- **`[-c|--checks <mode>]`** (optional): `required` or `none-expected`. `none-expected` is for a pull request that runs no checks (for example one opened with `GITHUB_TOKEN`): the review wait and the merge do not wait for checks to register, while checks that do exist still block. Logged as a policy decision. Defaults to `required`.
-- **`[-T|--parent-run <path>]`** (optional): Run directory of a parent run (an orchestrating run that ships several units). Links both `run.json` files, and freezes the config from the parent `config.snapshot.json` with this repository's project config over it.
-- **`[-C|--project-dir <path>]`** (optional): Repository to ship in, when it is not the current one (for example a unit in a sibling repository). The preflight, the config, the run and every phase use it. Defaults to the git root of the current directory.
+- **`[-p|--pr <url>]`** (optional): Adopt an open pull request (`https://<host>/<owner>/<repo>/pull/<n>`) instead of starting from a task: no triage, the inline track, its head branch, then the review wait, the fix rounds and the merge. Not with `--no-pr` or `--track orchestrated`.
+- **`[-g|--merge-policy <policy>]`** (optional): Who merges: `auto` (esp-merge), `human` (wait for a person, up to `merge.human_wait_minutes`) or `none` (leave the pull request open). Defaults to `ship.merge_policy` (`auto`).
+- **`[-c|--checks <mode>]`** (optional): `required` or `none-expected`, for a pull request that runs no checks: the waits do not expect checks to register, while checks that exist still block. Defaults to `required`.
+- **`[-T|--parent-run <path>]`** (optional): Run directory of the run that orchestrates this one. Links both `run.json` files, and freezes the config from the parent snapshot with this repository's project config over it.
+- **`[-C|--project-dir <path>]`** (optional): Repository to ship in, for the preflight, the config, the run and every phase. Defaults to the git root of the current directory.
 - **`[context]`** (required unless resuming, adopting with `--pr`, or unless `--run-dir` names a run that already holds a plan): The task: a description, a GitHub issue URL or `#<number>`, or a path to a file that describes it (a plan, a task list, a PRD, a design document). Without it, a run started by `esp-plan` ships its plan.
 
 ### Values
@@ -47,14 +47,9 @@ If the line above holds no arguments or an unreplaced placeholder, read them fro
 ## Additional Resources
 
 - For triage (the track and the plan source), see [triage.md](references/triage.md): read it in step 5
-- Read each phase reference when `next` first reaches its phase (see Phase Map):
-  - For the plan phase, see [plan.md](references/plan.md)
-  - For the inline track (context and implement), see [inline.md](references/inline.md)
-  - For the milestone loop, see [milestones.md](references/milestones.md)
-  - For the internal review loop, see [review.md](references/review.md)
-  - For the pull request, the review wait, the fix rounds and the merge, see [pr-tail.md](references/pr-tail.md)
-  - For the branch, the worktree and the preflight of the tree, see [workspace.md](references/workspace.md)
-  - For the gate commands, the scoped checks and the final gates, see [gates.md](references/gates.md)
+- The reference file of each phase is in the Phase Map: read it when `next` first reaches the phase, never before. A file read early stays in the context of this session for the whole run
+- For the checkpoints, see [checkpoints.md](references/checkpoints.md): read it only in `plan` or `all` mode
+- For the final report, see [report.md](references/report.md): read it in step 10
 - For the classes, the stop conditions, asking outside an interactive session and the reply every subagent ends with (Replies), see [decision-policy.md](../../../references/decision-policy.md): read it before asking, halting, or acting on the first subagent reply
 - For the subagent models, see [model-selection.md](../../../references/model-selection.md): read it when `next` gives no model, or a model that is not an alias of the harness
 - For `summary.md`, see [summary-template.md](../../../references/summary-template.md): read it in step 9
@@ -94,17 +89,9 @@ If a command exits with code 1 (invalid config), report its error and stop. If i
 
 ### Task State
 
-`scripts/ship.mjs` owns `<run-dir>/ship.json`, and `ship.mjs milestone <cmd>` owns `<run-dir>/state.json`. Every command takes `--run-dir <path>`. `node "../../../scripts/ship.mjs" --help` lists every command with its options. The ones with rules of their own:
+`scripts/ship.mjs` owns `<run-dir>/ship.json`, and `ship.mjs milestone <cmd>` owns `<run-dir>/state.json`. Every command takes `--run-dir <path>`. `node "../../../scripts/ship.mjs" --help` lists every command with its options.
 
-- **`budget`**, **`scope`**, **`gate-failure`**, **`switch-track`**: the inline limits and the move to the orchestrated track (see inline.md)
-- **`workspace`**, **`worktree`**: see workspace.md
-- **`final-gates`**: see gates.md
-- **`base-sync`**: brings a moved base into the branch before the pull request, see pr-tail.md
-- **`cleanup`**: tidies the local repository once the pull request merged, see pr-tail.md
-- **`review-gate`**: see review.md
-- **`milestone <cmd>`**: see milestones.md
-- **`record <step>`**: the phase skills and the builders record their own step under esp-ship
-- **`stop`**, **`halt`**: both print the state as JSON
+The reference file of each phase gives the commands it needs, with their rules. `stop` and `halt` both print the state as JSON.
 
 `next` actions:
 
@@ -112,31 +99,23 @@ If a command exits with code 1 (invalid config), report its error and stop. If i
 - **`review-gate`**: run `ship.mjs review-gate`, then `next` again (see review.md)
 - **`complete`**: the internal review loop ended. Record `phase review --status done`
 - **`halt`**: run `ship.mjs halt` with its `key` and `reason`
-- **`pause`**: the session budget is reached (see Session Budget). Run `ship.mjs stop --status paused --reason <reason>`, then go to the outcome
 - **`stop`**: run `ship.mjs stop` with its `status` and `reason`
 - **`cleanup`**: the pull request merged, or may have since the run ended (a resume). Run `ship.mjs cleanup` from `cwd`, then `next` again (see Cleanup in pr-tail.md)
 - **`finish`**: every phase ended: go to the outcome
-
-### Session Budget
-
-This session holds every phase reply and milestone loop step, so its own context grows with the run. Before each phase and each milestone, `next` and `milestone next` measure it when they get `--session-id <id>`, and return `pause` when its context plus `ship.session.step_tokens` (`25000`) would pass `ship.session.limit_tokens` (`350000`). The run then stops as `paused`, and a fresh session continues it with `--resume`: the state, the decisions, the notes and the committed milestones carry over.
-
-- In Claude Code, pass `--session-id ${CLAUDE_SESSION_ID}` to `next` and `milestone next` when this skill runs in a main session.
-- Pass no session ID in a subagent, with `--parent-run` (the parent run owns the session), or in a harness that writes no session transcript: nothing is measured and nothing pauses.
 
 ### Phase Map
 
 - **`context`, `implement`** (inline track): in this session, see [inline.md](references/inline.md)
 - **`plan`** (orchestrated track): see [plan.md](references/plan.md)
 - **`branch`**: see [workspace.md](references/workspace.md). With an adopted pull request (`next` gives `pr`), the branch is its head branch (see Adopted Pull Request there)
-- **`build`** (orchestrated track): the milestone loop in this session, see [milestones.md](references/milestones.md)
+- **`build`** (orchestrated track): the milestone loop in this session, see [milestones.md](references/milestones.md), and [parallel.md](references/parallel.md) only when `milestone next` returns a `batch` or a `worktree`
 - **`final-gates`** (orchestrated track): the full gates once in this session, see [gates.md](references/gates.md)
 - **`review`** with `sub: review` or `sub: review-fix`: see [review.md](references/review.md)
 - **`pr`** (it starts with the base sync), **`fix-review`** (each round starts with the `fix-review-wait` step; `checks_grace_seconds` when given goes to the wait), **`merge`** (`merge_policy` picks esp-merge or the human merge wait): see [pr-tail.md](references/pr-tail.md)
 
 ### Phase Subagents
 
-Delegate each subagent phase to a subagent with a fresh context window, briefed with the phase prompt below, with the `model` and `effort` from `next` (pass no model when it is `inherit`; model-selection.md maps a value to the harness). Record it with `runs.mjs update --model <role>=<model>[:<effort>]`. Run it in the foreground and wait for its reply.
+Delegate each subagent phase to a subagent with a fresh context window, briefed with the phase prompt below, with the `model` and `effort` from `next` (pass no model when it is `inherit`; model-selection.md maps a value to the harness). Record it with `runs.mjs update --model <role>=<model>[:<effort>]`. It runs in the background: wait for its completion notice, with nothing else to do meanwhile, then read its reply.
 
 - In Claude Code, use the `general-purpose` agent type, with its `model` and `effort` parameters.
 - Without subagents, follow the phase prompt in this session: read the phase skill and run its Instructions with the same arguments and interactive mode off, then act on its reply exactly as on a subagent reply. The gates, the checkpoints and the step records stay the same.
@@ -146,8 +125,9 @@ The prompt is self-contained:
 ```markdown
 You run one phase of an esp-ship task. Read <plugin-root>/skills/<path>/SKILL.md and follow its Instructions as if
 invoked with: <arguments>. Paths in that file are relative to its directory.
-Work in <cwd>. You are a subagent: return any question in your reply (interactive mode off); wait in the foreground, at most
-10 minutes per command, when the skill says to wait in the background.
+Work in <cwd>. You are a subagent: return any question in your reply (interactive mode off); keep each command under
+170 seconds, since the harness moves a longer one to the background. When the skill says to wait in the background, wait in
+slices instead: `--max-seconds 170` when the script has it, again while it prints that it is still waiting.
 <extra context>
 End with the reply that file's Output Guidance describes (Status, Summary, ... lines), and nothing after it.
 ```
@@ -166,16 +146,6 @@ In Claude Code, they are the `esp-skills:esp-builder` and `esp-skills:esp-verifi
 - Open pull request review items end the task with `awaiting-human` and the pull request left open.
 - A merge that did not end `merged` or `done` never goes to `ship.mjs stop` directly: run `ship.mjs pr-loop --after merge` (see Merge in [pr-tail.md](references/pr-tail.md)). It sends failing checks, unresolved threads and requested changes back to a fix round while attempts are left, and records the stop otherwise.
 
-### Interactive Checkpoints
-
-Only in `plan` or `all` mode (step 1 resolves the mode to `off` in a non-interactive session or in a subagent). This session does the asking: it asks the user, with the session's question tool if it has one, otherwise in plain text, one question at a time with the recommended answer first. It logs each answer with `runs.mjs decision` (`source: operator`), and passes it to the next subagent in its prompt:
-
-- **After the plan, or after the inline context phase** (`plan`, `all`): approve the plan (title, milestones, risks, open questions) or the approach and the files, or give feedback. Feedback runs the plan again with `--amend`
-- **Before each internal fix** (`all`): the findings by class (`outputs.by_class` of the `review-<N>` step in `ship.json`, details in its `outputs.findings_path`). Fix as recommended, or choose for the B items
-- **Before each pull request round** (`all`): the review items and failing checks of the round, classified per decision-policy.md and shown by class. Ask for each B-Decide item (its options, the recommended one first) and each B-Scope item (defer, fix now, reject), then pass the answers to the fixer (see Fix Rounds in [pr-tail.md](references/pr-tail.md))
-- **After each pull request round** (`all`): the round recap (fixed, rejected, deferred). Continue, or stop with the pull request open
-- **Before the merge** (`all`): merge now, or stop with the pull request open
-
 ### User Messages
 
 A message the user sends while the task runs is read at the next phase or milestone boundary. Record it with `runs.mjs notes --append <text> --from operator` (add `--milestone <id>` when it concerns one milestone only): every later builder reads it from `notes.md` at the start of its milestone. Pass it also to the next phase subagent in `<extra context>`, or apply it in this session on the inline track. A message that says to stop is `ship.mjs halt --key scope-change` (or `destructive-action` when it names one). A message that changes the plan runs the plan phase again with `--amend` and the message before the next milestone (see Amending in [plan.md](references/plan.md)). On the inline track, a message that widens the task is a `design` escalation (see inline.md).
@@ -188,45 +158,11 @@ A message the user sends while the task runs is read at the next phase or milest
 4. **Resolve the run**: with `--run-dir`, use it (`runs.mjs create --run-dir <path>` is a no-op on an existing run). Otherwise `runs.mjs create <slug> --title <task title> --workflow esp-ship --repo <owner/name or repo path> --project-dir <repo-root>`, adding `--parent <parent-run>` with `--parent-run`, so the parent lists the run from the start. Resolve the base: with `--pr`, its base branch (`gh pr view <url> --json baseRefName`), else `pr.base`, else the default branch of `<repo-root>`. Done when the run directory exists and the base is named.
 5. **Triage** (new runs only, never with `--pr`: the adopted pull request pins the inline track): run `ship.mjs triage` on the request (or, without `[context]`, on the plan of the run) and pick the track and the plan source (see [triage.md](references/triage.md)). Done when `ship.mjs triage --record` has logged the choices. With `nothing_to_do`, skip to step 9 with the triage facts (`result` of `--record`, also in `<run-dir>/triage.json`).
 6. **Initialize**: `ship.mjs init --request <request text> --track <track> --base <base> --project-dir <repo-root>`, with `--plan-source <source>` from triage, `--plan-mode` and `--review-mode` when given, and the long form of each other flag that was given (`--no-pr`, `--no-merge`, `--draft`, `--worktree`, `--parallel`, `--model`, `--max-rounds`, `--interactive`, `--reviewers`, `--merge-policy`, `--checks`, `--parent-run`). Without `[context]`, leave `--request` out: `init` takes the plan title. With `--pr`, run `ship.mjs init --pr <url> --base <base> --project-dir <repo-root>` with the other flags and no `--track` or `--plan-source`: the request defaults to `Adopt <url>`. For a resume, run `ship.mjs init --resume` without `--request`, adding `--model`, `--parallel` and `--reviewers` when given. When the printed `phases` have no `branch`, the current branch must not be the default branch: stop with `status: failed` otherwise. Done when `init` prints the state.
-7. **Loop**: run `ship.mjs next` (with `--session-id`, see Session Budget) and act on `action` (see Task State and Phase Map). Before each phase, handle user messages and the interactive checkpoints. Done when `next` returns `finish`.
+7. **Loop**: run `ship.mjs next` and act on `action` (see Task State and Phase Map). Before each phase, handle user messages and, in `plan` or `all` mode, the checkpoints. Done when `next` returns `finish`.
 8. **Outcome**: `ship.mjs outcome`. Pass `--summary` when the default one does not say enough. Done when it prints the outcome JSON.
 9. **Summary and run status**: write `<run-dir>/summary.md` per the summary template (`workflow: esp-ship`, the track in the outcome, `status` is the outcome status), from the outcome and `decisions.jsonl`, naming the workspace (`outputs.workspace`) and each skipped phase with its reason (`outputs.skipped_phases`, `outputs.review_gate`), until `runs.mjs check` passes on it. Set `runs.mjs update --status` to the outcome status (`merged`, `done`, `awaiting-human`, `paused`, `halted`, `failed`).
-10. **Report** (see Output Guidance), ending with the reply.
+10. **Report** per [report.md](references/report.md), ending with the reply.
 
 ## Output Guidance
 
-A short report, then the reply of decision-policy.md (Replies), built from the outcome. Orchestrated track:
-
-```markdown
-### Ship: Add OAuth login (orchestrated)
-
-- **Plan**: plan.md v1, 3 milestones (approved)
-- **Branch**: feature/oauth-login from main
-- **Build**: M1 1a2b3c4, M2 5d6e7f8 (2 attempts), M3 9a8b7c6 (gates: test pass, lint pass)
-- **Internal review**: 2 rounds; 3 fixed, 1 rejected (D006); clean on round 2
-- **PR**: https://github.com/o/r/pull/42; claude reviewed it; 1 round, 2 fixed
-- **Merge**: squash (the only method the repository allows); remote branch deleted
-- **Cleanup**: on main at 9b8e7d6; local branch and task worktree removed
-- **Summary**: ~/.esp-skills/runs/2026-11-10-oauth-login/summary.md
-```
-
-```markdown
-Status: done
-Commit: 9b8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b2a1f0e
-Summary: Merged "Add OAuth login" (3 of 3 milestones): https://github.com/o/r/pull/42 with squash.
-```
-
-Inline track:
-
-```markdown
-### Ship: Add a --json flag to the status command (inline)
-
-- **Branch**: feature/status-json from main
-- **Commit**: 4f2a9c1 Add --json flag to the status command (gates: test pass, lint pass)
-- **PR**: https://github.com/o/r/pull/43; claude reviewed 4f2a9c1; 2 fixed, 1 rejected (D004)
-- **Merge**: squash; remote branch deleted
-- **Cleanup**: on main at 2c3d4e5; local branch removed
-- **Summary**: ~/.esp-skills/runs/2026-11-10-status-json/summary.md
-```
-
-For a `partial` or `failed` cleanup, name what stayed and why (`outputs.cleanup.steps`). For a pull request left open for a person to merge, say that `ship.mjs cleanup --run-dir <run-dir>`, or the esp-ship skill with `--resume`, tidies the checkout after the merge. For a track switch, name the trigger and the reason. For a halt or `awaiting-human`, name the phase, the blocker, the pull request (left open), and what would unblock it: the next step is to fix the cause, then run the esp-ship skill with `--resume --run-dir <run-dir>`. For `paused`, name the session context and the phase or milestone the run stopped before, and give the same resume command for a fresh session; the reply status is `paused`.
+A short report, then the reply of decision-policy.md (Replies: `Status:`, `Commit:`, `Summary:`), both built from the outcome. The report names the plan, the branch, the commits with their gates, the reviews, the pull request, the merge, the cleanup and the summary path, one bullet each: see [report.md](references/report.md) for its form on each track and for a run that did not merge.

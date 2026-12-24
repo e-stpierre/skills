@@ -10,6 +10,20 @@ node "../scripts/runs.mjs" <command> --run-dir <path> [options]
 
 ## Location
 
+Runs and task worktrees are grouped per repository, and the config file stays at the root:
+
+- `~/.esp-skills/config.json`
+- `~/.esp-skills/<repo>/runs/<YYYY-MM-DD>-<slug>` (`runs.root`, default `~/.esp-skills/{repo}/runs`)
+- `~/.esp-skills/<repo>/worktrees/<name>` (`worktrees.root`, default `~/.esp-skills/{repo}/worktrees`)
+
+`{repo}` in `runs.root`, `worktrees.root` and `recap.roots` stands for the name of the repository: the last segment of its `origin` URL without `.git`, else the directory name of its main checkout, so a linked worktree has the same name. It is lowercase, with every character outside `a-z0-9._-` replaced by `-`, and `no-repo` outside a git repository. Repositories with the same name share a directory, and `repo` in `run.json` tells their runs apart. A root without `{repo}` is used as it is. The config and its frozen snapshot keep the placeholder, so to get the resolved `runs_root` and `worktrees_root` of a repository, run:
+
+```bash
+node "../scripts/runs.mjs" root --project-dir <repo-root>
+```
+
+The commands that read across repositories (`runs.mjs index`, `recap.mjs`, `orchestrate.mjs health`) cover the runs of every repository. With a `{repo}` root, the old locations from before the placeholder are still used: runs in `~/.esp-skills/runs` are read, and worktrees in `~/.esp-skills/worktrees` are cleaned up. Nothing is moved.
+
 - **Standalone run**: the top-level skill (for example `esp-ship`) runs `runs.mjs create <slug>`, which creates `<runs.root>/<YYYY-MM-DD>-<slug>` (a `-2`, `-3` suffix when the name is taken) and owns the run
 - **Child skill**: the owner passes `--run-dir <path>` to the skills it calls (esp-plan, esp-review, esp-fix-review, esp-merge, esp-pr). `runs.mjs create --run-dir` finds the existing `run.json` and leaves it alone, so a child never assumes whether it owns the run
 - **Parent and child runs**: `runs.mjs create --parent <dir>` links a run to the parent run in `<dir>` both ways: the child `run.json` `parent` gets the parent ID, and the parent `run.json` `children` gets one `{ id, path }` entry for the child (skipped when that ID is already listed). It also links an existing run, so a repeated create keeps one entry. A parent with no `run.json` exits 1 before anything is written for the child, and a child that already has another parent is refused. `runs.mjs update` never sets `parent`
@@ -23,7 +37,8 @@ node "../scripts/runs.mjs" <command> --run-dir <path> [options]
 | `run.json`                       | `runs.mjs create`, `update`; `decision` and `ship.mjs record` raise `max_risk` | ID, type, title, owning workflow or skill, repository, base, branch, worktree, PR, `parent` and `children` (see Location), status, `max_risk`, `started_at`, `updated_at`, `ended_at`, models, budgets used (see Budgets)                                                                                                                               |
 | `decisions.jsonl`                | `runs.mjs decision`, and the scripts that log their own choices                | One decision per line, append-only                                                                                                                                                                                                                                                                                                                      |
 | `plan.md`, `plan.v<N>.md`        | esp-plan                                                                       | The plan (format 1, see [plan-format.md](./plan-format.md)); each amendment is a new version, logged as one decision                                                                                                                                                                                                                                    |
-| `ship.json`                      | `ship.mjs` only                                                                | esp-ship state: track, phases, workspace, review gate, final gates, frozen config, `session_usage`, the `steps` list (`ship.mjs record <step>`), `final` (the commits and files of the run, kept before the cleanup) and `cleanup`                                                                                                                      |
+| `ship.json`                      | `ship.mjs` only                                                                | esp-ship state: track, phases, workspace, review gate, final gates, frozen config, the `steps` list (`ship.mjs record <step>`), `final` (the commits and files of the run, kept before the cleanup) and `cleanup`                                                                                                                                       |
+| `open-failures.json`             | `ship.mjs outcome`, `milestone carry`, `open-failures`                         | One file per repository, not per run, beside its `runs/` directory: the checks a run left failing, with their repository (`repo`), command, reason and the runs that met them. Repositories of the same name share the file, and each one reads only its own. The next run imports them                                                                 |
 | `state.json`                     | `ship.mjs milestone` only                                                      | Milestone loop state of the orchestrated track: the last verifier failures and progress lines for a retry, each milestone's `usage`, `carried_failures`, and `task_worktrees` (the branch and worktree of each parallel task that did not land yet)                                                                                                     |
 | `triage.json`                    | `ship.mjs triage --record`                                                     | Detected input kind, plan source and track                                                                                                                                                                                                                                                                                                              |
 | `notes.md`                       | `runs.mjs notes --append`                                                      | Shared run notes and operator lines (see Notes)                                                                                                                                                                                                                                                                                                         |
@@ -46,6 +61,15 @@ node "../scripts/runs.mjs" <command> --run-dir <path> [options]
 | `units/<id>/`                    | esp-ship, with `--parent-run`, or the child of a unit                          | The run directory of each unit of an esp-orchestrate run that has no fixed one: a full esp-ship run for a pull request unit, `result.md` for an investigation. An epic unit runs in `<runs.root>/<epic-slug>-<NN>` instead (see Location)                                                                                                               |
 | `pr-body.md`, `pr-coverage.json` | The session, per [pr-description.md](./pr-description.md)                      | The pull request description, and the decision and follow-up keys it lists or leaves out, with the reason                                                                                                                                                                                                                                               |
 | `summary.md`                     | The owning skill, per [summary-template.md](./summary-template.md)             | Flat frontmatter and the run summary                                                                                                                                                                                                                                                                                                                    |
+
+## Retention
+
+Only the esp-cleanup skill (`scripts/cleanup.mjs`) deletes run files, for the runs of every repository. Both ages count from the end of the run (`ended_at`), and `0` keeps forever:
+
+- **`runs.heavy_retention_days`** (`14`): everything but the base files is deleted. The base files are `run.json`, `ship.json`, `state.json`, `triage.json`, `orchestrate.json`, `graph.json`, `config.snapshot.json`, `decisions.jsonl`, `queue.jsonl`, `summary.md`, `notes.md`, `request.md`, `result.md`, `ask-orchestrator.md`, the plan versions and `review-<N>.json` and `.md`, in the run and in its `units/<id>` and `tasks/<id>`
+- **`runs.retention_days`** (`365`): the whole run directory is deleted
+
+A run is kept whole while it, one of its child runs or its parent is not finished.
 
 ## Field Checks
 
@@ -71,8 +95,7 @@ The writers check only what readers rely on; unknown fields are allowed, so a wr
 esp-ship measures the context and tokens of its agents from their Claude Code transcripts (other harnesses write none, and nothing is recorded):
 
 - **`state.json`** `milestones.<id>.usage`: `builder` (`agent_id`, `continued`, `start_context`, `end_context`, `growth`, `peak_context`, `output_tokens`, `cache_read_tokens`, `minutes`), recorded by `milestone agent`, and `verifier` (the same totals), recorded by `milestone finish --verifier-agent-id`. `growth` is the context the milestone added to its builder: the learned reuse cost is its median
-- **`ship.json`** `session_usage`: the main session's `context`, `peak_context` and `limit`, recorded by `next` and `milestone next` with `--session-id`
-- **`run.json`** `budgets_used`: `peak_context.builder`, `peak_context.verifier`, `peak_context.session`, `output_tokens.builder`, `output_tokens.verifier` and `cache_read_tokens.builder`, each a number; `runs.mjs update --budget <name>=<n>` sets one
+- **`run.json`** `budgets_used`: `peak_context.builder`, `peak_context.verifier`, `output_tokens.builder`, `output_tokens.verifier` and `cache_read_tokens.builder`, each a number; `runs.mjs update --budget <name>=<n>` sets one
 
 The esp-retro skill reads them, with the transcripts, to check a run against its context budget.
 
@@ -86,6 +109,7 @@ Writers of `decisions.jsonl`, `notes.md` and `run.json` hold a lock file next to
 - `scripts/ship.mjs --help`: esp-ship triage, tracks, phases, milestone state, gates, review and PR loops, step records and outcome
 - `scripts/review.mjs --help`, `scripts/fix-review.mjs --help`, `scripts/wait-for-review.mjs --help`, `scripts/merge-ready.mjs --help`: the review, fix-review, wait and merge steps
 - `scripts/recap.mjs --help`: esp-recap run selection, digests, risk report and Q&A sources
+- `scripts/cleanup.mjs --help`: the deletion of old run files
 - `scripts/orchestrate.mjs --help`: esp-orchestrate state, intake, scheduling, child sessions, events, recording a unit (with its housekeeping), waits, the queue, resume and outcome
 - `scripts/wait-for.mjs --help`: the command and pull request waits, with the persisted clock
 - `scripts/housekeep.mjs --help`: the git housekeeping of a checkout after a merge

@@ -619,6 +619,23 @@ describe("waitForReview", () => {
     assert.match(result.summary, /5 time/);
   });
 
+  test("with only checks pending, it polls at most every 60 seconds", async () => {
+    const waiting = {
+      reviews: [codexReview(HEAD)],
+      checks: [{ name: "ci", bucket: "pending" }]
+    };
+    const done = {
+      reviews: [codexReview(HEAD)],
+      checks: [{ name: "ci", bucket: "pass" }]
+    };
+    const clock = fakeClock();
+    await waitForReview(baseOptions({ checks: true }), {
+      client: fakeClient([waiting, waiting, waiting, done]),
+      ...clock
+    });
+    assert.deepEqual(clock.sleeps, [60_000, 60_000, 60_000]);
+  });
+
   test("--once checks a single time", async () => {
     const client = fakeClient([{}]);
     const clock = fakeClock();

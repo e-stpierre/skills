@@ -7,9 +7,6 @@
 // - Learned cost: the median context growth of the milestones this run
 //   measured, which raises the configured `ship.reuse.cost` when the real
 //   milestones cost more.
-// - Session budget: the context of the main session, measured from its own
-//   transcript (`--session-id`), against `ship.session.limit_tokens`: past
-//   it, `next` returns `pause` and a fresh session resumes the run.
 // - Probes: throwaway `zz-*` files a killed builder left in the tree.
 //
 // Without transcripts (another harness, an unknown ID) every measure is null
@@ -17,15 +14,9 @@
 
 import { existsSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
-import { cmdUpdate, now } from "../../runs.mjs";
-import { lines, tryGit, updateState as updateShipState } from "./state.mjs";
-import {
-  findTranscript,
-  measuredSessionContext,
-  transcriptUsage
-} from "./transcript.mjs";
-
-export const SESSION_DEFAULTS = { limit_tokens: 350000, step_tokens: 25000 };
+import { cmdUpdate } from "../../runs.mjs";
+import { lines, tryGit } from "./state.mjs";
+import { findTranscript, transcriptUsage } from "./transcript.mjs";
 
 /** Compact usage of subagent `agentId` from its transcript, or null. */
 export function agentUsage(agentId, { projectDir, env = process.env } = {}) {
@@ -37,6 +28,8 @@ export function agentUsage(agentId, { projectDir, env = process.env } = {}) {
     first_context: u.first_context,
     end_context: u.last_context,
     peak_context: u.peak_context,
+    compactions: u.compactions,
+    dropped_tokens: u.dropped_tokens,
     output_tokens: u.output_tokens,
     cache_read_tokens: u.cache_read_tokens,
     minutes: u.minutes
@@ -46,10 +39,26 @@ export function agentUsage(agentId, { projectDir, env = process.env } = {}) {
 /**
  * The builder usage of one run of milestone `id`: its growth is the context
  * it added for this milestone, from its first call (a fresh builder) or from
- * the context it had when it was handed this milestone (a continued one).
+ * the context it had when it was handed this milestone (a continued one),
+ * plus what the compactions in between dropped. `compactions` and
+ * `dropped_tokens` count this milestone only; `totals` holds those of the
+ * agent, which the next milestone of a continued builder starts from.
  */
-export function builderRunUsage(usage, { continued, previousEnd, complexity }) {
+export function builderRunUsage(
+  usage,
+  { continued, previousEnd, previousTotals, complexity }
+) {
   if (!usage) return null;
+  const totals = {
+    compactions: usage.compactions ?? 0,
+    dropped_tokens: usage.dropped_tokens ?? 0
+  };
+  const since = (key) =>
+    Math.max(
+      0,
+      totals[key] - ((continued ? previousTotals?.[key] : null) ?? 0)
+    );
+  const dropped = since("dropped_tokens");
   const start =
     continued && Number.isInteger(previousEnd)
       ? previousEnd
@@ -60,7 +69,10 @@ export function builderRunUsage(usage, { continued, previousEnd, complexity }) {
     continued,
     complexity,
     start_context: start,
-    growth: Math.max(0, usage.end_context - start)
+    compactions: since("compactions"),
+    dropped_tokens: dropped,
+    totals,
+    growth: Math.max(0, usage.end_context - start + dropped)
   };
 }
 
@@ -105,8 +117,8 @@ export function learnedCost(state, complexity) {
   return median(growths);
 }
 
-/** run.json budgets_used from the usage recorded in state.json and ship.json. */
-export function runBudgets(state, ship) {
+/** run.json budgets_used from the usage recorded in state.json. */
+export function runBudgets(state) {
   const out = {};
   const byAgent = (role) => {
     const agents = new Map();
@@ -138,8 +150,6 @@ export function runBudgets(state, ship) {
         0
       );
   }
-  const session = ship?.session_usage?.peak_context;
-  if (Number.isInteger(session)) out["peak_context.session"] = session;
   return out;
 }
 
@@ -148,87 +158,6 @@ export function writeRunBudgets(dir, budgets, env = process.env) {
   const pairs = Object.entries(budgets).map(([k, v]) => `${k}=${v}`);
   if (pairs.length === 0 || !existsSync(join(dir, "run.json"))) return;
   cmdUpdate({ "run-dir": dir, budget: pairs }, env);
-}
-
-export function sessionSettings(config) {
-  const s = config?.ship?.session ?? {};
-  return {
-    limit_tokens: s.limit_tokens ?? SESSION_DEFAULTS.limit_tokens,
-    step_tokens: s.step_tokens ?? SESSION_DEFAULTS.step_tokens
-  };
-}
-
-/**
- * Main session budget (pure): pause when the measured context plus the cost
- * of one more step passes the limit. An unmeasured session continues.
- */
-export function sessionDecision({ used, limit, step }) {
-  if (!Number.isInteger(used))
-    return {
-      action: "continue",
-      used: null,
-      used_source: "none",
-      limit,
-      step
-    };
-  const over = used + step > limit;
-  return {
-    action: over ? "pause" : "continue",
-    used,
-    used_source: "transcript",
-    limit,
-    step,
-    reason: over
-      ? `session context ${used} + ${step} for the next step > ${limit} ship.session.limit_tokens: resume in a fresh session`
-      : `session context ${used} + ${step} <= ${limit}`
-  };
-}
-
-/** Measure main session `sessionId` and decide. */
-export function sessionBudget(
-  config,
-  { sessionId, projectDir, env = process.env } = {}
-) {
-  const { limit_tokens: limit, step_tokens: step } = sessionSettings(config);
-  const measured = sessionId
-    ? measuredSessionContext(sessionId, { projectDir, env })
-    : null;
-  return {
-    session_id: sessionId ?? null,
-    ...sessionDecision({ used: measured?.tokens ?? null, limit, step })
-  };
-}
-
-/**
- * Measure main session `sessionId` and decide; a measured session is recorded
- * in ship.json `session_usage` and, with the milestone state `milestones`
- * (or null), in run.json `budgets_used`.
- */
-export function recordSessionUsage(
-  dir,
-  { config, sessionId, projectDir, milestones = null, env = process.env }
-) {
-  const session = sessionBudget(config, { sessionId, projectDir, env });
-  if (!Number.isInteger(session.used) || !existsSync(join(dir, "ship.json")))
-    return session;
-  const ship = updateShipState(
-    dir,
-    (s) => {
-      s.session_usage = {
-        session_id: sessionId,
-        context: session.used,
-        peak_context: Math.max(
-          session.used,
-          s.session_usage?.peak_context ?? 0
-        ),
-        limit: session.limit,
-        at: now(env).toISOString()
-      };
-    },
-    env
-  );
-  writeRunBudgets(dir, runBudgets(milestones, ship), env);
-  return session;
 }
 
 export const PROBE_PREFIX = "zz-";

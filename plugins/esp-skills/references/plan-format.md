@@ -75,16 +75,18 @@ Each milestone is one coherent, reviewable commit. `esp-ship` implements one mil
 - `pnpm test tests/auth`
 ```
 
-| Element                    | Rule                                                                                                    |
-| -------------------------- | ------------------------------------------------------------------------------------------------------- |
-| Heading                    | `### M<n>: <title>`. IDs are `M1`, `M2`, ... and unique. An amendment never reuses a removed ID         |
-| `**Goal**`                 | One sentence, the outcome of the milestone                                                              |
-| `**Complexity**`           | `trivial`, `low`, `medium` or `high`. It selects the builder model from config. Plans never name models |
-| `**Depends**`              | `none`, or a comma-separated list of earlier milestone IDs. Milestones are listed in dependency order   |
-| `**Files**`                | Comma-separated paths the milestone creates or changes, in backticks                                    |
-| `#### Tasks`               | Ordered, actionable steps                                                                               |
-| `#### Acceptance Criteria` | Objective checks the verifier can confirm                                                               |
-| `#### Validation`          | Commands that prove the milestone, each item starting with the command in backticks                     |
+| Element                    | Rule                                                                                                                 |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Heading                    | `### M<n>: <title>`. IDs are `M1`, `M2`, ... and unique. An amendment never reuses a removed ID                      |
+| `**Goal**`                 | One sentence, the outcome of the milestone                                                                           |
+| `**Complexity**`           | `trivial`, `low`, `medium` or `high`. It selects the builder model from config. Plans never name models              |
+| `**Depends**`              | `none`, or a comma-separated list of earlier milestone IDs. Milestones are listed in dependency order                |
+| `**Files**`                | Comma-separated paths the milestone creates or changes, in backticks                                                 |
+| `#### Tasks`               | Ordered, actionable steps                                                                                            |
+| `#### Acceptance Criteria` | Objective checks the verifier can confirm                                                                            |
+| `#### Validation`          | Commands that prove the milestone, each item starting with the command in backticks, then `(heavy)` for a heavy test |
+
+**Heavy tests** (full end-to-end suites, browser playtests, long simulations, database suites): list one only when the milestone works on it, or changes something important that only it covers, and mark it: ``- `pnpm e2e checkout` (heavy)``. `plan.mjs parse` lists them in `heavy` too. With `ship.gates_scope: ci`, they are the only commands a builder runs, and a heavy test the plan does not name is skipped by design.
 
 No other `**Field**` or `####` subsection is allowed in a milestone. Plan-lint warns on milestones with more than 12 tasks or 20 files, and, with `--max-milestones <n>` (`esp-plan` passes `ship.budgets.orchestrated.max_milestones`), on a plan with more than `n` milestones, completed ones included.
 
@@ -137,7 +139,7 @@ Plan-lint warns on two milestones with no dependency path between them that shar
 
 ## Milestone Size
 
-One builder implements a milestone in one context, and the cost and the mistakes grow with that context. Size a milestone by what its builder must read, write and try, not by its number of tasks: aim for a builder under 150k tokens of context, and never plan one above 300k.
+One builder implements a milestone in one context. Size a milestone by what its builder must read, write and try, not by its number of tasks: aim for a builder that ends between 250k and 300k tokens of context. One automatic compaction is acceptable. Split a milestone expected to compact more than once: a very large task that compacts again and again is the one thing to prevent. Smaller is fine when the work is small: never merge milestones only to reach the target, and never cut one that fits it.
 
 - **Layers**: split a change that crosses the domain rules, the protocol, the server and the client. The rules and their content come first, with their tests, and the wiring second. For a discount code: the pricing rule and the codes in one milestone, the endpoint and the checkout form in the next
 - **Searches**: work whose result is found by trying (a layout, a look, a threshold, a performance target) is its own milestone, for one item or one set of items. Each try stays in the builder's context, so a search inside another milestone is what makes it grow

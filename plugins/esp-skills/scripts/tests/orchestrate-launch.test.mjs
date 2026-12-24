@@ -306,6 +306,32 @@ describe("child start", () => {
     assert.equal(entry.child.branch, "bake/01");
   });
 
+  test("with {repo}, a unit gets its worktree under the name of its repository", () => {
+    const sibling = join(dir, "Pantry");
+    git(dir, "init", "--quiet", "-b", "main", sibling);
+    write(join(sibling, "README.md"), "# Pantry\n");
+    git(sibling, "add", ".");
+    git(sibling, "commit", "--quiet", "-m", "Open the pantry");
+    // No repo_dir: the project directory of the run is the checkout.
+    setupRun([
+      unitOf("01", { repo_dir: null }),
+      unitOf("02", { repo: "o/pantry", repo_dir: sibling })
+    ]);
+    write(join(runDir, "config.snapshot.json"), {
+      worktrees: { root: join(dir, "all", "{repo}", "worktrees") }
+    });
+    // The origin of the shop is origin.git; the pantry has none.
+    assert.equal(
+      resolve(start("01").child.worktree),
+      join(dir, "all", "origin", "worktrees", "run-dir-01")
+    );
+    scenario({ start: { id: "b2c3d4e5" } });
+    assert.equal(
+      resolve(start("02").child.worktree),
+      join(dir, "all", "pantry", "worktrees", "run-dir-02")
+    );
+  });
+
   test("a worktree setup merged after the run started prepares the next child", () => {
     write(join(repo, "assets", "a.txt"), "flour\n");
     write(join(repo, ".git", "info", "exclude"), "assets\n");
@@ -484,6 +510,8 @@ describe("desktop worker pool", () => {
     launch("start", id, {
       "permission-mode": "auto",
       "session-tools": true,
+      // The pool is a choice: the default launcher is background.
+      launcher: "auto",
       ...options
     });
 
@@ -500,7 +528,6 @@ describe("desktop worker pool", () => {
       const target = c.input.session_id ?? c.input.to;
       const session = all.find((s) => s.sessionId === target);
       assert.ok(session, `no session ${target}`);
-      if (c.purpose === "model") session.model = c.input.model;
       if (c.purpose === "message") session.status = "busy";
       if (c.purpose === "clear") session.status = "idle";
       setSessions(all);
@@ -525,6 +552,7 @@ describe("desktop worker pool", () => {
     launch("started", `W${n}`, {
       "session-id": `S${n}`,
       worktree: wt,
+      model: "opus",
       ...options
     });
     return wt;
@@ -558,7 +586,7 @@ describe("desktop worker pool", () => {
           .map((l) => JSON.parse(l))
       : [];
 
-  test("a model change is skipped only when the worker surely has the model", () => {
+  test("a worker has a model only when it surely runs it", () => {
     assert.equal(hasModel("claude-opus-5-5", "claude-opus-5-5"), true);
     assert.equal(hasModel("claude-opus-5-5", "opus"), true);
     assert.equal(hasModel("opus", "claude-opus-5-5"), false);
@@ -574,31 +602,46 @@ describe("desktop worker pool", () => {
       out.calls.map((c) => c.purpose),
       ["message"]
     );
-    assert.match(out.calls[0].note, /already runs opus/);
+    assert.match(out.calls[0].note, /change no model/);
     assert.equal(out.child.model, "opus");
   });
 
-  test("four units in sequence run on the same worker, with the model of each unit, and a clear between them", () => {
-    const models = {
-      "01": "sonnet",
-      "02": "haiku",
-      "03": "claude-opus-5-5",
-      "04": undefined
-    };
-    setupRun(
-      Object.keys(models).map((id) =>
-        noMerge(id, models[id] ? { model: models[id] } : {})
-      )
+  test("a unit takes a free worker on its model, else a background child: no call changes a model", () => {
+    setupRun([
+      noMerge("01", { model: "sonnet" }),
+      noMerge("02", { model: "haiku" })
+    ]);
+    openWorker(1);
+    openWorker(2, { model: "claude-sonnet-5-6" });
+    const out = begin("01");
+    assert.equal(out.worker, "W2");
+    assert.deepEqual(
+      out.calls.map((c) => c.purpose),
+      ["message"]
     );
+    assert.equal(out.child.model, "claude-sonnet-5-6");
+    assert.deepEqual(out.open, ["claude --desktop --resume S2"]);
+    scenario({ start: { id: "b2c3d4e5" } });
+    const other = begin("02");
+    assert.equal(other.launcher, "background");
+    assert.match(other.fallback, /on haiku .*1 free on another model/);
+    assert.throws(
+      () => launch("refused", "01", { call: "model", reason: "no" }),
+      /--call must be one of message, clear/
+    );
+  });
+
+  test("four units in sequence run on the same worker, with a clear between them", () => {
+    const ids = ["01", "02", "03", "04"];
+    setupRun(ids.map((id) => noMerge(id)));
     const wt = openWorker(1);
-    for (const id of Object.keys(models)) {
+    for (const id of ids) {
       const out = begin(id);
       assert.equal(out.launcher, "desktop");
       assert.equal(out.worker, "W1");
       assert.deepEqual(
         out.calls.map((c) => c.purpose),
-        // The worker is on an Opus model already when 04 asks for one.
-        id === "04" ? ["message"] : ["model", "message"]
+        ["message"]
       );
       assert.equal(desktop(out.calls), null);
       // Not cleared before the unit is recorded as finished.
@@ -609,15 +652,7 @@ describe("desktop worker pool", () => {
     }
     assert.deepEqual(
       desk.map((c) => c.purpose),
-      [
-        ...Array(3).fill(["model", "message", "clear"]).flat(),
-        "message",
-        "clear"
-      ]
-    );
-    assert.deepEqual(
-      desk.filter((c) => c.purpose === "model").map((c) => c.input.model),
-      ["sonnet", "haiku", "claude-opus-5-5"]
+      Array(4).fill(["message", "clear"]).flat()
     );
     assert.equal(calls().filter((c) => c.argv.includes("--bg")).length, 0);
 
@@ -641,7 +676,7 @@ describe("desktop worker pool", () => {
     desktop(begin("01").calls);
     const out = begin("02");
     assert.equal(out.launcher, "background");
-    assert.match(out.fallback, /no free Desktop worker \(1 assigned\)/);
+    assert.match(out.fallback, /no free Desktop worker on opus \(1 assigned\)/);
     assert.equal(child("state", "02").state, "working");
     const entry = readState(runDir).units["02"];
     assert.equal(entry.status, "running");
@@ -664,7 +699,7 @@ describe("desktop worker pool", () => {
     assert.equal(out.launcher, "background");
     assert.match(
       out.fallback,
-      /no free Desktop worker in .*mill repo \(0 assigned, 1 free in another repository\)/
+      /no free Desktop worker on opus in .*mill repo \(0 assigned, 1 free in another repository\)/
     );
     assert.equal(workerOf("W1").status, "free");
     assert.equal(readState(runDir).units["01"].child.launcher, "background");
@@ -875,7 +910,21 @@ describe("desktop worker pool", () => {
     assert.ok(calls().some((c) => c.argv.includes("stop")));
   });
 
-  test("a last attempt starts with a clear context and its own model", () => {
+  test("a last attempt on the same model starts with a clear context", () => {
+    setupRun([noMerge("01")]);
+    openWorker(1);
+    desktop(begin("01").calls);
+    finish("01", "paused");
+    updateState(runDir, (s) => {
+      s.units["01"].last_attempt = true;
+    });
+    assert.deepEqual(
+      begin("01").calls.map((c) => c.purpose),
+      ["clear", "message"]
+    );
+  });
+
+  test("a last attempt on another model leaves its worker for one on that model", () => {
     setupRun([noMerge("01")]);
     const snapshot = join(runDir, "config.snapshot.json");
     write(snapshot, {
@@ -887,13 +936,10 @@ describe("desktop worker pool", () => {
         }
       }
     });
-    openWorker(1);
+    openWorker(1, { model: "sonnet" });
+    openWorker(2);
     const first = begin("01", { "orchestrator-model": "opus" });
-    assert.deepEqual(
-      first.calls.map((c) => c.purpose),
-      ["model", "message"]
-    );
-    assert.equal(first.calls[0].input.model, "sonnet");
+    assert.equal(first.worker, "W1");
     desktop(first.calls);
     finish("01", "paused");
     const path = join(runDir, "orchestrate.json");
@@ -904,12 +950,14 @@ describe("desktop worker pool", () => {
     assert.throws(() => launch("release", "01"), /01/);
 
     const last = begin("01", { "orchestrator-model": "opus" });
-    assert.equal(last.worker, "W1");
+    assert.equal(last.worker, "W2");
+    assert.deepEqual(last.lost, ["W1"]);
+    assert.equal(workerOf("W1").status, "lost");
+    assert.match(workerOf("W1").reason, /left it for a worker on opus/);
     assert.deepEqual(
       last.calls.map((c) => c.purpose),
-      ["clear", "model", "message"]
+      ["message"]
     );
-    assert.equal(last.calls[1].input.model, "opus");
     const brief = readFileSync(join(runDir, "briefs", "01.md"), "utf8");
     assert.match(brief, /switch bake\/01/);
   });
@@ -947,15 +995,23 @@ describe("desktop worker pool", () => {
     });
 
     setupRun([noMerge("01", { model: "opus" })]);
-    openWorker(1);
+    openWorker(1, { model: "sonnet" });
     const out = begin("01", { "orchestrator-model": "sonnet" });
-    assert.equal(out.calls[0].input.model, "sonnet");
+    assert.equal(out.child.model, "sonnet");
     assert.match(out.narrowed, /asked for opus/);
   });
 
-  test("auto takes the pool with the session tools, else background; desktop and background force one", () => {
-    assert.equal(launcherOf({}, {}).launcher, "background");
-    assert.equal(launcherOf({}, { "session-tools": true }).launcher, "desktop");
+  test("background is the default; auto takes the pool with the session tools, else background", () => {
+    const auto = { orchestrate: { launcher: "auto" } };
+    assert.equal(
+      launcherOf({}, { "session-tools": true }).launcher,
+      "background"
+    );
+    assert.equal(launcherOf(auto, {}).launcher, "background");
+    assert.equal(
+      launcherOf(auto, { "session-tools": true }).launcher,
+      "desktop"
+    );
     assert.equal(
       launcherOf({ orchestrate: { launcher: "desktop" } }, {}).launcher,
       "desktop"
@@ -983,6 +1039,10 @@ describe("desktop worker pool", () => {
 
     setupRun([noMerge("01"), noMerge("02")]);
     openWorker(1);
+    const byDefault = launcherOf(readState(runDir).config_snapshot ?? {}, {
+      "session-tools": true
+    });
+    assert.equal(byDefault.launcher, "background");
     const plain = begin("01", { "session-tools": false });
     assert.equal(plain.launcher, "background");
     assert.equal(plain.fallback, undefined);
@@ -1017,6 +1077,10 @@ describe("desktop worker pool", () => {
       empty.calls.map((c) => c.worker),
       ["W1", "W2", "W3", "W4", "W5"]
     );
+    assert.deepEqual(
+      empty.calls.map((c) => c.input.model),
+      ["opus", "opus", "sonnet", "opus", "opus"]
+    );
     assert.equal(empty.calls[0].tool, "mcp__ccd_session__start_session");
     // The input start_session takes: a title, a [a-z0-9-] name up to 24
     // characters, a background of 80 or more, and a worktree of its own.
@@ -1036,7 +1100,16 @@ describe("desktop worker pool", () => {
       ["W2"]
     );
     assert.throws(
-      () => launch("started", "W1", { "session-id": "S9", worktree: dir }),
+      () => launch("started", "W9", { "session-id": "S9", worktree: dir }),
+      /needs --model/
+    );
+    assert.throws(
+      () =>
+        launch("started", "W1", {
+          "session-id": "S9",
+          worktree: dir,
+          model: "opus"
+        }),
       /already in the pool/
     );
   });
@@ -1082,7 +1155,11 @@ describe("desktop worker pool", () => {
     openWorker(2);
     const wt = join(dir, "app worktrees", "lib");
     git(lib, "worktree", "add", "--quiet", "-b", "claude/lib", wt, "main");
-    launch("started", "W3", { "session-id": "S3", worktree: wt });
+    launch("started", "W3", {
+      "session-id": "S3",
+      worktree: wt,
+      model: "opus"
+    });
     land("01");
     assert.deepEqual(cwds(), [null, null]);
   });

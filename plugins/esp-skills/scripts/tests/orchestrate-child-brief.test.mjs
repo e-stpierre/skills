@@ -270,6 +270,19 @@ describe("child briefs", () => {
     assert.match(task, /more line\(s\) in the unit's brief of graph\.json/);
   });
 
+  test("the notes of the unit are never cut, and the repository is named", () => {
+    const own = Array.from(
+      { length: 20 },
+      (_, i) => `fact ${i} ${"y".repeat(450)}`
+    );
+    const text = childBrief(
+      unitOf("ship"),
+      optionsFor("ship", { own, repo: "o/shop" })
+    );
+    for (const note of own) assert.ok(text.includes(`- ${note}\n`), note);
+    assert.match(text, /Repository: o\/shop\./);
+  });
+
   test("a unit kind with no child is refused", () => {
     for (const kind of ["gate", "check"])
       assert.throws(
@@ -294,7 +307,7 @@ describe("relevant decisions and notes", () => {
     );
     writeFileSync(
       join(dir, "notes.md"),
-      "# Run Notes\n\n- **run**: Ovens run hot\n- **U-ship** (operator): Use the left oven\n- **U-other**: Not this one\n"
+      "# Run Notes\n\n- **run**: Ovens run hot\n- **U-ship** (operator): Use the left oven\n- **U-other**: Not this one\n- **orchestrator** (operator): Only 03-05\n"
     );
     const draft = (unit, title, blocks, applied = null) => ({
       unit,
@@ -315,8 +328,9 @@ describe("relevant decisions and notes", () => {
     addItem(dir, draft("orchestrator", "Which oven?", ["U-ship"], "a"), ENV);
     addItem(dir, draft("U-other", "Which shop?", [], "a"), ENV);
 
-    const { decisions, notes } = relevantContext(dir, "U-ship");
-    assert.deepEqual(notes, ["Ovens run hot", "(owner) Use the left oven"]);
+    const { decisions, notes, own } = relevantContext(dir, "U-ship");
+    assert.deepEqual(notes, ["Ovens run hot"]);
+    assert.deepEqual(own, ["(owner) Use the left oven"]);
     assert.equal(decisions[0], "Bake at night");
     assert.match(decisions[1], /AO-1 Which flour\?: answered b \(wheat\)/);
     assert.match(decisions[2], /AO-2 Which oven\?: default a \(rye\) applied/);
@@ -326,7 +340,8 @@ describe("relevant decisions and notes", () => {
   test("an empty run directory gives nothing", () => {
     assert.deepEqual(relevantContext(dir, "U-ship"), {
       decisions: [],
-      notes: []
+      notes: [],
+      own: []
     });
   });
 });

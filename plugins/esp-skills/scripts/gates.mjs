@@ -21,7 +21,9 @@ Commands:
                        --project-dir, and the checks of a scope: --milestone <id> (its
                        validation commands plus ship.gates.always, else the full gates) or
                        --files <a,b> (a fix round: the milestones covering those files);
-                       { gates, sources, commands, scope, ... }
+                       { gates, sources, commands, scope, ... }. With scope ci, commands is
+                       empty but for the heavy tests a milestone names; without a target, select
+                       and candidates ask for at most one selected check
 
 Options:
   --project-dir <dir>       Repository root (default: cwd)
@@ -29,7 +31,7 @@ Options:
   --plan <file>             Plan whose milestones scope --milestone and --files
   --milestone <id>          The checks of one plan milestone
   --files <a,b>             The checks of a fix round touching these files
-  --scope milestone|full    Override ship.gates_scope
+  --scope <scope>           milestone, ci or full: override ship.gates_scope
   --help                    Show this help`;
 
 const VALUE_OPTIONS = new Set([

@@ -161,6 +161,7 @@ function compact(u, withErrors) {
       ? { tool_errors: u.tool_errors, api_errors: u.api_errors }
       : {}),
     compactions: u.compactions,
+    dropped_tokens: u.dropped_tokens,
     continuations: u.continuations,
     last_event: u.last_event
   };
@@ -415,7 +416,6 @@ export function readRun(dir, { projectDir, env }) {
     ship: ship
       ? {
           track: ship.track ?? null,
-          session_usage: ship.session_usage ?? null,
           reuse: snapshot?.ship?.reuse ?? null,
           session: snapshot?.ship?.session ?? null
         }
@@ -474,6 +474,15 @@ export function flagsOf(sessions, runs, soft, hard) {
           s.session_id,
           agent,
           `peak ${a.peak_context}`
+        );
+      // One compaction is normal; an agent that needs two had too much to do.
+      if (a.compactions >= 2)
+        add(
+          "compacted_again",
+          "orange",
+          s.session_id,
+          agent,
+          `${a.compactions} compactions, ${a.dropped_tokens} tokens dropped`
         );
       if (a.api_error_count) {
         const sample = a.api_error_samples[0] ?? "";
@@ -609,6 +618,43 @@ function splitTokens(r, sessions) {
 
 // collect
 
+/** Backslashes, escaped or not, as slashes, for a comparison of paths. */
+const plain = (text) => text.replace(/\\+/g, "/").toLowerCase();
+
+/**
+ * Whether the main session at `path` worked on the run in `dir`: its first
+ * prompt or one of its tool calls names the run directory. A tool result does
+ * not count, since a listing names every run.
+ */
+function worksOn(path, dir) {
+  // Without the start, which a shell may write as ~ or /c/.
+  const tail = plain(dir).split("/").filter(Boolean).slice(-3).join("/");
+  const names = (value) => {
+    const text = plain(JSON.stringify(value ?? ""));
+    for (let i = text.indexOf(tail); i !== -1; i = text.indexOf(tail, i + 1))
+      if (!/[a-z0-9_-]/.test(text[i + tail.length] ?? "")) return true;
+    return false;
+  };
+  let first = true;
+  for (const line of readFileSync(path, "utf8").split("\n")) {
+    let entry;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const content = entry.message?.content;
+    if (entry.type === "user" && first) {
+      first = false;
+      if (names(content)) return true;
+    }
+    if (entry.type !== "assistant" || !Array.isArray(content)) continue;
+    if (content.some((b) => b.type === "tool_use" && names(b.input)))
+      return true;
+  }
+  return false;
+}
+
 export function cmdCollect(options, env = process.env) {
   const projectDir = resolve(
     expandHome(options["project-dir"] ?? process.cwd())
@@ -625,6 +671,8 @@ export function cmdCollect(options, env = process.env) {
   );
   const found = new Map();
   const keep = (list) => list.forEach((s) => found.set(s.usage.path, s));
+  // Sessions of the same project and time that worked on something else.
+  const others = new Map();
   // Explicit --since and --until narrow the window of every run.
   const narrow = (a, b, pick) => (a === null ? b : b === null ? a : pick(a, b));
   for (const r of runs) {
@@ -632,8 +680,13 @@ export function cmdCollect(options, env = process.env) {
     const from = narrow(time(r.window.from), since, Math.max);
     const to = narrow(time(r.window.to), until, Math.min);
     const windowed = sessionsIn(projects, from, to, env, cache);
-    keep(windowed);
-    if (r.orchestrate) keep(orchestrateSessions(r, windowed, env, cache));
+    const own = r.orchestrate
+      ? orchestrateSessions(r, windowed, env, cache)
+      : windowed.filter((s) => worksOn(s.usage.path, r.dir));
+    // With no session that names the run, the window is all there is.
+    r.sessions_by = own.length > 0 ? "run" : "window";
+    keep(own.length > 0 ? own : windowed);
+    for (const s of windowed) others.set(s.usage.path, s);
   }
   for (const id of options.session ?? []) {
     const path = findSessionTranscript(id, { projectDir, env });
@@ -656,6 +709,13 @@ export function cmdCollect(options, env = process.env) {
     .map((s) => sessionEntry(s.session_id, s.usage, withErrors))
     .sort((a, b) => String(a.start).localeCompare(String(b.start)));
   for (const r of runs) if (r.orchestrate) splitTokens(r, sessions);
+  const otherSessions = [...others.values()]
+    .filter((s) => !found.has(s.usage.path))
+    .map((s) => ({
+      session_id: s.session_id,
+      first_prompt: (s.usage.first_prompt ?? "").slice(0, 120),
+      start: s.usage.start ?? null
+    }));
   const subagents = sessions.flatMap((s) => s.subagents);
   const byType = {};
   for (const a of subagents) (byType[a.agent_type ?? "unknown"] ??= []).push(a);
@@ -680,6 +740,7 @@ export function cmdCollect(options, env = process.env) {
     },
     flags: flagsOf(sessions, runs, soft, hard),
     sessions,
+    ...(runs.length > 0 ? { other_sessions: otherSessions } : {}),
     runs
   };
 }
@@ -736,7 +797,7 @@ export function toMarkdown(out) {
   lines.push("", "## Sessions", "");
   table(
     lines,
-    "Session Agent Model Min Turns Peak Output Cache_reads Bash Errors End".split(
+    "Session Agent Model Min Turns Peak Compactions Output Cache_reads Bash Errors End".split(
       " "
     ),
     out.sessions.flatMap((s) =>
@@ -747,6 +808,7 @@ export function toMarkdown(out) {
         a.minutes,
         a.turns,
         k(a.peak_context),
+        a.compactions,
         k(a.output_tokens),
         k(a.cache_read_tokens),
         `${Math.round(a.bash_share * 100)}%`,
@@ -755,6 +817,18 @@ export function toMarkdown(out) {
       ])
     )
   );
+  if (out.other_sessions?.length)
+    lines.push(
+      "",
+      "## Other Sessions",
+      "",
+      "Active in the window of a run, but not part of it, and not counted:",
+      "",
+      ...out.other_sessions.map(
+        (s) =>
+          `- ${s.session_id.slice(0, 8)} (${s.start ?? "-"}): ${s.first_prompt.replace(/\s+/g, " ")}`
+      )
+    );
   for (const r of out.runs) {
     lines.push(
       "",
@@ -802,9 +876,10 @@ An esp-orchestrate run adds the sessions of its children, its tokens split
 between the orchestrator and its children, its wake-ups and its recoveries.
 
 Selection (combined; with none, the last ${DEFAULT_DAYS} days of the project):
-  --run-dir <dir>        An esp-skills run directory (repeatable): main sessions of
-                         its project active from started_at to ended_at or
-                         updated_at, with ${SLACK_MINUTES} minutes of slack
+  --run-dir <dir>        An esp-skills run directory (repeatable): the sessions that
+                         worked on it, among those of its project active from
+                         started_at to ended_at or updated_at, with ${SLACK_MINUTES} minutes
+                         of slack. The others are listed in other_sessions
   --project-dir <dir>    Project whose sessions are read (default: cwd; for a run,
                          its run.json repo, or the ship.json or orchestrate.json
                          project_dir, when local)

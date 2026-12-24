@@ -578,6 +578,16 @@ describe("task lists", () => {
     assert.deepEqual(plan.milestones[1].validation, ["npm test ui"]);
   });
 
+  test("import and parse keep the heavy mark of a validation command", () => {
+    const text = TASK_LIST.replace(
+      "- `npm test ui`",
+      "- `npm test ui`\n- `npm run e2e` (heavy): the checkout"
+    );
+    const [, m2] = parsePlan(importTaskList(text).markdown).plan.milestones;
+    assert.deepEqual(m2.validation, ["npm test ui", "npm run e2e"]);
+    assert.deepEqual(m2.heavy, ["npm run e2e"]);
+  });
+
   test("short IDs, Requirements and Effort sizes import as packages", () => {
     const text = `# Milestone 01
 
