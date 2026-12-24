@@ -31,8 +31,9 @@ Other work often lands while a task runs, and a conflict with it rarely needs a 
 
 1. `phase pr --status started`, then run the Base Sync.
 2. With `pr.body_from_run`, write the description in this session, which knows the run: follow [pr-description.md](../../../../references/pr-description.md) until `runs.mjs pr-check --run-dir <run-dir>` prints `valid: true`.
-3. Spawn the `mechanical` phase subagent on `skills/git/esp-pr/SKILL.md` with `--base <base> --run-dir <run-dir>` (add `--draft` when `next.draft`). esp-pr pushes the branch itself and publishes `<run-dir>/pr-body.md` as written. On the inline track, this session may do the same steps itself instead of spawning: `git push -u origin <branch>`, then `gh pr create --base <base> --title "<title>" --body-file <run-dir>/pr-body.md` (add `--draft` when `next.draft`).
-4. `phase pr --status done --pr <url>`, with the URL from the `Summary:` of the esp-pr reply (or from `gh pr create`).
+3. List the commits to push that this run did not make: `git log --format='%h %an %s' origin/<base>..HEAD`, less those of the milestones, the fixes and the base sync. Work of others on the branch goes out with yours, so log one low-risk decision that names each one, and name them in the report. Stop with `awaiting-human` only when one reverts or breaks the work of this run.
+4. Spawn the `mechanical` phase subagent on `skills/git/esp-pr/SKILL.md` with `--base <base> --run-dir <run-dir> --title "<title>"`: this session writes the title from what the run shipped, per `commit.style` and the title rules of the repository (AGENTS.md or CLAUDE.md), with no local plan or milestone number (add `--draft` when `next.draft`). esp-pr pushes the branch itself and publishes `<run-dir>/pr-body.md` as written. On the inline track, this session may do the same steps itself instead of spawning: `git push -u origin <branch>`, then `gh pr create --base <base> --title "<title>" --body-file <run-dir>/pr-body.md` (add `--draft` when `next.draft`).
+5. `phase pr --status done --pr <url>`, with the URL from the `Summary:` of the esp-pr reply (or from `gh pr create`).
 
 ## Review and Checks Wait
 
@@ -53,7 +54,7 @@ Other work often lands while a task runs, and a conflict with it rarely needs a 
    - **`wait`**: the round pushed commits and rounds are left. Wait again (Review and Checks Wait, step 2), then run the next fix round
    - **`merge`**: record `phase fix-review --status done`
    - **`stop`**: the task ends, for example with review items left open (`awaiting-human`, the pull request left open)
-4. In `all` mode, run the after-round checkpoint (see Interactive Checkpoints in SKILL.md).
+4. In `all` mode, run the after-round checkpoint (see [checkpoints.md](./checkpoints.md)).
 
 ### Before-Round Checkpoint
 
@@ -69,7 +70,7 @@ Only in `all` mode, before each fix round. This session shows the round and asks
 `next` returns `phase: merge` with `merge_policy` (`auto` or `human`; `none` skips the phase) and `checks` (`required` or `none-expected`).
 
 1. With `pr.body_from_run`, update the description for what the fix rounds changed, per Updating in [pr-description.md](../../../../references/pr-description.md), then, when it changed, `gh pr edit <url> --body-file <run-dir>/pr-body.md`. Skip this step for an adopted pull request: its description belongs to its author.
-2. In `all` mode, run the before-merge checkpoint (see Interactive Checkpoints in SKILL.md).
+2. In `all` mode, run the before-merge checkpoint (see [checkpoints.md](./checkpoints.md)).
 3. `phase merge --status started`, then merge per `merge_policy`:
    - **`auto`**: first wait for CI in this session, so no subagent waits through it: run `node "../../../../scripts/merge-ready.mjs" check <pr url> --wait --run-dir <run-dir>` (plus `--checks none-expected` when `checks` says so) in the background with an exit notification, as for the review wait. Skip it with `merge.use_auto_merge`. Once it exits, whatever its `outcome`, spawn the `fixer` phase subagent on `skills/github/esp-merge/SKILL.md` with `--pr <pr url>`, plus `--checks none-expected` when `checks` is `none-expected`
    - **`human`**: a person merges. Run `node "../../../../scripts/merge-ready.mjs" wait-merge <pr url> --run-dir <run-dir>` in this session, in the background with an exit notification as for the review wait (with a shell timeout above `merge.human_wait_minutes`), and pipe its output into `ship.mjs record merge --run-dir <run-dir>`. It never merges: it polls until the pull request is merged (`merged`, with `outputs.merge_commit`), closed (`failed`) or still open at the deadline (`awaiting-human`). The deadline is kept in `<run-dir>/merge-wait.json`, so a rerun after the shell killed it keeps the first one, and a rerun after an `awaiting-human` deadline (for example on `--resume`) starts a new one

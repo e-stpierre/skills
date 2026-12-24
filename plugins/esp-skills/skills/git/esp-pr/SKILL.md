@@ -1,7 +1,7 @@
 ---
 name: esp-pr
 description: Create a pull request with a title and description sized to the change. Use when asked to open a PR.
-argument-hint: "[-D|--draft] [-b|--base <branch>] [-d|--run-dir <path>]"
+argument-hint: "[-D|--draft] [-b|--base <branch>] [-d|--run-dir <path>] [-t|--title <title>]"
 ---
 
 # ESP PR
@@ -19,6 +19,7 @@ Read each option by its short or its long name (`-b main`, `--base main` or `--b
 - **`[-D|--draft]`** (optional): Create the PR as a draft. Defaults to `pr.draft` (`false`).
 - **`[-b|--base <branch>]`** (optional): Target branch of the PR. Defaults to `pr.base`, or the repository default branch when `pr.base` is `null`.
 - **`[-d|--run-dir <path>]`** (optional): Run directory of the task (from `esp-ship`). With `pr.body_from_run`, the body is its `pr-body.md`, written from the run when the caller has not written it, and the PR URL is recorded in its `run.json`. Defaults to none.
+- **`[-t|--title <title>]`** (optional): The title, used as given. Defaults to the title of the run with `--run-dir`, else to one written from the diff.
 
 ### Values
 
@@ -91,8 +92,9 @@ gh pr create --title "<title>" --body "## Summary
 3. Push the current branch (`git push -u origin HEAD`) when `git status -sb` shows no upstream or commits ahead of it. Done when `git status -sb` shows the branch up to date with its upstream.
 4. Fetch the base and read the scope: `git fetch origin <base>`, `git log origin/<base>..HEAD --oneline`, and `git diff origin/<base>...HEAD --stat`. Done when you know every commit in the PR and its changed-line count.
 5. Write the title and body in `defaults.language`. The title follows `commit.style` (with `conventional`, the subject below becomes `type(scope): subject`):
-   - **Title from the run** (with `--run-dir`): the plan title, the `title` frontmatter key of the plan that `runs.mjs plan --run-dir <path>` names, else the run title (`title` in `<path>/run.json`)
-   - **Title from the diff** (otherwise): the primary change across the commits of step 4
+   - **Title given** (`--title`): used as is, also on an open PR
+   - **Title from the run** (otherwise, with `--run-dir`): the plan title, the `title` frontmatter key of the plan that `runs.mjs plan --run-dir <path>` names, else the run title (`title` in `<path>/run.json`)
+   - **Title from the diff** (otherwise): the primary change across the commits of step 4. Leave out a plan or milestone number, which means nothing to a reader of the PR
    - **From the run** (with `--run-dir` and `pr.body_from_run`): when `<path>/pr-body.md` exists and `node "../../../scripts/runs.mjs" pr-check --run-dir <path>` prints `valid: true`, the caller wrote it: use it as is. Otherwise write it, or correct what the check reports, per `../../../references/pr-description.md`. Done when the check prints `valid: true`.
    - **From the diff** (otherwise): pick the size category from the stat and write the body per Size Categories, ending with the attribution line unless `pr.attribution` is `false`.
 6. Look for an open PR on the current branch: `gh pr view --json url,state,isDraft`. A PR with `state` `OPEN` is the existing PR; a non-zero exit (no PR), or a closed or merged PR, means none.

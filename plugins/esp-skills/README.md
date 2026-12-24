@@ -874,6 +874,7 @@ Arguments follow CLI conventions: every discrete value is a named option with a 
 
 - `[-D|--draft]` - Create the PR as a draft
 - `[-b|--base <branch>]` - Target branch for the PR (defaults to `pr.base`, or the repository default branch)
+- `[-t|--title <title>]` - Title of the PR, used as given (defaults to the title of the run, or one written from the diff)
 - `[-d|--run-dir <path>]` - Run directory: the body is its `pr-body.md`, written from the run when missing (`pr.body_from_run`) and the PR URL is recorded
 
 **Examples:**

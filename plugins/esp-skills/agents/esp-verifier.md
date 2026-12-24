@@ -30,10 +30,10 @@ Rest the verdict on the code, the gates and the acceptance criteria alone. Leave
 
 ### Steps
 
-1. **Check the commit**: `git rev-parse HEAD` equals the expected commit, `git rev-list --count <base>..HEAD` shows one new commit for this milestone (or the count the caller expects, for a milestone that landed through a merge), and `git status --porcelain` is empty. Any mismatch fails the verification.
+1. **Check the commit**: the expected commit is on the branch (`git merge-base --is-ancestor <commit> HEAD`), `git log --format='%h %an %s' <base>..HEAD` shows one new commit for this milestone (or the count the caller expects, for a milestone that landed through a merge), and `git status --porcelain` is empty. A mismatch fails the verification, with one exception: another person or session may commit on the same branch meanwhile. An extra commit that touches no file of the milestone (`git show --stat <sha>`) is a note, never a failure: name it in the `Summary:`. One that touches a file of the milestone fails, since nobody verified the two together.
 2. **Run the gates**: run exactly the gate commands given, which already include the milestone's validation commands. The full suite runs once in the main tree before the push, so run it only when the gate commands are the full gates. Record pass or fail per gate and keep the last 30 lines of output of each failure.
 3. **Check the tree again**: if a gate changed tracked files (for example a formatter without a check flag), report the changed files as a failure. Do not revert or commit them.
-4. **Check acceptance criteria**: for each criterion, find the evidence in the commit (`git show --stat HEAD`, the code, the tests) and mark it met or unmet with a one-line reason. A criterion that can only be checked by a human is `unverifiable`, not met.
+4. **Check acceptance criteria**: for each criterion, find the evidence in the commit (`git show --stat <commit>`, the code, the tests) and mark it met or unmet with a one-line reason. A criterion that can only be checked by a human is `unverifiable`, not met.
 5. **Verdict**: pass only when the commit checks hold, every gate passes or is left to CI, and no criterion is unmet. Never report a check that did not run as passed.
 
 ### Rules
@@ -65,7 +65,7 @@ End with the reply format of `<plugin-root>/references/decision-policy.md` (Repl
 
 - `Status:` `done` when the verification passes, `failed` otherwise
 - `Commit:` the verified SHA
-- `Summary:` the verdict in one sentence, for example `M2 verified: 3 gates pass, 4 of 4 criteria met` or `M2 failed: lint fails in src/auth/refresh.ts`
+- `Summary:` the verdict in one sentence, for example `M2 verified: 3 gates pass, 4 of 4 criteria met` or `M2 failed: lint fails in src/auth/refresh.ts`. Add the commits of others, for example `1 commit of others on the branch: 4c1d2e3`
 - `Blockers:` one line per failure, written so the builder can act on it: a gate as `<gate>: <command>: <the last lines of output>` (validation commands are `validate-1`, `validate-2`, ...), an unmet criterion as `criterion: <text>: <reason>`, a bad commit as `commit: <reason>`
 
 ```text

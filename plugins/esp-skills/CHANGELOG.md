@@ -8,6 +8,15 @@
 - New `runs.mjs root` prints the resolved roots of a repository, and `orchestrate.mjs health` returns `roots` (a list) in place of `root`
 - New `esp-cleanup` skill deletes the old files of finished runs in every repository, by hand or as a scheduled job (`--schedule`). `runs.heavy_retention_days` (14) is the age for everything but the base files, and `runs.retention_days` (now enforced, 365 instead of 90) the one for the whole run. No other skill deletes run files
 - Codex: allow `~/.esp-skills` in `writable_roots`, since the two old entries no longer cover new runs
+- A plan sizes a milestone for a builder of 250k to 300k tokens, with one automatic compaction at most. The session budget of `esp-ship` (`ship.session`, the pause) is gone; older configs still load
+- New `ship.gates_scope: ci` leaves the build and the tests to CI: only the tests a plan marks `(heavy)` and one selected check run locally, and the pull request names what did not run
+- `esp-orchestrate` runs its children in the background by default (`orchestrate.launcher`), and shows the command that opens each one. A Desktop pool opens workers of several models and never changes the model of one. `health` reports a tool call pending for over 10 minutes, and a run says once when a newer plugin version is installed
+- `esp-ship` imports a task list by script, reviews only the fix in round 2, and splits long waits into slices (`--max-seconds`)
+- Checks still failing at the end of a run go to `~/.esp-skills/<repo>/open-failures.json`: the next run imports them and its agents consider them (new `ship.mjs open-failures`)
+- A run becomes `merged` when a person merges its pull request later, and records the repository from `origin`. The worktree of a child stays until the child ended or reported
+- `esp-retro` counts only the sessions that worked on a run, and lists the others apart. A child brief shows the notes of its unit in full
+- `esp-pr` takes a `--title`. A verifier accepts commits of others that touch no file of the milestone, and the run lists them before a push
+- `esp-ship` loads less at the start: the parallel batches, the checkpoints and the report have their own references
 
 ## 0.20.0
 
