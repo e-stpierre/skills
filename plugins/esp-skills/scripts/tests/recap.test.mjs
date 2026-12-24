@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
@@ -715,6 +721,21 @@ describe("parent and child runs", () => {
     assert.equal(
       data.units[0].outcome,
       "The presets are published as a minor version."
+    );
+  });
+
+  test("show gives a unit once when the runs root has uppercase letters", (t) => {
+    mkdirSync(join(tmp, "Shop"));
+    const root = join(tmp, "shop");
+    if (!existsSync(root)) return t.skip("case-sensitive file system");
+    const { run_dir: parent } = runs(["create", "epic", "--root", root], NOW);
+    const unit = join(parent, "units", "u1");
+    runs(["create", "--run-dir", unit, "--parent", parent], NOW);
+    const out = recap("show", join(tmp, "Shop", "2026-11-10-epic"));
+    assert.equal(out.code, 0, out.stderr);
+    assert.deepEqual(
+      out.json().units.map((u) => u.id),
+      ["u1"]
     );
   });
 

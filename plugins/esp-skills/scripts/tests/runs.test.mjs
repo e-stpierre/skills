@@ -1211,6 +1211,17 @@ describe("a {repo} root", () => {
     const pattern = join(root, "all", "{repo}", "runs");
     assert.deepEqual(names(inRepo("lib", ["index", "--root", pattern])), all);
   });
+
+  test("index lists a child run once when the repository directory has uppercase letters", (t) => {
+    mkdirSync(join(root, "all", "Shop"), { recursive: true });
+    if (!existsSync(join(root, "all", "shop")))
+      return t.skip("case-sensitive file system");
+    const parent = inRepo("shop", ["create", "epic"]).run_dir;
+    const unit = join(parent, "units", "u1");
+    inRepo("shop", ["create", "u1", "--run-dir", unit, "--parent", parent]);
+    for (const name of ["shop", "lib"])
+      assert.equal(inRepo(name, ["index"]).runs.length, 2, name);
+  });
 });
 
 describe("check", () => {

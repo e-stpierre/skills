@@ -26,7 +26,7 @@ import { expandHome, loadConfig } from "./config.mjs";
 import { parseFrontmatter } from "./lib/frontmatter.mjs";
 import { RISK_ORDER } from "./lib/risk.mjs";
 import { readStepResults } from "./lib/pr-body.mjs";
-import { readRunsRoots } from "./lib/roots.mjs";
+import { readRunsRoots, realPath } from "./lib/roots.mjs";
 import {
   RunsError,
   indexRuns,
@@ -393,9 +393,12 @@ function entryFor(dir, run, date, parentId, parentPath = null) {
  * then any other run directory under `units/` or `tasks/`.
  */
 function childEntries(dir, run, date) {
-  const dirs = [];
+  // By real path: `children` can spell a directory differently from `dir`.
+  const dirs = new Map();
   const add = (path) => {
-    if (path && !dirs.includes(resolve(path))) dirs.push(resolve(path));
+    if (!path) return;
+    const real = realPath(resolve(path));
+    if (!dirs.has(real)) dirs.set(real, resolve(path));
   };
   for (const c of readChildren(run)) add(c.path);
   for (const nest of ["units", "tasks"]) {
@@ -403,7 +406,7 @@ function childEntries(dir, run, date) {
     if (!existsSync(base)) continue;
     for (const name of readdirSync(base).sort()) add(join(base, name));
   }
-  return dirs.flatMap((path) => {
+  return [...dirs.values()].flatMap((path) => {
     const child = readJson(join(path, "run.json"));
     return child ? [entryFor(path, child, date, run.id, dir)] : [];
   });

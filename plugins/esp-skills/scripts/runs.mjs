@@ -33,6 +33,7 @@ import { withLock } from "./lib/lock.mjs";
 import { RISK_ORDER, maxRisk } from "./lib/risk.mjs";
 import {
   readRunsRoots,
+  realPath,
   resolveRoot,
   runsRootOf,
   worktreesRootOf
@@ -631,6 +632,8 @@ export function indexRuns(roots, filters = {}, fs = DEFAULT_FS) {
   }
   const runs = [];
   const errors = [];
+  // Both sets hold real paths: a root is spelled as on disk, and a child as
+  // its parent run.json gives it.
   const seen = new Set();
   // Dated run directories of the roots are listed at their own date, even
   // when another run lists them as children.
@@ -638,12 +641,13 @@ export function indexRuns(roots, filters = {}, fs = DEFAULT_FS) {
   for (const root of roots) {
     if (!fs.existsSync(root)) continue;
     for (const name of fs.readdirSync(root))
-      if (DATED_DIR.test(name)) dated.add(resolve(root, name));
+      if (DATED_DIR.test(name)) dated.add(realPath(resolve(root, name)));
   }
 
   const visit = (dir, date, parentId, parentPath) => {
-    if (seen.has(resolve(dir))) return;
-    seen.add(resolve(dir));
+    const real = realPath(resolve(dir));
+    if (seen.has(real)) return;
+    seen.add(real);
     const runPath = join(dir, "run.json");
     if (!fs.existsSync(runPath)) return;
     let run;
@@ -687,7 +691,7 @@ export function indexRuns(roots, filters = {}, fs = DEFAULT_FS) {
     for (const child of Array.isArray(run.children) ? run.children : []) {
       if (typeof child?.path !== "string" || child.path === "") continue;
       const path = resolve(expandHome(child.path));
-      if (!dated.has(path)) visit(path, date, run.id, dir);
+      if (!dated.has(realPath(path))) visit(path, date, run.id, dir);
     }
   };
 
